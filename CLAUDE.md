@@ -130,7 +130,7 @@ visibili ovunque, niente multiprocessing (`n_jobs > 1` con processi fallisce; i 
 M4 (286 test): Evaluator con contesto pulito (rifà un modello di riferimento e confronta il test dichiarato), `Verdict`,
 ciclo di ritorno (max 3 iterazioni, esiti `approved`/`not_converged`/`failed`), screening di leakage e controllo di utilità nel
 codice, report HTML reso dal codice con il Reporter che scrive solo la narrativa. Benchmark della pipeline con Gemma (20 run,
-74 min): leakage trovato 4/5 (`leak_numeric`) e 5/5 (`leak_categorical`), `no_signal` mai approvato (5/5 `not_converged`),
+64 min): leakage trovato 4/5 (`leak_numeric`) e 5/5 (`leak_categorical`), `no_signal` mai approvato (5/5 `not_converged`),
 falsi allarmi su `clean` 0/5, 0 errori di infrastruttura: criterio soddisfatto. Riserve: (1) ogni blocker del benchmark viene dai
 controlli deterministici, nessuno dall'Evaluator, quindi il suo contributo non è misurato (lo misura M6 con e senza Evaluator);
 (2) `clean` 1 run su 5 fallito perché l'Evaluator ha esaurito `max_steps`; (3) su `no_signal` il ciclo ripete 3 volte lo stesso
