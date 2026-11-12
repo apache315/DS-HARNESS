@@ -1,6 +1,6 @@
 # kdd-agents: report di avanzamento e direzione
 
-Aggiornato il 2026-11-12. Fonte di verità del progetto: [PLAN.md](PLAN.md). Dettagli operativi: [CLAUDE.md](../CLAUDE.md).
+Aggiornato il 2026-11-12. Fonte di verità del progetto: [PLAN.md](PLAN.md) (piano v2; il piano originale è in [PLAN_v1.md](PLAN_v1.md)). Dettagli operativi: [CLAUDE.md](../CLAUDE.md).
 
 ## In una riga
 

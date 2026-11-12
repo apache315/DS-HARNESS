@@ -1,8 +1,9 @@
 # kdd-agents
 
-Fonte di verità: [docs/PLAN.md](docs/PLAN.md) (architettura, contratti, requisiti, milestone). Esiste una proposta di
-revisione, [docs/PLAN_v2.md](docs/PLAN_v2.md), in attesa di approvazione: finché non è approvata vale la v1. Se il piano
-sembra sbagliato o ambiguo, segnalarlo e chiedere: non correggerlo in silenzio.
+Fonte di verità: [docs/PLAN.md](docs/PLAN.md), piano v2 approvato il 2026-11-12 (architettura, contratti, sicurezza,
+valutazione, roadmap). Il piano originale è in [docs/PLAN_v1.md](docs/PLAN_v1.md) come storia. Le decisioni stanno in
+[docs/decisions.md](docs/decisions.md). Se il piano sembra sbagliato o ambiguo, segnalarlo e chiedere: non correggerlo
+in silenzio.
 
 ## Obiettivo
 
@@ -73,49 +74,22 @@ uv run python cli.py run-agent --data data/credit_g.csv --task "... il target è
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
 La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
-## Scostamenti e lacune rispetto al piano
-
-Decisioni prese (il piano non è stato modificato; riportarle in `docs/PLAN.md` quando lo si aggiorna):
-1. **Model agnostic:** interfaccia neutra `complete()` con tipi propri; un solo client, compatibile OpenAI (default,
-   Unsloth Studio). Il client Anthropic, che il piano prevedeva, è stato rimosso: l'utente non lo usa e non era verificato.
-2. **Sandbox:** subprocess con `sandbox-exec`, non Docker (RAM: 24 GB, modello da 13 GB). Da rivalutare in M3.
-3. **`max_tokens` della spec** = budget cumulativo input+output per `run_agent` (il piano non lo precisava).
-4. **`Transformation.script` obbligatorio** (il piano: "lista con script e motivazione").
-5. **Aggiunte fuori piano, motivate da run reali:** `run_python` rifiuta gli script con `except` che inghiottono
-   l'errore; evento `script_run`; SHA-256 dell'input nel log; `extra_body` per le opzioni del server locale.
-
-Lacune e punti aperti:
-- Guardrail di **tempo per agente** (principio 7) non implementato: c'è solo il timeout per script.
-- **DATAGEN non letto**, benché il piano lo preveda prima del codice.
-- `clean.parquet` con "split già fissato": formato non specificato. Proposta: colonna `split` (`train`/`test`).
-- `Issue.send_back_to` non ammette il Planner: un brief sbagliato non si può rimandare indietro.
-- `leakage_checks` è scritto prima che esista un modello: i leakage emersi dopo restano all'Evaluator.
-- Decisioni aperte del piano: modelli e budget per agente, se diventa tesi, Docker contro subprocess.
-
 ## Stato
 
-**Milestone corrente: M2 chiusa (2026-11-12). Prossimo: benchmark minimo con difetti piantati, poi M3.**
-Storia, risultati e direzione: [docs/REPORT.md](docs/REPORT.md).
+**Milestone corrente: M2.1 · Sandbox e tool robusti (branch `m2.1-sandbox-robusta`), in corso.** Storia, risultati e
+direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 9 di `docs/PLAN.md`.
 
-Fatto (155 test, nessuna chiamata di rete, ruff pulito; repository git inizializzato il 2026-11-12):
-- **M0:** setup e `notebooks/m0_manual_pipeline.ipynb` su `credit-g` (verificato da zero), con 30 errori tipici di un
-  agente. Riferimento per M3 (SEED=42): baseline ROC-AUC 0.50; logistica CV 0.773 ± 0.029, test 0.809 (IC95% 0.753-0.862).
-- **M1:** `models`, `schemas`, `events`, `run`, `tools` (read/write/list), `loop`, `cli.py run-agent`; test con modello
-  finto e risposte registrate (`tests/replay.py`, `tests/fixtures/`).
-- **Benchmark** (`benchmarks/`): 5 dataset da credit-g con verità attesa (`clean`, `leak_numeric`, `leak_categorical`,
-  `duplicates`, `no_signal`), punteggio per corrispondenza di testo e numeri sul `quality_report.json`, runner con N ripetizioni.
-- **M2:** `sandbox.py` (scrittura solo in `artifacts/`, `scripts/`, `tmp/`; rete bloccata; credenziali non leggibili;
-  timeout con kill dei figli; ambiente ripulito), tool `run_python` e `query_duckdb`, Data Engineer che calcola i numeri
-  con script.
-- **Run reali con Gemma locale** (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, ~20 token/s, contesto 8192, ragionamento
-  spento): su `credit_g.csv` completo 8-12 step, 66-84 s, report corretto (1000 righe, 0 mancanti, 0 duplicati, AUC
-  massimo `duration` 0.6286). Con il ragionamento attivo un run è fallito: 5021 token di ragionamento hanno saturato
-  il contesto. Con modelli piccoli le regole di prompt non bastano: i controlli vanno nel codice (vedi punto 5 sopra).
+Fatto prima di M2.1 (155 test, nessuna chiamata di rete, ruff pulito): M0 (notebook su `credit-g`; riferimento per M3,
+SEED=42: baseline ROC-AUC 0.50, logistica test 0.809, IC95% 0.753-0.862), M1 (loop, tool, client locale), M2 (sandbox,
+`run_python`, `query_duckdb`, Data Engineer che calcola i numeri con script), benchmark con difetti piantati in
+`benchmarks/`. Run reali con Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento):
+su `credit_g.csv` 8-12 step, 66-84 s, report corretto.
 
-Limiti noti: contesto massimo 8192 (con 32768 il modello non entra in RAM); la sandbox non è un container (letture
-altrove permesse salvo lista nera, memoria e processi figli non limitati, `sandbox-exec` deprecato e solo macOS).
+Problemi noti da risolvere in M2.1 (dalla revisione del 2026-11-12, confermati con attacchi eseguiti): segnali a processi
+esterni, letture nella home, figlio che sopravvive al timeout, FIFO che blocca i tool, query DuckDB senza timeout, coda
+dell'output persa, symlink creabili dallo script, nessun tetto di spazio per run.
 
-Prossimi passi:
-1. Leggere i risultati del benchmark (`benchmarks/results/`) e migliorare il Data Engineer dove fallisce (atteso:
-   leakage categorico, che l'agente non controlla).
-2. M3: Planner, Modeler, Reporter, `clean.parquet` con colonna `split`, `Brief`/`Metrics`, orchestratore con checkpoint.
+Limiti permanenti: contesto massimo 8192 token (con 32768 il modello non entra in RAM); la sandbox non è un container
+(memoria non limitata, `sandbox-exec` deprecato e solo macOS).
+
+Prossimi passi: chiudere M2.1 (criterio nel piano), poi M2.2 (benchmark affidabile), poi M3.

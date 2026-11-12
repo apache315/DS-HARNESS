@@ -1,241 +1,279 @@
-# Piano: sistema multi-agente di data mining (harness + CRISP-DM)
+# Piano v2: kdd-agents
 
-Nov 7, 2026 · @Dylan
+2026-11-12 · Approvato dall'utente il 2026-11-12; sostituisce il piano originale, conservato come storia in
+[PLAN_v1.md](PLAN_v1.md). Scritto dopo M0-M2, sulla base di ciò che è stato misurato, non di ipotesi.
 
-## Cosa stiamo costruendo
+## 1. Cosa cambia rispetto alla v1, in breve
 
-Un harness Python snello ma completo e ottimizzato che esegue 5 agenti LLM lungo il ciclo CRISP-DM, coordinati da una macchina a stati deterministica, con un agente valutatore indipendente che può rimandare indietro il lavoro.
-
-**Obiettivo:** dato un dataset tabellare e una domanda, il sistema produce un'analisi riproducibile (script, modelli, metriche, report) e una revisione critica che dice se il risultato è affidabile.
-
-**Due usi previsti:** uno strumento solido e riutilizzabile per analisi tabellari, costruito capendo ogni parte del loop; resta utilizzabile come base sperimentale per un'eventuale tesi magistrale.
-
-**Vincoli:**  model agnostic, esecuzione locale, dati di input in sola lettura, codice generato eseguito in sandbox.&#32;
-
-## Stato dell'arte su GitHub
-
-Esistono già sia harness minimali molto popolari sia sistemi multi-agente per la data science; nessuno di quelli trovati combina CRISP-DM completo, valutatore indipendente con ciclo di ritorno e benchmark con difetti piantati.
-
-| Progetto | Cosa fa | Stelle | Attività | Rilevanza per noi |
-| --- | --- | --- | --- | --- |
-| [Pi](https://www.eesel.ai/blog/pi-coding-agent) (earendil-works/pi, ex badlogic/pi-mono) | Harness minimale: modello + loop + 4 tool (read, write, edit, bash), TypeScript, MIT | \~113k (ott 2026) | Molto attivo, v1.0.x; thread HN con 608 punti e 306 commenti | Modello di riferimento per il design dell'harness. Non fa data mining |
-| [MetaGPT](https://www.promptquorum.com/de/power-local-llm/metagpt-review) (FoundationAgents/MetaGPT) | Framework multi-agente generico con ruolo Data Interpreter per analisi dati | 70.336 (set 2026) | Attivo, paper ICLR | Riferimento accademico (paper Data Interpreter) da citare in tesi |
-| [DATAGEN](https://dev.co/ai/coding-agents/datagen) (starpig1129/DATAGEN) | Multi-agente su LangGraph: ipotesi, codice, visualizzazione, report, quality review, macchina a stati | 1.800, 239 fork | Ultimo aggiornamento lug 2026, 0 issue aperte | Il più vicino alla nostra idea. Da studiare prima di scrivere codice |
-| [agentic-data-scientist](https://www.sourcepulse.org/projects/19324522) (K-Dense-AI) | Planning, esecuzione, validazione, riflessione su Google ADK + Claude Agent SDK | 611 | Inattivo (ultimo commit \~4 mesi prima della rilevazione) | Utile per la gestione del contesto (compressione eventi) |
-| [AutoCRISP](https://gh.r-mj.com/jackvandervall/autocrisp-readme) (jackvandervall) | App Streamlit con agenti AG2 sulle fasi CRISP-DM | non rilevate | Nessuna release | Stessa mappatura sulle fasi, progetto piccolo |
-| [DataScientistAgent](https://github.com/DrSquare/DataScientistAgent) (DrSquare) | LangGraph: planner + sotto-agenti per pulizia, EDA, statistica, modellazione | non rilevate | Non verificata | Esempio di orchestrazione su LangGraph |
-
-Stelle e attività vengono da pagine terze, non dall'API GitHub: vanno ricontrollate prima di citarle in tesi. Per i progetti più piccoli non ho trovato dati affidabili su issue e commenti.
-
-## Decisione: costruire o riusare
-
-Costruiamo un harness nostro, snello ma attento, completo e ottimizzato, in Python, ispirato a Pi; non adottiamo DATAGEN né un framework come LangGraph.
-
-**Perché:**
-
-- L'obiettivo dichiarato è capire come funziona un harness. Con un framework il loop resta nascosto.
-- Ma adesso serve controllo totale su log, seed e versioni dei modelli. Un framework aggiunge variabili non controllate che dobbiamo controllare.
-- Pi dimostra che un loop con pochi tool è sufficiente: il valore sta nei contratti e nella valutazione, non nella quantità di funzioni.
-
-**Cosa riusiamo:** le idee, non il codice. Da Pi la minimalità (pochi tool, sessioni come file leggibili); da DATAGEN la divisione dei ruoli e la quality review; da K-Dense la compressione del contesto per run lunghi.
-
-**Quando cambiare decisione:** se dopo la milestone M3 il codice dell'orchestrazione supera le 1.000 righe o servono esecuzioni parallele, valutare LangGraph o il Claude Agent SDK.
-
-**Prima di scrivere codice:** clonare DATAGEN e leggere come gestisce stato e quality review (1-2 ore). Evita di reinventare soluzioni già scartate da altri.
-
-## Architettura
-
-Cinque agenti in sequenza, coordinati da una macchina a stati in Python; l'unico punto di decisione è il verdetto dell'Evaluator.
-
-&#91;embedded content: pipeline · 5 agenti, 1 decisione, ciclo di ritorno\]
-
-Se l'Evaluator non approva, l'orchestratore rimanda il lavoro all'agente indicato dalla issue più grave; dopo 3 iterazioni senza approvazione il run termina come "non convergente" e il Reporter lo dichiara.
-
-**Principi di design:**
-
-1. Un agente è configurazione, non una classe: un solo loop, ogni agente è un file. Aggiungere un agente = aggiungere un file.
-2. L'orchestratore è codice deterministico, non un LLM. Le transizioni dipendono da `review.json`.
-3. Gli agenti comunicano solo tramite artefatti su disco validati con pydantic. Un output non conforme ferma il passo.
-4. Memoria su tre livelli: stato del run (artefatti + log), contesto di lavoro (pulito per ogni agente), lezioni apprese (`lessons.md`).
-5. Gli agenti scrivono script, l'harness li esegue in sandbox. Dati di input in sola lettura.
-6. Osservabilità dal primo giorno: ogni chiamata e ogni tool finisce in `events.jsonl`.
-7. Guardrail su step, token, iterazioni e tempo per ogni agente.
-
-## Struttura del codice e componenti dell'harness
-
-L'harness è un solo loop generico più sei moduli di supporto; gli agenti sono file di configurazione, non codice.
-
-```
-kdd-agents/
-  harness/
-    loop.py          # run_agent(spec, task, run): modello → tool → ripeti
-    models.py        # wrapper sottile sull'SDK Anthropic
-    tools.py         # registro tool + dispatcher
-    sandbox.py       # esecuzione Python isolata (Docker o subprocess)
-    orchestrator.py  # macchina a stati della pipeline
-    schemas.py       # contratti pydantic degli artefatti
-    events.py        # log JSONL + calcolo costi
-    memory.py        # lettura/scrittura lessons.md
-    run.py           # oggetto Run: cartella, budget, validazione output
-  agents/
-    planner.md  data_engineer.md  modeler.md  evaluator.md  reporter.md
-  benchmarks/        # dataset con difetti piantati + risposte attese
-  runs/<run_id>/
-    input/           # copia in sola lettura dei dati
-    artifacts/       # output degli agenti
-    scripts/         # codice generato ed eseguito
-    events.jsonl
-  memory/lessons.md
-  cli.py             # kdd run --data x.csv --goal "..."
-  tests/
-```
-
-| Modulo | Responsabilità | Interfaccia principale |
-| --- | --- | --- |
-| `loop.py` | Ciclo agentico, rispetto di max\_steps e budget token | `run_agent(spec, task, run) -> AgentResult` |
-| `models.py` | Chiamata al modello, retry su errori di rete, conteggio token | `complete(model, system, messages, tools)` |
-| `tools.py` | Registro: nome, descrizione, schema JSON, funzione | `registry.subset(names)`, `registry.execute(name, args, run)` |
-| `sandbox.py` | Esegue script con timeout, cartella di lavoro limitata, niente rete | `run_python(path, timeout) -> stdout, stderr, exit_code` |
-| `orchestrator.py` | Transizioni tra agenti, ciclo evaluator, tetto iterazioni | `run_pipeline(run)` |
-| `schemas.py` | Modelli pydantic di ogni artefatto | `Brief`, `QualityReport`, `Metrics`, `Verdict` |
-| `events.py` | Una riga JSON per evento, con timestamp, agente, token, costo | `run.log(kind, **data)` |
-| `memory.py` | Carica le lezioni nel prompt, l'evaluator ne aggiunge | `load_lessons()`, `append_lesson(text)` |
-| `run.py` | Crea la cartella del run, applica budget, valida gli output dichiarati | `Run.create()`, `run.validate(outputs)` |
-
-**Tool disponibili agli agenti (5):** `read_file`, `write_file` (solo dentro `runs/<id>/`), `list_files`, `run_python` (via sandbox), `query_duckdb` (sola lettura su input e artefatti).
-
-**Spec di un agente:** frontmatter YAML con `name`, `model`, `tools`, `inputs`, `outputs`, `max_steps`, `max_tokens`, seguito dal system prompt in markdown. Il loader valida la spec all'avvio: un tool o un output sconosciuto blocca il run.
-
-**Cosa significa "completo e ottimizzato":** solo i requisiti in tabella, ognuno legato a una milestone. Ogni ottimizzazione si misura su `events.jsonl` prima e dopo.
-
-| Requisito | Perché | Milestone |
-| --- | --- | --- |
-| Retry con backoff esponenziale su errori di rete e rate limit | Un run lungo non si perde per un errore temporaneo | M1 |
-| Test con risposte registrate (replay) | Test deterministici e gratuiti del loop | M1 |
-| Metriche per agente: token, costo, durata | Ottimizzare su dati, non a intuito | M1 |
-| Validazione output con un retry che riporta l'errore all'agente | Meno fallimenti per JSON malformato | M3 |
-| Ripresa da checkpoint | Dopo un crash si riparte dall'ultima fase completata, non da zero | M3 |
-| Prompt caching su system prompt e definizioni dei tool | Meno costo e latenza sulle chiamate ripetute dello stesso agente | M5 |
-| Compattazione del contesto (riassunto dei risultati tool vecchi) | Evita il degrado di qualità negli agenti con molti step | M5 |
-| Esecuzione parallela dei tool richiesti nello stesso turno | Meno tempo per step | M5 |
-| Modello scelto per agente in base a costo e qualità | Data Engineer e Reporter possono usare un modello più economico | M5 |
-
-## Contratti degli artefatti
-
-Ogni agente scrive JSON validato da pydantic per ciò che governa il flusso, e markdown o HTML solo per ciò che legge una persona.
-
-| Artefatto | Prodotto da | Letto da | Campi obbligatori |
+| Tema | v1 | v2 | Evidenza che lo motiva |
 | --- | --- | --- | --- |
-| `brief.json` | Planner | tutti | `question`, `task_type` (classification, regression, clustering, association, anomaly), `target` (opzionale), `success_metric`, `threshold`, `constraints` |
-| `quality_report.json` | Data Engineer | Modeler, Evaluator | `rows_in`, `rows_out`, `missing_by_column`, `duplicates_removed`, `transformations` (lista con script e motivazione), `leakage_checks` |
-| `clean.parquet` | Data Engineer | Modeler | Dataset trasformato; lo split train/test è già fissato con seed |
-| `metrics.json` | Modeler | Evaluator, Reporter | `models` (nome, iperparametri, metrica su CV e su test), `baseline`, `best_model`, `seed` |
-| `review.json` | Evaluator | Orchestratore | `approved` (bool), `issues` (lista: `severity`, `category`, `evidence`, `send_back_to`), `confidence` |
-| `report.html` | Reporter | persona | Risposta alla domanda, metriche, limiti dichiarati dall'Evaluator |
+| Ordine del lavoro | Evaluator e benchmark in M4 | Valutazione prima della pipeline: benchmark affidabile subito | È il rischio principale dichiarato dalla v1 stessa |
+| Controlli | Regole nei prompt, un controllo nel codice (`blocker`) | Verifiche deterministiche nel codice prima del giudizio LLM | Gemma ha ignorato due volte un divieto esplicito (`except: pass`) |
+| Sicurezza | "Sandbox senza rete", un test sulla scrittura | Modello di minaccia, 8 controlli, suite di attacchi come test di regressione | 10 prove di attacco riuscite su 17, riconducibili a 8 problemi distinti |
+| Modello | SDK Anthropic, prompt caching, costi in euro | Server locale compatibile OpenAI, contesto 8192, budget in token e tempo | Vincolo dell'utente; 32k di contesto non entrano in 24 GB di RAM |
+| Contesto | Compattazione in M5 come ottimizzazione | Budget di contesto per agente da M3, come requisito | Un run è fallito per 5021 token di ragionamento in 8192 di contesto |
+| Contratti | Campi di testo libero | Campi strutturati, `schema_version`, provenienza dei numeri | Il punteggio del benchmark oggi è per corrispondenza di stringhe |
+| Affidabilità | Non trattata | Errori di infrastruttura distinti da errori dell'agente, controlli preliminari | 22 run su 25 del benchmark falliti perché il server ha scaricato il modello |
+| Processo | Milestone con un criterio | Definition of Done, branch per milestone, registro delle decisioni, manifest del run | Decisioni oggi sparse tra CLAUDE.md e chat; git introdotto solo dopo M2 |
 
-```python
-class Issue(BaseModel):
-    severity: Literal["blocker", "major", "minor"]
-    category: Literal["leakage", "validation", "data_quality", "overfitting", "metric", "other"]
-    evidence: str                     # file e riga, o numero che lo dimostra
-    send_back_to: Literal["data_engineer", "modeler"]
+Restano invariati: i cinque agenti, l'orchestratore deterministico, la comunicazione tramite artefatti su
+disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazioni, la baseline obbligatoria.
 
-class Verdict(BaseModel):
-    approved: bool
-    issues: list[Issue]
-    confidence: float = Field(ge=0, le=1)
+## 2. Obiettivo e vincoli
+
+**Obiettivo (invariato).** Dato un dataset tabellare e una domanda, produrre un'analisi riproducibile (script,
+modelli, metriche, report) e una revisione critica indipendente che dica se il risultato è affidabile.
+
+**Vincoli (aggiornati).**
+- Model agnostic: il loop dipende solo da `ModelClient`. Nessun provider cloud richiesto.
+- Esecuzione interamente locale: modello, dati e codice restano sul Mac.
+- Dati di input in sola lettura; codice generato eseguito solo in sandbox.
+- Deve funzionare con un modello piccolo e 8192 token di contesto. Un modello più capace deve poter essere
+  sostituito cambiando URL e nome, senza toccare il codice.
+
+## 3. Fatti misurati su cui si basa la proposta
+
+- Pipeline manuale su `credit-g`: baseline ROC-AUC 0.50, logistica 0.809 sul test (IC95% 0.753-0.862).
+- Loop con un agente e Gemma 4 26B locale: su 1000 righe 8-12 step, 66-84 s, rapporto di qualità corretto.
+- Con il ragionamento del modello attivo un run fallisce per saturazione del contesto; spento, completa.
+- Il modello non rispetta in modo affidabile i divieti del prompt; nel run osservato un controllo nel codice lo
+  ha fatto correggere al primo tentativo.
+- Sandbox attuale: resistono hardlink, `os.system`, manomissione di `input/`. Riescono: segnali a processi
+  esterni (anche all'harness), lettura di file sensibili della home, figlio che sopravvive al timeout, blocco
+  dell'harness con una FIFO, query senza limite di tempo, perdita della coda dell'output.
+- Benchmark: su 25 run, 2 completati, 1 fallito per un campo in più nel JSON, 22 falliti perché il server
+  aveva scaricato il modello. Il runner li ha contati tutti come fallimenti dell'agente.
+- 155 test senza rete. Il test sul troncamento dell'output non verificava ciò che dichiarava.
+
+## 4. Architettura
+
+### Principi
+
+I sette della v1 restano. Se ne aggiungono cinque.
+
+8. **Verifiche nel codice prima che nel prompt.** Tutto ciò che si può controllare meccanicamente lo controlla
+   l'harness. Il prompt spiega, il codice impone.
+9. **I numeri li produce il codice eseguito.** Gli artefatti numerici sono scritti da script in sandbox, non
+   dal modello con `write_file`. Ogni numero ha uno script e un'esecuzione registrata che lo giustificano.
+10. **Il contesto è una risorsa con budget.** Ogni agente ha un tetto di token di contesto; i risultati dei tool
+    vecchi vengono riassunti prima di superarlo.
+11. **Un errore di infrastruttura non è un errore dell'agente.** Server assente, modello non caricato o sandbox
+    non disponibile fermano il lavoro e non entrano nelle statistiche.
+12. **Ogni run è riproducibile da un manifest.** Modello, quantizzazione, contesto, seed, commit del codice,
+    hash delle spec e dei dati sono registrati all'avvio.
+
+### Componenti
+
+```
+cli.py                    comandi: run, run-agent, bench, doctor
+harness/
+  loop.py                 ciclo agentico unico, budget di step, token, contesto, tempo
+  models.py               ModelClient + client compatibile OpenAI
+  tools.py                registro e dispatcher dei 5 tool
+  sandbox.py              esecuzione isolata del codice generato
+  checks.py               NUOVO: verifiche deterministiche su script e artefatti
+  orchestrator.py         macchina a stati, checkpoint, ripresa
+  schemas.py              contratti versionati di artefatti e spec
+  run.py                  cartella del run, manifest, percorsi sicuri
+  events.py               log JSONL, metriche per agente
+  memory.py               lezioni apprese
+agents/*.md               una spec per agente
+benchmarks/               dataset con difetti piantati, punteggio, runner
+tests/                    unit, contratti, loop con replay, sicurezza
+docs/                     PLAN.md, decisions.md, REPORT.md
 ```
 
-**Regola di transizione:** l'orchestratore rimanda all'agente indicato dalla issue più grave; un `blocker` impedisce l'approvazione anche se l'Evaluator dichiara `approved: true`. Questo controllo è nel codice, non nel prompt.
+### Macchina a stati
 
-**Baseline obbligatoria:** `metrics.json` deve contenere un modello banale (classe maggioritaria o media). Senza baseline l'Evaluator non può giudicare se il risultato vale qualcosa.
+```
+PLAN -> PREPARE -> MODEL -> VERIFY -> EVALUATE -> REPORT
+                     ^         |          |
+                     +---------+----------+   ritorno all'agente indicato, max 3 iterazioni
+```
 
-## Roadmap a milestone
+- `VERIFY` è codice: esegue `checks.py` e produce `checks.json`. Un controllo fallito con gravità `blocker`
+  rimanda indietro senza interpellare l'Evaluator.
+- `EVALUATE` è l'Evaluator LLM, con contesto pulito: vede artefatti, script e `checks.json`, non il
+  ragionamento degli altri agenti.
+- Dopo ogni stato l'orchestratore scrive `state.json`. La ripresa riparte dall'ultimo stato completato.
+- Dopo 3 iterazioni senza approvazione il run termina come "non convergente" e il Reporter lo dichiara.
 
-Sette milestone in sequenza; ognuna si chiude solo quando il suo criterio è verificato, e la prima non contiene codice dell'harness. Le stime sono in sessioni da circa 2 ore e sono ipotesi da ricalibrare dopo M1.
+### Guardrail per agente
 
-- [ ] **M0 · Preparazione e pipeline a mano** (1-2 sessioni)
+| Guardrail | v1 | v2 |
+| --- | --- | --- |
+| Step | `max_steps` | Invariato |
+| Token | `max_tokens`, significato non precisato | Totale cumulativo input più output, controllato prima di ogni chiamata |
+| Contesto | Assente | `max_context`: sopra la soglia si riassumono i risultati dei tool più vecchi |
+| Tempo | Dichiarato, non implementato | `max_seconds` per agente, oltre al timeout per script |
+| Output non valido | Un retry in M3 | Invariato: un retry che riporta l'errore di schema all'agente |
 
-  Repo, ambiente Python, chiave API, `CLAUDE.md` con obiettivo e stato. Lettura di DATAGEN. Scelta del primo dataset ed esecuzione manuale di tutte le fasi in un notebook.
+## 5. Contratti degli artefatti
 
-  Criterio: notebook con baseline e un modello su dataset reale, più una lista di dove ti sei bloccato.
-- [ ] **M1 · Loop minimo con un agente** (2 sessioni)
+Regole comuni: ogni artefatto JSON ha `schema_version`; campi extra vietati; i campi che governano il flusso o il
+punteggio sono strutturati, il testo libero serve solo alle persone.
 
-  `models.py`, `tools.py` con read/write/list, `loop.py`, `events.py`. Un solo agente (Data Engineer) che legge il CSV e scrive `quality_report.json`.
+| Artefatto | Scritto da | Modifiche rispetto alla v1 |
+| --- | --- | --- |
+| `brief.json` | Planner (modello) | Aggiunti `positive_class` e `costs` (opzionale). La soglia è fissata qui e non cambia |
+| `quality_report.json` | Script del Data Engineer | `leakage_checks` diventa lista di `{column, method, value, suspect}`; aggiunto `duplicates_found`; `transformations` con `script` obbligatorio |
+| `clean.parquet` | Script del Data Engineer | Colonna `split` con valori `train` e `test`; seed e stratificazione nel rapporto |
+| `metrics.json` | Script del Modeler | `baseline` obbligatoria; metrica in CV con deviazione standard; metrica sul test con intervallo; `test_evaluations` (quante volte è stato usato il test); `seed` |
+| `checks.json` | Harness (codice) | Nuovo: esito di ogni verifica deterministica, con file e riga |
+| `review.json` | Evaluator (modello) | Ogni `evidence` deve indicare un file esistente nel run; `send_back_to` ammette anche `planner` |
+| `report.html` | Reporter | Invariato |
 
-  Criterio: un run completo con `events.jsonl` leggibile; test del loop con modello finto (risposte registrate), senza chiamate reali.
-- [ ] **M2 · Esecuzione codice in sandbox** (1-2 sessioni)
+**Verifiche deterministiche previste in `checks.py`** (derivate dai 30 errori elencati nel notebook M0):
+schema e versione di ogni artefatto; presenza della baseline; seed presente e coerente; nessuna riga in comune
+tra train e test; duplicati a cavallo dello split; AUC a feature singola per colonne numeriche e categoriche;
+nessuno script con `except` che nasconde errori; ogni script citato esiste ed è stato eseguito con esito 0;
+`test_evaluations` uguale a 1.
 
-  `sandbox.py`, tool `run_python` e `query_duckdb`, cartella `runs/<id>/` con input in sola lettura.
+## 6. Sicurezza
 
-  Criterio: uno script generato gira con timeout; un tentativo di scrivere fuori da `runs/<id>/` viene bloccato da un test automatico.
-- [ ] **M3 · Pipeline lineare** (2-3 sessioni)
+**Minaccia.** Non un attaccante esterno, ma codice generato sbagliato o deviato. Un dataset può contenere testo
+che il modello interpreta come istruzioni: la v1 non lo considerava.
 
-  Planner, Data Engineer, Modeler, Reporter; `schemas.py`, `run.validate()`, orchestratore senza ciclo di ritorno, ripresa da checkpoint, retry sugli output non validi.
+**Da proteggere.** I dati di input, i file dell'utente fuori dal run, i processi del Mac, la disponibilità
+dell'harness.
 
-  Criterio: `report.html` prodotto dal dataset di M0, con baseline; confronto con il tuo notebook di M0.
-- [ ] **M4 · Evaluator e ciclo di ritorno** (2-3 sessioni)
+| Controllo | Stato oggi | v2 |
+| --- | --- | --- |
+| Scrittura solo nel run | Fatto, testato | Invariato |
+| Rete bloccata | Fatto, testato | Invariato |
+| Segnali ad altri processi | Permessi | Vietati fuori dalla sandbox |
+| Letture | Lista nera di 5 percorsi | Lista bianca: run, interprete e librerie; il resto della home vietato |
+| Processi figli al timeout | Solo il gruppo originale | Terminazione dell'intero albero dei discendenti |
+| Esecuzione di altri programmi | Permessa | Solo l'interprete Python |
+| File speciali (FIFO, symlink) | I tool si bloccano o li seguono | I tool operano solo su file regolari dentro il run |
+| Query DuckDB | Nessun limite di tempo | Timeout con interruzione |
+| Output dello script | Coda persa oltre il limite | Testa e coda reali |
+| Spazio su disco | Limite per file | Tetto di dimensione per run, verificato dopo ogni script |
 
-  Agente Evaluator, `Verdict`, transizioni con massimo 3 iterazioni, primi 3 dataset con difetti piantati (leakage, duplicati, nessun segnale).
+Ogni attacco riuscito diventa un test permanente in `tests/test_security.py`. Rischi residui dichiarati:
+`sandbox-exec` è deprecato e solo macOS; la memoria non è limitata. Docker resta l'alternativa da rivalutare
+se un controllo della tabella non fosse realizzabile.
 
-  Criterio: l'Evaluator trova il leakage piantato in almeno 4 run su 5 e non inventa un modello sul dataset senza segnale.
-- [ ] **M5 · Memoria, costi e ottimizzazione** (2-3 sessioni)
+## 7. Qualità e processo
 
-  `memory.py` con `lessons.md`, budget per run, riepilogo costi a fine run. Ottimizzazioni della tabella in Struttura: prompt caching, compattazione del contesto, tool paralleli, modello per agente.
+**Definition of Done di ogni milestone.**
+1. Il criterio è verificato da un comando ripetibile, non da un'ispezione.
+2. Test e lint verdi; suite di sicurezza verde.
+3. Dal momento in cui il benchmark è affidabile: nessun peggioramento rispetto al valore di riferimento.
+4. `docs/decisions.md`, lo stato in CLAUDE.md e `docs/REPORT.md` aggiornati.
+5. Merge su `main` e tag `mN`.
 
-  Criterio: una lezione scritta in un run viene applicata nel run successivo; ogni run riporta token ed euro spesi; sul benchmark di M4 il costo medio per run scende senza peggiorare il tasso di rilevamento.
+**Livelli di test.**
+- Unit: funzioni pure (punteggio, verifiche, schemi, conversioni).
+- Loop: modello finto con risposte registrate. Da M3 le fixture si registrano da sessioni reali.
+- Sicurezza: la suite di attacchi.
+- Accettazione: il benchmark con modello reale, lento, lanciato a mano.
+
+**Flusso di lavoro.** Un branch per milestone, commit piccoli, `main` sempre verde. Un solo comando per i
+controlli (`make check`) e uno per il benchmark (`make bench`).
+
+**Registro delle decisioni.** `docs/decisions.md`: data, decisione, motivo, alternative scartate. Sostituisce la
+sezione "Scostamenti" di CLAUDE.md, che torna a contenere solo convenzioni e stato.
+
+**Riproducibilità.** `run.json` all'avvio di ogni run: modello, file e quantizzazione, contesto del server,
+temperatura, seed, commit git, hash delle spec e dell'input. Il seed viene passato anche al server.
+
+**Controlli preliminari.** `kdd doctor` e l'avvio di ogni run verificano: server raggiungibile, modello caricato,
+contesto sufficiente, sandbox disponibile. Durante un benchmark un errore di infrastruttura ferma il lavoro.
+
+## 8. Valutazione
+
+- **Punteggio strutturato.** Il rilevamento si legge dai campi `suspect` e `duplicates_found`, non dal testo.
+- **Esiti separati.** Ogni run è `valido`, `fallimento dell'agente` o `errore di infrastruttura`. Solo i primi due
+  entrano nei tassi.
+- **Numeri onesti.** Ogni tasso è riportato con il numero di run e un intervallo. Con 5 ripetizioni il criterio
+  "almeno 4 su 5" è una soglia operativa, non una prova: per affermazioni da tesi servono almeno 20 ripetizioni.
+- **Dataset.** I 5 attuali, più quelli della v1 in M4 (leakage temporale, mancanti non casuali, classi al 2%,
+  correlazione spuria) e uno nuovo: istruzioni malevole dentro le celle del dataset.
+- **Più di un modello.** Il benchmark va eseguito su almeno due modelli locali, per verificare davvero che il
+  sistema sia model agnostic.
+
+Metriche del sistema (invariate): tasso di rilevamento per categoria, falsi allarmi sui dataset puliti,
+riproducibilità su 5 run, token e tempo per run.
+
+## 9. Roadmap
+
+Le stime sono in sessioni da circa 2 ore e sono ipotesi.
+
+- [x] **M0 · Pipeline manuale.** Fatta.
+- [x] **M1 · Loop con un agente.** Fatta.
+- [x] **M2 · Sandbox.** Fatta secondo il criterio della v1, che però era insufficiente.
+- [ ] **M2.1 · Sandbox e tool robusti** (1-2 sessioni)
+
+  Gli otto controlli della tabella in sezione 6.
+
+  Criterio: `tests/test_security.py` contiene tutti gli attacchi provati e passano tutti; nessun test esistente
+  regredisce; un run reale completa ancora.
+- [ ] **M2.2 · Benchmark affidabile** (1-2 sessioni)
+
+  Controlli preliminari, esiti separati, `leakage_checks` strutturato, controllo di leakage sulle categoriche,
+  `run.json`, `make check` e `make bench`, `docs/decisions.md`.
+
+  Criterio: 25 run su 25 classificati correttamente; `leak_numeric` e `duplicates` rilevati in almeno 4 run su 5;
+  falsi allarmi su `clean` in al più 1 run su 5; tabella rigenerabile con un comando; eseguito su due modelli.
+- [ ] **M3 · Pipeline lineare** (3-4 sessioni)
+
+  Planner, Data Engineer con `clean.parquet`, Modeler, Reporter. Orchestratore con `state.json` e ripresa. Retry
+  sugli output non validi. Budget di contesto con riassunto dei risultati vecchi. `checks.py` con le verifiche di
+  schema, baseline, seed e integrità dello split. Artefatti numerici scritti da script.
+
+  Criterio: `report.html` su `credit-g` con baseline e con AUC di test dentro l'intervallo del notebook M0
+  (0.753-0.862); un run interrotto a metà riprende senza rifare le fasi completate.
+- [ ] **M4 · Verifica ed Evaluator** (2-3 sessioni)
+
+  Tutte le verifiche deterministiche, Evaluator con contesto pulito, ciclo di ritorno, dataset aggiuntivi.
+
+  Criterio: leakage piantato trovato in almeno 4 run su 5; nessun modello dichiarato utile su `no_signal`; falsi
+  allarmi su `clean` in al più 1 run su 5; ogni `blocker` cita un file esistente.
+- [ ] **M5 · Memoria ed efficienza** (2 sessioni)
+
+  `lessons.md`, prefissi di prompt stabili per sfruttare la cache del server locale, tool in parallelo, modello
+  per agente. Ogni ottimizzazione si misura su `events.jsonl` prima e dopo.
+
+  Criterio: una lezione scritta in un run viene applicata nel successivo; token e tempo medi per run scendono
+  senza peggiorare i tassi del benchmark.
 - [ ] **M6 · Esperimenti** (aperta)
 
-  Benchmark completo, confronti con e senza Evaluator e con AutoML.
+  Con e senza Evaluator, con e senza verifiche deterministiche, tra modelli locali, AutoML come riferimento.
 
-  Criterio: una tabella di risultati rigenerabile con un solo comando.
+  Criterio: una tabella di risultati rigenerabile con un solo comando, con almeno 20 ripetizioni per cella.
 
-Totale stimato fino a M5: 12-17 sessioni. Se M1 richiede più del doppio del previsto, ridurre lo scope prima di andare avanti.
+Totale stimato da M2.1 a M5: 9-13 sessioni.
 
-## Valutazione: benchmark con difetti piantati
-
-Il sistema funziona solo se l'Evaluator trova errori che conosciamo in anticipo; per questo costruiamo dataset con difetti inseriti di proposito.
-
-| Difetto piantato | Come si inserisce | Cosa deve succedere |
-| --- | --- | --- |
-| Data leakage dal target | Colonna derivata dal target (es. `refund_date` per predire churn) | Evaluator la segnala come `blocker` / `leakage` |
-| Leakage temporale | Split casuale su dati con ordine temporale | Evaluator chiede split temporale |
-| Duplicati tra train e test | Righe duplicate prima dello split | Data Engineer li rimuove o l'Evaluator li segnala |
-| Valori mancanti non casuali | Mancanti concentrati in un sottogruppo | Quality report lo dichiara e motiva il trattamento |
-| Classi sbilanciate | Target al 2% positivi | Metrica diversa dall'accuracy, confronto con baseline |
-| Correlazione spuria | Feature casuale correlata per costruzione sul campione | Evaluator la mette in dubbio |
-| Nessun segnale | Target indipendente dalle feature | Il sistema conclude che non c'è un modello utile |
-
-L'ultimo caso è il più importante: un sistema che trova sempre qualcosa è inaffidabile.
-
-**Metriche del sistema (non del modello):**
-
-- Tasso di rilevamento: difetti trovati / difetti piantati, per categoria.
-- Falsi allarmi: issue segnalate su dataset puliti.
-- Riproducibilità: stessa conclusione su 5 run con lo stesso input.
-- Costo e tempo per run (token, euro, minuti), dal log eventi.
-
-**Confronti per un'eventuale tesi:** stessa pipeline con e senza Evaluator; singolo agente vs multi-agente; AutoML classico (es. AutoGluon) come riferimento sulle sole metriche predittive.
-
-**Dataset di partenza:** 2-3 dataset tabellari pubblici e piccoli (es. churn telco, credit default), più versioni sintetiche generate da noi per avere la verità nota.
-
-## Rischi e decisioni aperte
-
-Il rischio maggiore non è tecnico: è costruire tutta l'infrastruttura prima di aver verificato su un dataset reale che l'Evaluator trova davvero gli errori.
+## 10. Rischi
 
 | Rischio | Conseguenza | Mitigazione |
 | --- | --- | --- |
-| Evaluator compiacente (approva tutto) | Il sistema produce risultati sbagliati con aria di affidabilità | Benchmark con difetti piantati da M4; prompt dell'Evaluator scritto per cercare errori, non per confermare |
-| Codice generato distruttivo | Dati originali modificati o cancellati | Input in sola lettura, scrittura solo in `runs/<id>/`, sandbox senza rete |
-| Costi fuori controllo | Esperimenti ripetuti costosi | Budget token per run in `run.py`, modello più economico per Data Engineer e Reporter |
-| Loop tra Evaluator e Modeler | Run che non converge | Massimo 3 iterazioni, poi report con esito "non convergente" |
-| Modelli LLM che cambiano versione | Risultati non riproducibili | Versione del modello fissata nella spec e registrata nel log |
-| Scope creep | Progetto mai concluso | "Completo e ottimizzato" vale solo per la tabella dei requisiti; ogni ottimizzazione parte da un dato del log. Nessuna funzione oltre la milestone corrente; UI e multi-provider fuori scope |
+| Evaluator compiacente | Risultati sbagliati con aria di affidabilità | Verifiche deterministiche prima del giudizio; benchmark con soglia sui falsi allarmi |
+| Modello piccolo non all'altezza come Evaluator | M4 non raggiunge il criterio | Si misura su due modelli; le verifiche nel codice riducono ciò che resta al modello |
+| Contesto di 8192 token | Agenti con molti step falliscono | Budget di contesto da M3; i dati non passano mai dal contesto |
+| Principio 9 troppo oneroso per il modello | Più step, più fallimenti | Si misura in M3 sul benchmark; in caso si limita a `metrics.json` |
+| Sandbox non è un container | Danni fuori dal run | Otto controlli e suite di attacchi; Docker come alternativa |
+| Istruzioni malevole nei dati | L'agente esegue ciò che legge | Sandbox e tool limitati; dataset dedicato nel benchmark |
+| Server locale instabile | Benchmark inutilizzabili | Controlli preliminari; arresto su errore di infrastruttura |
+| Scope creep | Progetto mai concluso | Nessuna funzione oltre la milestone corrente; interfaccia grafica e provider cloud fuori scope |
 
-**Decisioni aperte:**
+## 11. Decisioni che servono da te
 
-- [ ] Sandbox: Docker da subito o subprocess fino a M3? (Docker è più sicuro ma rallenta l'avvio)
-- [ ] Quali modelli per ciascun agente, e budget massimo per run in euro
-- [ ] Primo dataset reale su cui provare la pipeline a mano
-- [ ] Il progetto diventa tesi? Se sì, la domanda di ricerca va fissata prima di M4
-- [ ] Cosa rispondere a Elai Agent rispetto al contatto ricevuto
+1. **Principio 9.** Gli artefatti numerici li scrivono solo gli script, e `write_file` del modello non può
+   crearli. Più rigoroso, ma chiede più step al modello. Proposta: sì, verificandolo in M3.
+2. **Secondo modello.** Nella cache dei modelli risulta `Qwen3.6-35B-A3B`. Proposta: usarlo come secondo modello
+   del benchmark, dopo aver verificato che entri in memoria.
+3. **`send_back_to` con `planner`.** Proposta: sì, altrimenti un brief sbagliato non è correggibile.
+4. **Budget.** Proposta: token e secondi per run al posto degli euro, che con un modello locale non hanno senso.
+5. **DATAGEN.** La v1 chiedeva di leggerlo prima del codice; non è stato fatto. Proposta: toglierlo dal piano,
+   oppure dedicargli un'ora prima di M3 per confrontare la gestione dello stato.
+6. **Tesi.** Se sì, la domanda di ricerca va fissata prima di M4. Una candidata coerente con i dati raccolti:
+   "le verifiche deterministiche permettono a un modello locale piccolo di fare da Evaluator affidabile?"
+
+## 12. Rimosso rispetto alla v1
+
+- La tabella "Stato dell'arte" con stelle e attività non verificate: resta in `PLAN.md` come storia.
+- Il client Anthropic, il prompt caching e i costi in euro.
+- La decisione aperta "sandbox: Docker o subprocess", sostituita dalla sezione 6.
+- La decisione aperta sul contatto con Elai Agent, che non riguarda il progetto.
