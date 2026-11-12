@@ -63,7 +63,7 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 - **Pipeline completa** (`orchestrator.py`, `checks.py`): PLAN, PREPARE, MODEL, REPORT con quattro agenti (Planner, Data
   Engineer, Modeler, Reporter). `state.json` dopo ogni fase, verifiche deterministiche dopo ognuna, ripresa dall'ultima
   fase valida, budget di contesto. I numeri di `metrics.json` e il dataset pulito si scrivono solo da script.
-- **Qualità**: 176 test senza rete, di cui 21 di sicurezza (modello finto con risposte registrate), ruff pulito.
+- **Qualità**: 238 test senza rete, di cui 21 di sicurezza (modello finto con risposte registrate), ruff pulito.
 
 ## Decisioni prese e perché
 
