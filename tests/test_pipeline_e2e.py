@@ -1,8 +1,8 @@
 """Pipeline intera attraverso loop, orchestratore, tool, sandbox e verifiche reali.
 
-Il modello è programmato (`PolicyClient`): per ogni agente esegue le azioni che un buon agente farebbe,
-cioè scrivere ed eseguire gli script di riferimento dei prompt e comporre il rapporto dai loro output.
-Così si prova tutto il cablaggio, compresa la ripresa dopo un crash, senza un modello vero.
+Il modello è programmato (`PolicyClient`): per ogni agente fa ciò che farebbe un buon agente,
+cioè scrive ed esegue gli script di riferimento dei prompt e compone il rapporto dai loro output.
+Così si prova tutto il cablaggio, ripresa dopo un crash compresa, senza un modello vero.
 """
 
 import json
@@ -56,10 +56,9 @@ def call(name: str, i: int, **args) -> ModelResponse:
 
 
 def done(text="fatto") -> ModelResponse:
-    return ModelResponse(
-        message=Message(role="assistant", text=text), usage=Usage(input_tokens=500, output_tokens=5),
-        stop_reason="end_turn", model="prog",
-    )  # fmt: skip
+    usage = Usage(input_tokens=500, output_tokens=5)
+    message = Message(role="assistant", text=text)
+    return ModelResponse(message=message, usage=usage, stop_reason="end_turn", model="prog")
 
 
 def last_json(messages: list[Message], nth: int) -> dict:
@@ -89,14 +88,22 @@ class PolicyClient:
         if agent == "data_engineer":
             if step == 4:
                 profile, prep = last_json(messages, 0), last_json(messages, 1)
+                transformation = {
+                    "description": "Split stratificato",
+                    "reason": "test indipendente",
+                    "script": "scripts/prepara.py",
+                }
                 report = {
-                    "schema_version": 1, "rows_in": profile["rows_in"], "rows_out": prep["rows_out"],
+                    "schema_version": 1,
+                    "rows_in": profile["rows_in"],
+                    "rows_out": prep["rows_out"],
                     "missing_by_column": profile["missing_by_column"],
-                    "duplicates_found": profile["duplicates_found"], "duplicates_removed": 0,
-                    "transformations": [{"description": "Split stratificato", "reason": "test indipendente",
-                                         "script": "scripts/prepara.py"}],
-                    "leakage_checks": profile["leakage_checks"], "split": prep["split"],
-                }  # fmt: skip
+                    "duplicates_found": profile["duplicates_found"],
+                    "duplicates_removed": 0,
+                    "transformations": [transformation],
+                    "leakage_checks": profile["leakage_checks"],
+                    "split": prep["split"],
+                }
                 return call(
                     "write_file",
                     4,
@@ -180,7 +187,7 @@ def test_whole_pipeline_with_real_loop_tools_sandbox_and_checks(dataset, tmp_pat
     assert f"{metrics['test']['value']:.3f}" in report and "Sì, con riserve." in report
     assert metrics["test_evaluations"] == 1 and metrics["baseline"]["test"] == pytest.approx(0.5)
 
-    # Gli agenti non possono scrivere i numeri: metrics.json esiste solo perché lo script l'ha prodotto.
+    # Gli agenti non scrivono i numeri: metrics.json esiste solo perché l'ha prodotto uno script.
     events = [json.loads(ln) for ln in (run.root / "events.jsonl").read_text().splitlines()]
     scripts = [e["script"] for e in events if e["kind"] == "script_run" and e["exit_code"] == 0]
     assert scripts == [
