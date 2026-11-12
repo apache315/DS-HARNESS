@@ -48,21 +48,6 @@ def test_timeout_kills_the_process(run):
     assert res.timed_out and res.exit_code is None and res.duration_s < 10
 
 
-def test_timeout_kills_child_processes_too(run, tmp_path):
-    marker = tmp_path / "figlio_vivo.txt"
-    code = (
-        "import subprocess\n"
-        f"subprocess.Popen(['/bin/sh', '-c', 'sleep 3; echo vivo > {marker}'])\n"
-        "import time; time.sleep(60)\n"
-    )
-    res = execute(run, code, timeout=1)
-    assert res.timed_out
-    import time
-
-    time.sleep(4)
-    assert not marker.exists()
-
-
 def attempt(path, mode="w"):
     return (
         "try:\n"
@@ -132,10 +117,16 @@ def test_denied_reads_are_blocked_and_other_reads_work(run, tmp_path):
     assert res.stdout.splitlines() == ["BLOCCATO PermissionError", "LETTO ciao"]
 
 
-def test_default_denied_reads_cover_project_env_and_credentials():
-    denied = {str(p) for p in default_denied_reads()}
-    assert any(p.endswith("/.env") for p in denied)
-    assert any(p.endswith("/.ssh") for p in denied) and any(p.endswith("/.aws") for p in denied)
+def test_default_denied_reads_name_the_project_env_file():
+    assert any(str(p).endswith("/.env") for p in default_denied_reads())
+
+
+def test_profile_denies_home_signals_and_processes_but_allows_the_run(tmp_path):
+    profile = build_profile(tmp_path.resolve())
+    assert f'(deny file-read* (subpath "{Path.home().resolve()}"))' in profile
+    assert f'(allow file-read* (subpath "{tmp_path.resolve()}")' in profile
+    for rule in ("(deny signal)", "(deny process-fork)", "(deny network*)"):
+        assert rule in profile
 
 
 def test_environment_is_clean(run, monkeypatch):

@@ -14,7 +14,7 @@ sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark
 | --- | --- | --- |
 | M0 · pipeline manuale | Fatta | Notebook su `credit-g` che gira da zero; baseline AUC 0.50, logistica 0.81 su test (IC95% 0.75-0.86) |
 | M1 · loop con un agente | Fatta | `models`, `schemas`, `events`, `run`, `tools`, `loop`; run reale con Gemma locale su 30 righe: completato, 4 step, 42 s |
-| M2 · sandbox | Fatta | `sandbox.py`, `run_python`, `query_duckdb`; 155 test; run reale con Gemma su 1000 righe: completato, 8 step, 66 s, report corretto |
+| M2 · sandbox | Fatta (rinforzata in M2.1, 2026-11-12: attacchi trovati dalla revisione corretti e coperti da test) | `sandbox.py`, `run_python`, `query_duckdb`; 176 test; run reale con Gemma su 1000 righe: completato, 10 step, 46 s, report corretto |
 | M3-M6 | Da fare | Pipeline lineare, Evaluator e ciclo di ritorno, memoria e costi, esperimenti |
 
 ## Cosa è stato costruito
@@ -23,16 +23,17 @@ sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark
   finiscono in `events.jsonl` (token, costo, durata). Output validati con pydantic.
 - **Interfaccia neutra al modello** (`models.py`): un client per server locali compatibili OpenAI (Unsloth Studio con
   Gemma 4 26B-A4B; vale anche per llama.cpp, Ollama, LM Studio, vLLM). Il loop non conosce il provider.
-- **Sandbox** (`sandbox.py`): subprocess sotto `sandbox-exec` con scrittura solo in `artifacts/`, `scripts/` e `tmp/`
-  del run, rete bloccata anche su loopback, credenziali note non leggibili, ambiente ripulito, timeout con kill
-  dei figli, output troncato. `input/` è in sola lettura. Ogni punto ha un test automatico.
+- **Sandbox** (`sandbox.py`): subprocess sotto `sandbox-exec`. Scrittura solo in `artifacts/`, `scripts/` e `tmp/` del run,
+  rete bloccata anche su loopback, letture nella home vietate salvo run e installazione di Python, segnali verso altri
+  processi vietati, niente `fork` né programmi diversi dall'interprete, niente symlink né FIFO, ambiente ripulito, timeout,
+  output con testa e coda reali. `input/` è in sola lettura. Ogni punto ha un test automatico.
 - **Cinque tool**: `read_file`, `write_file`, `list_files`, `run_python`, `query_duckdb` (una sola SELECT, accesso
   ai file limitato a `input/` e `artifacts/`).
 - **Data Engineer** (`agents/data_engineer.md`): calcola i numeri con script e li riporta in `quality_report.json`;
   ogni trasformazione indica lo script che la giustifica.
 - **Benchmark con difetti piantati** (`benchmarks/`): 5 dataset da credit-g (controllo pulito, leakage numerico e
   categorico, duplicati, nessun segnale) con verità attesa e punteggio automatico di rilevamenti e falsi allarmi.
-- **Qualità**: 155 test senza rete (modello finto con risposte registrate), ruff pulito.
+- **Qualità**: 176 test senza rete, di cui 21 di sicurezza (modello finto con risposte registrate), ruff pulito.
 
 ## Decisioni prese e perché
 

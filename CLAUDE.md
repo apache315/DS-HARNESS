@@ -76,8 +76,8 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M2.1 · Sandbox e tool robusti (branch `m2.1-sandbox-robusta`), in corso.** Storia, risultati e
-direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 9 di `docs/PLAN.md`.
+**Milestone corrente: M2.2 · Benchmark affidabile (da iniziare).** M2.1 chiusa il 2026-11-12 (tag `m2.1`). Storia,
+risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 9 di `docs/PLAN.md`.
 
 Fatto prima di M2.1 (155 test, nessuna chiamata di rete, ruff pulito): M0 (notebook su `credit-g`; riferimento per M3,
 SEED=42: baseline ROC-AUC 0.50, logistica test 0.809, IC95% 0.753-0.862), M1 (loop, tool, client locale), M2 (sandbox,
@@ -85,11 +85,19 @@ SEED=42: baseline ROC-AUC 0.50, logistica test 0.809, IC95% 0.753-0.862), M1 (lo
 `benchmarks/`. Run reali con Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento):
 su `credit_g.csv` 8-12 step, 66-84 s, report corretto.
 
-Problemi noti da risolvere in M2.1 (dalla revisione del 2026-11-12, confermati con attacchi eseguiti): segnali a processi
-esterni, letture nella home, figlio che sopravvive al timeout, FIFO che blocca i tool, query DuckDB senza timeout, coda
-dell'output persa, symlink creabili dallo script, nessun tetto di spazio per run.
+M2.1 (176 test, ruff pulito): i problemi trovati dalla revisione con attacchi eseguiti sono corretti e ognuno ha un test
+in `tests/test_security.py`, che contro il codice di prima falliva in 15 casi su 21. Sandbox: segnali verso altri
+processi vietati, letture nella home vietate salvo run e installazione di Python (lista bianca), `fork` ed `exec` di
+altri programmi vietati (niente figli, quindi niente discendenti che sopravvivano al timeout), symlink e FIFO non
+creabili, output con testa e coda reali. Tool: solo file regolari (FIFO e device rifiutati), `read_file` rifiuta file
+sopra 50 MB, `write_file` sopra 1 M caratteri, `query_duckdb` interrotta dopo 20 s, tetto di 1 GiB per run controllato
+prima e dopo ogni script. Run reale con Gemma completato con la sandbox nuova (10 step, 46 s, report corretto).
 
-Limiti permanenti: contesto massimo 8192 token (con 32768 il modello non entra in RAM); la sandbox non è un container
-(memoria non limitata, `sandbox-exec` deprecato e solo macOS).
+Limiti permanenti: contesto massimo 8192 token (con 32768 il modello non entra in RAM). Sandbox: non è un container,
+memoria non limitata, `sandbox-exec` deprecato e solo macOS, letture fuori dalla home permesse, metadati dei file
+visibili ovunque, niente multiprocessing (`n_jobs > 1` con processi fallisce; i thread funzionano), il tetto di spazio
+è verificato dopo lo script e non durante.
 
-Prossimi passi: chiudere M2.1 (criterio nel piano), poi M2.2 (benchmark affidabile), poi M3.
+Prossimi passi: M2.2 (criterio nella sezione 9 del piano): controlli preliminari e esiti separati nel runner,
+`leakage_checks` strutturato, controllo di leakage sulle categoriche, `run.json`, `make check` e `make bench`, benchmark
+su due modelli.

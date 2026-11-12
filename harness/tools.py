@@ -6,6 +6,8 @@ Tool: read_file, write_file, list_files (M1), run_python e query_duckdb (M2).
 
 import ast
 import re
+import stat
+import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,11 +16,14 @@ import duckdb
 from pydantic import BaseModel, Field, ValidationError
 
 from harness.models import INVALID_ARGS_KEY, ToolResult, ToolSpec
-from harness.run import Run
+from harness.run import MAX_RUN_BYTES, Run
 from harness.sandbox import run_python as sandbox_run_python
 
 MAX_READ_CHARS = 20_000
+MAX_READ_FILE_BYTES = 50 * 1024 * 1024  # oltre, read_file rifiuta: servono query o script
+MAX_WRITE_CHARS = 1_000_000
 MAX_QUERY_CHARS = 10_000
+QUERY_TIMEOUT_S = 20.0
 
 
 class ReadFileArgs(BaseModel):
@@ -29,7 +34,9 @@ class ReadFileArgs(BaseModel):
 
 class WriteFileArgs(BaseModel):
     path: str = Field(description="Percorso relativo, deve stare in artifacts/ o scripts/")
-    content: str = Field(description="Contenuto testuale completo del file (sovrascrive)")
+    content: str = Field(
+        max_length=MAX_WRITE_CHARS, description="Contenuto testuale completo del file (sovrascrive)"
+    )
 
 
 class ListFilesArgs(BaseModel):
@@ -117,8 +124,22 @@ class ToolRegistry:
             return error(f"{type(e).__name__}: {e}")
 
 
+def _regular_file(run: Run, rel: str):
+    """Percorso risolto di un file regolare: una FIFO o un device bloccherebbero l'harness."""
+    target = run.resolve(rel, write=False)
+    if not stat.S_ISREG(target.stat().st_mode):
+        raise ToolError(f"{rel} non è un file regolare")
+    return target
+
+
 def _read_file(run: Run, a: ReadFileArgs) -> str:
-    lines = run.resolve(a.path, write=False).read_text(encoding="utf-8").splitlines()
+    target = _regular_file(run, a.path)
+    size = target.stat().st_size
+    if size > MAX_READ_FILE_BYTES:
+        raise ToolError(
+            f"{a.path} è troppo grande per read_file ({size} byte): usa query_duckdb o uno script"
+        )
+    lines = target.read_text(encoding="utf-8").splitlines()
     total = len(lines)
     if total == 0:
         return f"[{a.path}: file vuoto]"
@@ -145,6 +166,8 @@ def _read_file(run: Run, a: ReadFileArgs) -> str:
 
 def _write_file(run: Run, a: WriteFileArgs) -> str:
     target = run.resolve(a.path, write=True)
+    if target.exists() and not target.is_file():
+        raise ToolError(f"{a.path} esiste e non è un file regolare")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(a.content, encoding="utf-8")
     return f"scritti {len(a.content)} caratteri in {a.path}"
@@ -155,7 +178,7 @@ def _list_files(run: Run, a: ListFilesArgs) -> str:
     if not target.is_dir():
         raise NotADirectoryError(f"{a.path} non è una cartella")
     entries = [
-        f"{p.name}/" if p.is_dir() else f"{p.name} ({p.stat().st_size} byte)"
+        f"{p.name}/" if p.is_dir() else f"{p.name} ({p.lstat().st_size} byte)"
         for p in sorted(target.iterdir())
     ]
     return "\n".join(entries) or "(cartella vuota)"
@@ -192,6 +215,8 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
             f"script rifiutato, non eseguito: alle righe {lines} un `except` nasconde l'errore "
             "(solo pass/continue). Stampa l'errore o lascialo propagare, poi riprova."
         )
+    if run.disk_usage() > MAX_RUN_BYTES:
+        raise ToolError("spazio del run esaurito: nessuno script può più essere eseguito")
     res = sandbox_run_python(script, run.root, a.timeout_s)
     run.log(
         "script_run",
@@ -210,6 +235,8 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
     text = "\n".join(parts)
     if res.timed_out or res.exit_code != 0:
         raise ToolError(text)
+    if run.disk_usage() > MAX_RUN_BYTES:
+        raise ToolError(f"{text}\n[limite di spazio del run superato da questo script]")
     return text
 
 
@@ -230,7 +257,8 @@ def _query_duckdb(run: Run, a: QueryDuckdbArgs) -> str:
         for folder in (run.input_dir, run.artifacts_dir):  # input/ vince in caso di nomi uguali
             for f in sorted(folder.iterdir()):
                 name = _view_name(f)
-                if f.suffix in readers and name not in views:
+                is_plain = f.is_file() and not f.is_symlink()  # niente FIFO né symlink
+                if is_plain and f.suffix in readers and name not in views:
                     source = f"{readers[f.suffix]}({_sql_quote(str(f))})"
                     con.execute(f'CREATE VIEW "{name}" AS SELECT * FROM {source}')
                     views.append(name)
@@ -248,9 +276,16 @@ def _query_duckdb(run: Run, a: QueryDuckdbArgs) -> str:
             raise ToolError(
                 "è ammessa una sola istruzione di sola lettura (SELECT, WITH, SUMMARIZE)"
             )
-        cur = con.execute(a.sql)
-        columns = [d[0] for d in cur.description]
-        rows = cur.fetchmany(a.max_rows + 1)
+        timer = threading.Timer(QUERY_TIMEOUT_S, con.interrupt)
+        timer.start()
+        try:
+            cur = con.execute(a.sql)
+            columns = [d[0] for d in cur.description]
+            rows = cur.fetchmany(a.max_rows + 1)
+        finally:
+            timer.cancel()
+    except duckdb.InterruptException as e:
+        raise ToolError(f"query interrotta: oltre {QUERY_TIMEOUT_S:g} secondi") from e
     except duckdb.Error as e:
         raise ToolError(f"{type(e).__name__}: {e}") from e
     finally:

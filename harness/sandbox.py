@@ -1,11 +1,17 @@
-"""Esecuzione Python isolata per il codice scritto dagli agenti (M2).
+"""Esecuzione Python isolata per il codice scritto dagli agenti.
 
-Subprocess lanciato con `sandbox-exec` (macOS): scrittura consentita solo in artifacts/, scripts/ e
-tmp/ del run, rete bloccata (anche loopback), lettura vietata per credenziali note. In più: timeout
-con kill dell'intero gruppo di processi, ambiente ripulito, limiti di CPU e di dimensione file,
-output troncato. Limiti noti: le letture altrove sul disco restano permesse, la memoria non è
-limitata (RLIMIT_AS non è affidabile su macOS), nessun limite ai processi figli. Non è un
-isolamento da container: se `sandbox-exec` manca si rifiuta di eseguire invece di girare senza.
+Subprocess lanciato con `sandbox-exec` (macOS). Il profilo vieta:
+- rete (anche loopback);
+- scritture fuori da artifacts/, scripts/ e tmp/ del run, e creazione di symlink e FIFO;
+- letture nella home dell'utente, salvo il run e l'installazione di Python (lista bianca);
+- segnali verso qualunque altro processo, harness compreso;
+- fork e avvio di programmi diversi dall'interprete: senza processi figli non esistono discendenti
+  che sopravvivano al timeout.
+In più: timeout con kill del gruppo di processi, ambiente ripulito, limiti di CPU e dimensione file,
+output troncato con testa e coda reali. Conseguenza voluta: niente multiprocessing né `n_jobs > 1`
+con backend a processi (i thread funzionano). Limiti noti: la memoria non è limitata (RLIMIT_AS non
+è affidabile su macOS), `sandbox-exec` è deprecato e solo macOS, le letture fuori dalla home restano
+permesse. Non è un isolamento da container: se `sandbox-exec` manca si rifiuta di eseguire.
 
 Interfaccia: `run_python(script, root, timeout) -> SandboxResult`.
 """
@@ -47,26 +53,39 @@ def sandbox_available() -> bool:
 
 
 def default_denied_reads() -> list[Path]:
-    home = Path.home()
-    paths = [home / d for d in (".ssh", ".aws", ".gnupg", ".unsloth")]
-    paths += [PROJECT_ROOT / ".env"]
-    return paths
+    # Il `.env` è già dentro la home; è nominato per restare protetto se il progetto sta altrove.
+    return [PROJECT_ROOT / ".env"]
 
 
 def _q(path: Path) -> str:
     return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def build_profile(root: Path, denied_reads: Iterable[Path]) -> str:
+def build_profile(root: Path, extra_denied_reads: Iterable[Path] = ()) -> str:
+    """Profilo SBPL. Le regole successive prevalgono sulle precedenti: l'ordine conta."""
     # I percorsi vanno risolti (/var -> /private/var), altrimenti il profilo non li riconosce.
+    home = Path.home().resolve()
+    interpreter = Path(sys.executable).resolve()
+    readable = [root, Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()]
     writable = " ".join(f"(subpath {_q(root / d)})" for d in WRITABLE_SUBDIRS)
     lines = [
         "(version 1)",
         "(allow default)",
         "(deny network*)",
         f'(deny file-write* (require-not (require-any {writable} (literal "/dev/null"))))',
+        "(deny file-write-create (vnode-type SYMLINK))",
+        "(deny file-write-create (vnode-type FIFO))",
+        f"(deny file-read* (subpath {_q(home)}))",
+        "(allow file-read* " + " ".join(f"(subpath {_q(p)})" for p in readable) + ")",
+        # Senza i metadati Python non riesce nemmeno a percorrere il path dell'interprete.
+        "(allow file-read-metadata)",
+        "(deny signal)",
+        "(allow signal (target self))",
+        "(deny process-fork)",
+        "(deny process-exec*)",
+        f"(allow process-exec* (literal {_q(interpreter)}))",
     ]
-    for p in denied_reads:
+    for p in extra_denied_reads:
         kind = "subpath" if p.is_dir() else "literal"
         lines.append(f"(deny file-read* ({kind} {_q(p.resolve())}))")
     return "\n".join(lines)
@@ -79,6 +98,25 @@ def _clip(text: str, limit: int) -> str:
     cut = len(text) - head - tail
     # Si tengono inizio e fine: nelle traceback l'informazione utile è in coda.
     return f"{text[:head]}\n...[troncati {cut} caratteri]...\n{text[-tail:]}"
+
+
+def _read_clipped(f, limit: int) -> str:
+    """Legge un file di output tenendo testa e coda reali, senza caricarlo tutto in memoria."""
+    size = f.seek(0, os.SEEK_END)
+    f.seek(0)
+    if size <= limit * 4:  # entra in memoria anche a 4 byte per carattere
+        return _clip(f.read().decode("utf-8", "replace"), limit)
+    head_n = int(limit * 0.6)
+    tail_n = limit - head_n
+    head = f.read(head_n)
+    f.seek(size - tail_n)
+    tail = f.read(tail_n)
+    omitted = size - head_n - tail_n
+    return (
+        head.decode("utf-8", "replace")
+        + f"\n...[troncati {omitted} byte]...\n"
+        + tail.decode("utf-8", "replace")
+    )
 
 
 def _limits(cpu_seconds: int):
@@ -137,16 +175,16 @@ def run_python(
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            os.killpg(proc.pid, signal.SIGKILL)  # tutto il gruppo, compresi eventuali figli
+            os.killpg(
+                proc.pid, signal.SIGKILL
+            )  # il profilo vieta il fork: il gruppo è un solo processo
             proc.wait()
         duration = time.monotonic() - started
-        out.seek(0)
-        err.seek(0)
-        stdout = out.read(max_output_chars * 4 + 1).decode("utf-8", "replace")
-        stderr = err.read(max_output_chars * 4 + 1).decode("utf-8", "replace")
+        stdout = _read_clipped(out, max_output_chars)
+        stderr = _read_clipped(err, max_output_chars)
     return SandboxResult(
-        stdout=_clip(stdout, max_output_chars),
-        stderr=_clip(stderr, max_output_chars),
+        stdout=stdout,
+        stderr=stderr,
         exit_code=None if timed_out else proc.returncode,
         timed_out=timed_out,
         duration_s=duration,

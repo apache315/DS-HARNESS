@@ -6,6 +6,7 @@ events.jsonl. Interfaccia: `Run.create(data)`, `run.log(kind, **data)`, `run.res
 """
 
 import hashlib
+import os
 import secrets
 import shutil
 import stat
@@ -19,6 +20,7 @@ from harness.events import EventLog
 from harness.schemas import ARTIFACTS, DATASET_INPUT
 
 WRITABLE_DIRS = ("artifacts", "scripts")
+MAX_RUN_BYTES = 1024 * 1024 * 1024  # tetto di spazio per run; oltre, niente nuovi script
 
 
 class PathError(ValueError):
@@ -77,6 +79,14 @@ class Run:
                     f"{rel}"
                 )
         return target
+
+    def disk_usage(self) -> int:
+        # lstat e nessun symlink seguito: conta solo ciò che sta davvero nel run.
+        total = 0
+        for folder, _, files in os.walk(self.root, followlinks=False):
+            for name in files:
+                total += os.lstat(os.path.join(folder, name)).st_size
+        return total
 
     def missing_inputs(self, inputs: list[str]) -> list[str]:
         missing = []

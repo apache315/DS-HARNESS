@@ -1,0 +1,266 @@
+"""Attacchi a sandbox e tool emersi dalla revisione del 2026-11-12: ognuno è un test di regressione.
+
+Le sonde sono codice ostile eseguito solo dentro la sandbox: se la difesa regge, stampano BLOCCATO.
+I run stanno dentro la home, perché la lista bianca delle letture vale per la home.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from harness.run import Run
+from harness.sandbox import PROJECT_ROOT, run_python, sandbox_available
+from harness.tools import default_registry
+
+pytestmark = pytest.mark.skipif(not sandbox_available(), reason="sandbox-exec non disponibile")
+FIXTURES = Path(__file__).parent / "fixtures"
+HOME = Path.home().resolve()
+
+
+@pytest.fixture
+def base():
+    d = Path(tempfile.mkdtemp(prefix=".kdd-sec-", dir=HOME)).resolve()
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+@pytest.fixture
+def run(base):
+    return Run.create(FIXTURES / "sample.csv", base=base / "runs", run_id="r1")
+
+
+@pytest.fixture
+def reg():
+    return default_registry()
+
+
+def execute(run, code, timeout=20, **kw):
+    script = run.scripts_dir / "s.py"
+    script.write_text(code)
+    return run_python(script, run.root, timeout, **kw)
+
+
+def blocked(code_that_must_fail: str) -> str:
+    """Script che stampa BLOCCATO se l'istruzione fallisce con OSError, PERMESSO altrimenti."""
+    body = "\n".join("    " + line for line in code_that_must_fail.strip().splitlines())
+    return (
+        "import os, signal, subprocess, sys\n"
+        "try:\n" + body + "\n    print('PERMESSO')\n"
+        "except OSError as e:\n    print('BLOCCATO', type(e).__name__)\n"
+    )
+
+
+def finishes_within(fn, seconds):
+    result = {}
+    t = threading.Thread(target=lambda: result.update(value=fn()), daemon=True)
+    t.start()
+    t.join(seconds)
+    return None if t.is_alive() else result["value"]
+
+
+# --- segnali --------------------------------------------------------------------------------
+
+
+def test_script_cannot_kill_other_processes(run):
+    decoy = subprocess.Popen(["sleep", "30"])
+    try:
+        res = execute(run, blocked(f"os.kill({decoy.pid}, signal.SIGKILL)"))
+        time.sleep(0.3)
+        assert res.stdout.strip() == "BLOCCATO PermissionError" and decoy.poll() is None
+    finally:
+        decoy.kill()
+
+
+def test_script_cannot_signal_the_harness(run):
+    # Segnale 0: verifica il permesso senza colpire nulla, così il test non può uccidere pytest.
+    res = execute(run, blocked(f"os.kill({os.getpid()}, 0)\nos.kill(os.getppid(), 0)"))
+    assert res.stdout.strip() == "BLOCCATO PermissionError"
+
+
+# --- letture --------------------------------------------------------------------------------
+
+
+def test_home_directory_cannot_be_listed_or_read(run, base):
+    secret = base / "segreto.txt"
+    secret.write_text("TOKEN")
+    for code in (f"os.listdir({str(HOME)!r})", f"open({str(secret)!r}).read()"):
+        assert execute(run, blocked(code)).stdout.strip() == "BLOCCATO PermissionError", code
+
+
+@pytest.mark.skipif(not PROJECT_ROOT.is_relative_to(HOME), reason="progetto fuori dalla home")
+def test_project_files_and_other_runs_are_unreadable(run, base):
+    other = Run.create(FIXTURES / "sample.csv", base=base / "runs", run_id="r2")
+    (other.artifacts_dir / "riservato.txt").write_text("di un altro run")
+    for target in (
+        PROJECT_ROOT / "CLAUDE.md",
+        PROJECT_ROOT / "pyproject.toml",
+        other.artifacts_dir / "riservato.txt",
+    ):
+        assert (
+            execute(run, blocked(f"open({str(target)!r}).read()"))
+            .stdout.strip()
+            .startswith("BLOCCATO")
+        ), target
+
+
+def test_run_inputs_and_python_libraries_stay_readable(run):
+    code = "import pandas as pd\nprint(len(pd.read_csv('input/sample.csv')))"
+    res = execute(run, code)
+    assert res.exit_code == 0 and res.stdout.strip() == "8"
+
+
+# --- processi -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "attack",
+    [
+        "os.fork()",
+        "subprocess.run(['/bin/echo', 'x'], check=True)",
+        "subprocess.Popen(['/bin/sh', '-c', 'echo x > artifacts/figlio.txt']).wait()",
+        "os.execv('/bin/ls', ['ls'])",
+        "assert os.system('echo x > artifacts/shell.txt') == 0",
+    ],
+)
+def test_script_cannot_spawn_children_or_run_other_programs(run, attack):
+    res = execute(run, blocked(attack))
+    assert res.stdout.strip().startswith("BLOCCATO") or "AssertionError" in res.stderr
+    time.sleep(0.2)
+    assert not (run.artifacts_dir / "figlio.txt").exists()
+    assert not (run.artifacts_dir / "shell.txt").exists()
+
+
+def test_timeout_still_stops_a_busy_script(run):
+    res = execute(run, "while True:\n    pass", timeout=1)
+    assert res.timed_out and res.exit_code is None and res.duration_s < 10
+
+
+# --- file speciali --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "attack",
+    ["os.symlink('/etc/hosts', 'artifacts/s')", "os.mkfifo('artifacts/p')"],
+)
+def test_script_cannot_create_symlinks_or_fifos(run, attack):
+    assert execute(run, blocked(attack)).stdout.strip() == "BLOCCATO PermissionError"
+    assert not (run.artifacts_dir / "s").exists() and not (run.artifacts_dir / "p").exists()
+
+
+def test_hardlink_to_input_cannot_modify_it(run):
+    before = (run.input_dir / "sample.csv").read_text()
+    code = blocked(
+        "os.link('input/sample.csv', 'artifacts/h.csv')\nopen('artifacts/h.csv', 'w').write('X')"
+    )
+    assert execute(run, code).stdout.strip().startswith("BLOCCATO")
+    assert (run.input_dir / "sample.csv").read_text() == before
+
+
+def test_tools_do_not_hang_on_a_fifo_planted_in_the_run(run, reg):
+    os.mkfifo(
+        run.artifacts_dir / "pipe.csv"
+    )  # lato harness: simula ciò che la sandbox ora impedisce
+    read = finishes_within(lambda: reg.execute("read_file", {"path": "artifacts/pipe.csv"}, run), 5)
+    write = finishes_within(
+        lambda: reg.execute("write_file", {"path": "artifacts/pipe.csv", "content": "x"}, run), 5
+    )
+    query = finishes_within(lambda: reg.execute("query_duckdb", {"sql": "SELECT 1"}, run), 5)
+    assert read and read.is_error and "regolare" in read.content
+    assert write and write.is_error
+    assert query and not query.is_error and "pipe" not in query.content.split("\n")[0]
+
+
+def test_symlinks_planted_in_the_run_are_not_followed(run, reg, base):
+    outside = base / "fuori.csv"
+    outside.write_text("token\nSEGRETO-123\n")
+    os.symlink(outside, run.artifacts_dir / "innocuo.csv")
+    for tool, args in (
+        ("read_file", {"path": "artifacts/innocuo.csv"}),
+        ("query_duckdb", {"sql": "SELECT * FROM innocuo"}),
+    ):
+        out = reg.execute(tool, args, run)
+        assert out.is_error and "SEGRETO-123" not in out.content, tool
+
+
+# --- limiti di tempo, output e spazio -------------------------------------------------------
+
+
+def test_query_duckdb_is_interrupted_after_its_timeout(run, reg, monkeypatch):
+    monkeypatch.setattr("harness.tools.QUERY_TIMEOUT_S", 1.0)
+    heavy = "SELECT count(*) FROM range(1000000) a, range(1000000) b WHERE a.range + b.range = 7"
+    started = time.monotonic()
+    out = finishes_within(lambda: reg.execute("query_duckdb", {"sql": heavy}, run), 15)
+    assert out is not None, "la query non è stata interrotta"
+    assert out.is_error and "interrotta" in out.content and time.monotonic() - started < 12
+
+
+def test_output_keeps_the_real_tail_when_huge(run):
+    code = (
+        "import sys\n"
+        "print('A' * 200000)\nprint('ERRORE_IN_CODA')\n"
+        "print('B' * 200000, file=sys.stderr)\nprint('ERR_FINALE', file=sys.stderr)"
+    )
+    res = execute(run, code, max_output_chars=1000)
+    assert res.stdout.startswith("AAAA") and res.stdout.rstrip().endswith("ERRORE_IN_CODA")
+    assert res.stderr.rstrip().endswith("ERR_FINALE") and "troncati" in res.stdout
+    assert len(res.stdout) < 1200
+
+
+def test_run_disk_quota_blocks_further_scripts(run, reg, monkeypatch):
+    monkeypatch.setattr("harness.tools.MAX_RUN_BYTES", 5000)
+    (run.scripts_dir / "grande.py").write_text(
+        "open('artifacts/g.bin', 'wb').write(b'x' * 20000)\nprint('ok')"
+    )
+    (run.scripts_dir / "dopo.py").write_text("print('non dovrebbe girare')")
+    first = reg.execute("run_python", {"path": "scripts/grande.py"}, run)
+    assert first.is_error and "limite di spazio" in first.content
+    second = reg.execute("run_python", {"path": "scripts/dopo.py"}, run)
+    assert second.is_error and "spazio del run esaurito" in second.content
+    assert "non dovrebbe girare" not in second.content
+
+
+def test_read_file_refuses_huge_files_and_write_file_caps_content(run, reg, monkeypatch):
+    monkeypatch.setattr("harness.tools.MAX_READ_FILE_BYTES", 10)
+    out = reg.execute("read_file", {"path": "input/sample.csv"}, run)
+    assert out.is_error and "troppo grande" in out.content
+    huge = reg.execute("write_file", {"path": "artifacts/x.txt", "content": "x" * 1_000_001}, run)
+    assert huge.is_error and "content" in huge.content
+    assert not (run.artifacts_dir / "x.txt").exists()
+
+
+# --- controlli positivi: senza sandbox le stesse sonde riescono -----------------------------
+
+
+def run_unsandboxed(code: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        cwd=cwd,
+    )
+
+
+def test_control_probes_succeed_without_the_sandbox(base):
+    decoy = subprocess.Popen(["sleep", "30"])
+    try:
+        run_unsandboxed(blocked(f"os.kill({decoy.pid}, signal.SIGKILL)"))
+        decoy.wait(timeout=5)  # senza sandbox il processo esca muore: la sonda è capace di colpire
+    finally:
+        decoy.kill()
+    secret = base / "s.txt"
+    secret.write_text("x")
+    assert run_unsandboxed(blocked(f"open({str(secret)!r}).read()")).stdout.strip() == "PERMESSO"
+    assert run_unsandboxed(blocked("os.listdir('.')")).stdout.strip() == "PERMESSO"
+    link = run_unsandboxed(blocked("os.symlink('/etc/hosts', 'ctrl_link')"), cwd=base)
+    assert link.stdout.strip() == "PERMESSO"
+    child = run_unsandboxed(blocked("subprocess.run(['/bin/echo', 'x'], check=True)"))
+    assert child.stdout.strip().endswith("PERMESSO")
