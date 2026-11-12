@@ -19,7 +19,7 @@ from sklearn.metrics import roc_auc_score
 
 from harness.events import read_events
 from harness.run import Run
-from harness.schemas import Brief, Issue, Metrics, QualityReport, Verdict
+from harness.schemas import Brief, Issue, Metrics, Narrative, QualityReport, Verdict
 
 Severity = Literal["blocker", "major", "minor"]
 TEST_FRACTION_RANGE = (0.1, 0.5)
@@ -327,7 +327,6 @@ def check_report(run: Run) -> list[CheckResult]:
             "il report cita la baseline", "major", "baseline" in text, "parola `baseline`", f
         )
     )
-    out.append(_check_report_numbers(run, text, metrics))
     return out
 
 
@@ -355,30 +354,33 @@ def _harness_numbers(run: Run) -> set[str]:
     return {n for t in texts for n in _METRIC_NUMBER.findall(t)}
 
 
-def _check_report_numbers(run: Run, text: str, metrics: Metrics) -> CheckResult:
-    """Ogni numero tra 0 e 1 nel report deve venire da metrics.json o dalla soglia del brief.
+def check_narrative(run: Run) -> list[CheckResult]:
+    """I numeri tra 0 e 1 del Reporter devono venire da metrics.json, dal brief o dall'harness.
 
-    Il testo libero lo scrive un modello: i numeri veri li produce lo script. Sono ammessi anche i
-    numeri citati in `state.json`, che scrive l'harness.
+    La narrativa è l'unico testo di un modello nel report: i numeri veri li compone il codice.
     """
+    narrative = _load(run, "narrative.json", Narrative)
+    f = "artifacts/narrative.json"
+    if narrative is None:
+        return [CheckResult("narrative.json valido", "blocker", False, "assente o non valido", f)]
     brief = _load(run, "brief.json", Brief)
-    values = _floats_in(json.loads(metrics.model_dump_json()))
+    metrics = _load(run, "metrics.json", Metrics)
+    values = _floats_in(json.loads(metrics.model_dump_json())) if metrics else []
     if brief is not None and brief.threshold is not None:
         values.append(float(brief.threshold))
     allowed = {fmt.format(v) for v in values for fmt in ("{:.2f}", "{:.3f}", "{:.4f}")}
     allowed |= _harness_numbers(run)
+    text = " ".join([narrative.risposta, *narrative.note])
     unknown = sorted({n for n in _METRIC_NUMBER.findall(text) if n not in allowed})
-    detail = (
-        "ok" if not unknown else "numeri non in metrics.json né nel brief: " + ", ".join(unknown)
-    )
-    return CheckResult(
-        "i numeri nel report vengono dai risultati",
-        "blocker",
-        not unknown,
-        detail,
-        "artifacts/report.html",
-        category="other",
-    )
+    detail = "ok"
+    if unknown:
+        detail = "numeri non in metrics.json né nel brief: " + ", ".join(unknown)
+    return [
+        CheckResult(
+            "i numeri nel testo vengono dai risultati", "blocker", not unknown, detail, f,
+            category="other",
+        )
+    ]  # fmt: skip
 
 
 def check_leakage_screen(run: Run) -> list[CheckResult]:
@@ -478,7 +480,7 @@ STAGE_CHECKS = {
     "prepare": [check_scripts, check_split, check_leakage_screen],
     "model": [check_metrics, check_usefulness],
     "evaluate": [check_review],
-    "report": [check_report],
+    "report": [check_narrative, check_report],
 }
 # Chi rifà il lavoro se una verifica della fase fallisce (None: la pipeline si ferma).
 SEND_BACK = {

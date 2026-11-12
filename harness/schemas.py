@@ -161,6 +161,16 @@ class Verdict(BaseModel):
         return self
 
 
+class Narrative(BaseModel):
+    """Il testo che scrive il Reporter: tutto il resto del report lo compone il codice."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    risposta: str = Field(min_length=20)
+    note: list[str] = []
+
+
 # Nome file in artifacts/ -> modello pydantic che lo valida (None = non JSON). Le spec possono
 # dichiarare solo output e input presenti qui.
 ARTIFACTS: dict[str, type[BaseModel] | None] = {
@@ -169,6 +179,7 @@ ARTIFACTS: dict[str, type[BaseModel] | None] = {
     "clean.parquet": None,
     "metrics.json": Metrics,
     "review.json": Verdict,
+    "narrative.json": Narrative,
     "report.html": None,
 }
 

@@ -131,22 +131,27 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     )
     assert all(r.ok for r in run_checks(run, "evaluate"))
 
-    # Reporter: serve checks.json (copia scritta dall'orchestratore) e state.json (esito e storia)
+    # Reporter: scrive solo la narrativa; il report lo rende il codice
     from harness.checks import write_checks
+    from harness.report import render_report
 
     write_checks(run, {"prepare": prepare_results, "model": model_results})
     (run.root / "state.json").write_text(json.dumps({"outcome": "approved", "history": []}))
-    code = python_blocks("reporter")[0].replace('risposta = "..."', 'risposta = "Sì, con riserve."')
-    code = code.replace('note = ["..."]', 'note = ["Test di 120 righe: intervallo largo."]')
-    execute(run, "report.py", code)
+    narrative = {
+        "risposta": "Sì, con riserve: il modello supera la baseline.",
+        "note": ["Test piccolo."],
+    }
+    (run.artifacts_dir / "narrative.json").write_text(json.dumps(narrative))
+    render_report(run)
     report_results = run_checks(run, "report")
     assert all(r.ok for r in report_results), [r for r in report_results if not r.ok]
-    assert "Test di 120 righe" in (run.artifacts_dir / "report.html").read_text()
+    page = (run.artifacts_dir / "report.html").read_text()
+    assert f"{metrics['test']['value']:.3f}" in page and "Test piccolo." in page
 
 
 def test_each_prompt_has_the_reference_blocks_it_promises():
     assert len(python_blocks("data_engineer")) == 2
-    assert len(python_blocks("modeler")) == 1 and len(python_blocks("reporter")) == 1
+    assert len(python_blocks("modeler")) == 1 and python_blocks("reporter") == []
     assert len(python_blocks("evaluator")) == 1
     assert python_blocks("planner") == []
 

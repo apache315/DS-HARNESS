@@ -160,13 +160,14 @@ class PolicyClient:
         return actions[step] if step < 2 else done()
 
     def reporter(self, step, messages, blocks, csv):
-        code = blocks[0].replace('risposta = "..."', 'risposta = "Sì, con riserve."')
-        code = code.replace('note = ["..."]', 'note = ["Test piccolo: intervallo largo."]')
-        actions = [
-            call("write_file", 0, path="scripts/report.py", content=code),
-            call("run_python", 1, path="scripts/report.py"),
-        ]
-        return actions[step] if step < 2 else done()
+        narrative = {
+            "risposta": "Sì, con riserve: il modello supera la baseline ma l'intervallo è largo.",
+            "note": ["Test piccolo: intervallo largo."],
+        }
+        write = call(
+            "write_file", 0, path="artifacts/narrative.json", content=json.dumps(narrative)
+        )
+        return [write, done()][step]
 
 
 def make_dataset(tmp_path_factory, kind="plain"):
@@ -226,13 +227,13 @@ def test_whole_pipeline_with_real_loop_tools_sandbox_and_checks(dataset, tmp_pat
     ).is_file()
     report = (run.artifacts_dir / "report.html").read_text()
     metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
-    assert f"{metrics['test']['value']:.3f}" in report and "Sì, con riserve." in report
+    assert f"{metrics['test']['value']:.3f}" in report and "Sì, con riserve" in report
     assert metrics["test_evaluations"] == 1 and metrics["baseline"]["test"] == pytest.approx(0.5)
 
     # Gli agenti non scrivono i numeri: metrics.json esiste solo perché l'ha prodotto uno script.
     assert script_runs(run) == [
         "scripts/profilo.py", "scripts/prepara.py", "scripts/modello.py",
-        "scripts/verifica.py", "scripts/report.py",
+        "scripts/verifica.py",
     ]  # fmt: skip
     manifest = json.loads((run.root / "run.json").read_text())
     assert set(manifest["agents"]) == set(client.calls)

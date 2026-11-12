@@ -30,6 +30,7 @@ from harness.checks import (
 from harness.events import ModelPrice
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient
+from harness.report import render_report
 from harness.run import Run
 from harness.schemas import AgentSpec, Issue, Verdict
 from harness.tools import ToolRegistry
@@ -54,6 +55,8 @@ class Stage:
     agent: str
     outputs: list[str]
     task: Callable[[str, dict[str, Any]], str]  # (goal, contesto) -> testo del task
+    # Codice eseguito dopo che l'agente ha finito e prima delle verifiche (es. rendere l'HTML).
+    post: Callable[[Run], Any] | None = None
 
 
 def _intro(goal: str) -> str:
@@ -110,9 +113,9 @@ def _report_task(goal: str, ctx: dict[str, Any]) -> str:
     )
     return (
         _intro(goal)
-        + "Leggi artifacts/brief.json, artifacts/quality_report.json, artifacts/metrics.json, "
-        "artifacts/review.json, artifacts/checks.json e state.json. Scrivi artifacts/report.html: "
-        "risposta alla domanda, metriche con baseline e intervallo, problemi trovati e limiti."
+        + "Leggi artifacts/metrics.json, artifacts/review.json e state.json (esito e storia delle "
+        "iterazioni). Scrivi artifacts/narrative.json: la risposta alla domanda e le note, "
+        "SENZA numeri con decimali. Tabelle, metriche e limiti li compone il codice."
         + extra
         + _feedback(ctx)
     )
@@ -123,7 +126,7 @@ PIPELINE = [
     Stage("prepare", "data_engineer", ["quality_report.json", "clean.parquet"], _prepare_task),
     Stage("model", "modeler", ["metrics.json"], _model_task),
     Stage("evaluate", "evaluator", ["review.json"], _evaluate_task),
-    Stage("report", "reporter", ["report.html"], _report_task),
+    Stage("report", "reporter", ["narrative.json"], _report_task, post=render_report),
 ]
 
 
@@ -236,6 +239,8 @@ def run_pipeline(
             specs[stage.agent], stage.task(goal, ctx), run, client, registry, prices,
             outputs=stage.outputs,
         )  # fmt: skip
+        if result.status == "completed" and stage.post:
+            stage.post(run)
         checks = run_checks(run, stage.name) if result.status == "completed" else []
         issues = issues_from_checks(checks)
         fatal = [c for c in blockers(checks) if not c.send_back_to]

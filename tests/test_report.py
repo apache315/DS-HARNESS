@@ -1,0 +1,88 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from harness.report import render_report
+from harness.run import Run
+from tests.test_checks import BRIEF, metrics, put, quality
+
+FIXTURES = Path(__file__).parent / "fixtures"
+NARRATIVE = {"risposta": "Il modello supera la baseline ma con riserve.", "note": ["Test piccolo."]}
+
+
+@pytest.fixture
+def run(tmp_path):
+    return Run.create(FIXTURES / "sample.csv", base=tmp_path / "runs", run_id="r")
+
+
+def full(run, **state):
+    put(run, "brief.json", BRIEF)
+    put(run, "quality_report.json", quality())
+    put(run, "metrics.json", metrics())
+    put(run, "review.json", {"approved": True, "issues": [], "confidence": 0.84})
+    put(run, "narrative.json", NARRATIVE)
+    base = {"outcome": "approved", "history": [], "stages": {}}
+    (run.root / "state.json").write_text(json.dumps({**base, **state}))
+
+
+def test_numbers_come_from_the_files_not_from_the_narrative(run):
+    full(run)
+    page = render_report(run).read_text()
+    assert "test 0.812" in page and "IC95% 0.750-0.860" in page and "baseline" in page.lower()
+    assert "soglia 0.75: raggiunta" in page and "0.780 ± 0.020" in page
+    assert "Il modello supera la baseline ma con riserve." in page and "Test piccolo." in page
+    assert "righe: 200 in ingresso" in page and "140 train e 60 test" in page
+    assert (
+        "fiducia 84%" in page
+    )  # niente decimali: il controllo sui numeri riguarda solo la narrativa
+
+
+def test_threshold_not_reached_is_stated_by_the_code(run):
+    full(run)
+    put(run, "metrics.json", metrics(test=0.6))
+    assert "soglia 0.75: non raggiunta" in render_report(run).read_text()
+
+
+def test_not_converged_run_has_a_banner_the_issue_history_and_no_metrics(run):
+    (run.artifacts_dir / "metrics.json").unlink(missing_ok=True)
+    put(run, "brief.json", BRIEF)
+    put(run, "narrative.json", NARRATIVE)
+    leak = {"severity": "blocker", "category": "leakage", "file": "x"}
+    leak["evidence"] = "colonna repaid (AUC 0.96)"
+    wrong_numbers = {"severity": "blocker", "category": "other", "file": "y"}
+    wrong_numbers["evidence"] = "numeri non validi"
+    history = [
+        {"iteration": 1, "stage": "prepare", "issues": [leak]},
+        {"iteration": 1, "stage": "report", "issues": [wrong_numbers]},
+    ]
+    stages = {"model": {"checks": [{"name": "baseline", "detail": "non battuta", "ok": False}]}}
+    (run.root / "state.json").write_text(
+        json.dumps({"outcome": "not_converged", "history": history, "stages": stages})
+    )
+    page = render_report(run).read_text()
+    assert "Esito: non convergente" in page and "non va usato come modello utile" in page
+    assert (
+        "colonna repaid (AUC 0.96)" in page and "numeri non validi" not in page
+    )  # le issue del report no
+    assert "baseline: non battuta" in page and "Risultati" not in page
+
+
+def test_everything_is_html_escaped(run):
+    full(run)
+    put(
+        run,
+        "narrative.json",
+        {"risposta": "<script>alert(1)</script> Risposta lunga abbastanza.", "note": ["<b>x</b>"]},
+    )
+    page = render_report(run).read_text()
+    assert (
+        "<script>alert" not in page and "&lt;script&gt;" in page and "&lt;b&gt;x&lt;/b&gt;" in page
+    )
+
+
+def test_rendering_without_a_valid_narrative_is_an_error(run):
+    full(run)
+    put(run, "narrative.json", {"risposta": "corta"})
+    with pytest.raises(ValueError, match="narrative.json"):
+        render_report(run)
