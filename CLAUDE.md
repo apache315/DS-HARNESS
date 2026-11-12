@@ -83,7 +83,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M4 · Verifica ed Evaluator (da iniziare).** M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
+**Milestone corrente: M5 · Memoria, costi, efficienza (da iniziare).** M4 chiusa il 2026-11-12 (tag `m4`, vedi sotto). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
 riserva (tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
@@ -127,5 +127,15 @@ memoria non limitata, `sandbox-exec` deprecato e solo macOS, letture fuori dalla
 visibili ovunque, niente multiprocessing (`n_jobs > 1` con processi fallisce; i thread funzionano), il tetto di spazio
 è verificato dopo lo script e non durante.
 
-Prossimi passi: rieseguire il benchmark con il Data Engineer di M3 (regressione); poi M4 (Evaluator con contesto pulito,
-`Verdict`, ciclo di ritorno, dataset con difetti per Modeler); in parallelo secondo modello e ripetizioni indipendenti.
+M4 (286 test): Evaluator con contesto pulito (rifà un modello di riferimento e confronta il test dichiarato), `Verdict`,
+ciclo di ritorno (max 3 iterazioni, esiti `approved`/`not_converged`/`failed`), screening di leakage e controllo di utilità nel
+codice, report HTML reso dal codice con il Reporter che scrive solo la narrativa. Benchmark della pipeline con Gemma (20 run,
+74 min): leakage trovato 4/5 (`leak_numeric`) e 5/5 (`leak_categorical`), `no_signal` mai approvato (5/5 `not_converged`),
+falsi allarmi su `clean` 0/5, 0 errori di infrastruttura: criterio soddisfatto. Riserve: (1) ogni blocker del benchmark viene dai
+controlli deterministici, nessuno dall'Evaluator, quindi il suo contributo non è misurato (lo misura M6 con e senza Evaluator);
+(2) `clean` 1 run su 5 fallito perché l'Evaluator ha esaurito `max_steps`; (3) su `no_signal` il ciclo ripete 3 volte lo stesso
+blocker, che il Modeler non può correggere: iterazioni sprecate, non errore; (4) temperatura 0 e seed fisso, ripetizioni non
+indipendenti; un solo modello.
+
+Prossimi passi: M5 (memoria `lessons.md`, riepilogo costi, misure su `events.jsonl`); in parallelo secondo modello,
+ripetizioni indipendenti e quality_report.json da portare a script.

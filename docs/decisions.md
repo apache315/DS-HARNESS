@@ -35,4 +35,4 @@ cambia, se ne aggiunge una nuova che la sostituisce.
 | 2026-11-12 | Gli esiti della pipeline passano da `completed` a `approved`, `not_converged`, `failed`; un run concluso non si rilancia | `completed` non distingue un risultato approvato da uno bocciato | Mantenere `completed` |
 | 2026-11-12 | Gli `inputs` del Reporter si riducono a `brief.json` | Deve poter girare anche in un run non convergente, dove `metrics.json` può mancare | Uno script diverso per il caso non convergente |
 | 2026-11-12 | L'Evaluator rifà un modello di riferimento (regressione logistica) sul solo train e confronta il test dichiarato | È un controllo di plausibilità indipendente dal Modeler, economico e generico | Rieseguire lo script del Modeler (non indipendente) |
-
+| 2026-11-12 | M4 chiusa nonostante il criterio sia soddisfatto in gran parte dal codice | Nel benchmark della pipeline tutti i blocker (leakage e utilità) vengono da `checks.py`; l'Evaluator non ha sollevato issue proprie e su `clean` 1 run su 5 è fallito per `max_steps` | L'ablazione con e senza Evaluator (M6) misura il suo contributo; qui non si dichiara un merito che non è misurato | Dichiarare l'Evaluator efficace |

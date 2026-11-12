@@ -42,7 +42,8 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 | M2 · sandbox | Fatta (rinforzata in M2.1, 2026-11-12: attacchi trovati dalla revisione corretti e coperti da test) | `sandbox.py`, `run_python`, `query_duckdb`; 176 test; run reale con Gemma su 1000 righe: completato, 10 step, 46 s, report corretto |
 | M2.2 · benchmark affidabile | Fatta, con una riserva | Benchmark Gemma, 25 run in 30 min: `leak_numeric` 5/5, `duplicates` 5/5, `leak_categorical` 5/5, falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserva: manca il secondo modello; le ripetizioni non sono indipendenti |
 | M3 · pipeline lineare | Fatta | Run reale con Gemma su credit-g: 4 fasi in ~2,5 min, AUC test 0.790 (M0: 0.809, intervallo 0.753-0.862), 18 verifiche superate; ripresa verificata con `kill -9` |
-| M4-M6 | Da fare | Evaluator e ciclo di ritorno, memoria e costi, esperimenti |
+| M4 · verifica ed Evaluator | Fatta, con riserve | Benchmark della pipeline con Gemma, 20 run in 74 min: leakage trovato `leak_numeric` 4/5 e `leak_categorical` 5/5, `no_signal` mai approvato (5/5 `not_converged`), falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserve: tutti i blocker vengono dai controlli deterministici, nessuno dall'Evaluator; 1 run su 5 su `clean` fallito per `max_steps` dell'Evaluator |
+| M5-M6 | Da fare | Memoria e costi, esperimenti |
 
 ## Cosa è stato costruito
 
@@ -115,4 +116,6 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 
 - Modelli per agente e budget massimo per run in euro.
 - Se il progetto diventa tesi (la domanda di ricerca va fissata prima di M4).
-- Se l'Evaluator può essere un modello locale piccolo o richiede un modello più forte (si misura in M4).
+- Se l'Evaluator può essere un modello locale piccolo o richiede un modello più forte: in M4 non si è potuto dire, perché
+  nel benchmark i difetti li hanno trovati i controlli nel codice e l'Evaluator non ha sollevato issue proprie; lo
+  stabilisce l'esperimento con e senza Evaluator di M6.
