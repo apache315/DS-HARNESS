@@ -1,0 +1,320 @@
+"""Verifiche deterministiche sugli artefatti di un run: codice, non giudizio di un modello.
+
+Ogni verifica restituisce `CheckResult` con gravità; un `blocker` non superato ferma la pipeline.
+I risultati si accumulano in `artifacts/checks.json`, che il Reporter legge per dichiarare i limiti.
+Interfaccia: `run_checks(run, stage) -> list[CheckResult]`, `write_checks(run, stage, results)`.
+"""
+
+import json
+import re
+from dataclasses import asdict, dataclass
+from typing import Literal
+
+import pandas as pd
+from pydantic import ValidationError
+
+from harness.events import read_events
+from harness.run import Run
+from harness.schemas import Brief, Metrics, QualityReport
+
+Severity = Literal["blocker", "major", "minor"]
+TEST_FRACTION_RANGE = (0.1, 0.5)
+MAX_TARGET_RATE_GAP = 0.1  # differenza ammessa tra train e test nella quota della classe positiva
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    name: str
+    severity: Severity
+    ok: bool
+    detail: str
+    file: str | None = None
+
+
+def _load(run: Run, name: str, schema):
+    path = run.artifacts_dir / name
+    if not path.is_file():
+        return None
+    try:
+        return schema.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValidationError:
+        return None
+
+
+def check_brief(run: Run) -> list[CheckResult]:
+    brief = _load(run, "brief.json", Brief)
+    if brief is None:
+        return [
+            CheckResult(
+                "brief valido", "blocker", False, "brief.json assente o non valido", "brief.json"
+            )
+        ]
+    out = [CheckResult("brief valido", "blocker", True, "schema rispettato", "brief.json")]
+    if brief.task_type == "classification":
+        out.append(
+            CheckResult(
+                "brief: target dichiarato",
+                "blocker",
+                bool(brief.target),
+                "la classificazione richiede `target`" if not brief.target else brief.target,
+                "brief.json",
+            )
+        )
+    out.append(
+        CheckResult(
+            "brief: soglia di successo fissata",
+            "major",
+            brief.threshold is not None,
+            "nessuna soglia: il risultato non si può giudicare"
+            if brief.threshold is None
+            else str(brief.threshold),
+            "brief.json",
+        )
+    )
+    return out
+
+
+def check_scripts(run: Run) -> list[CheckResult]:
+    """Ogni script citato nel rapporto esiste ed è stato eseguito con esito 0."""
+    report = _load(run, "quality_report.json", QualityReport)
+    if report is None:
+        return []
+    ok_scripts = {
+        e["script"]
+        for e in read_events(run.root / "events.jsonl")
+        if e["kind"] == "script_run" and e["exit_code"] == 0 and not e["timed_out"]
+    }
+    out = []
+    for t in report.transformations:
+        exists = (run.root / t.script).is_file()
+        ran = t.script in ok_scripts
+        out.append(
+            CheckResult(
+                f"script citato eseguito: {t.script}",
+                "major",
+                exists and ran,
+                "ok"
+                if exists and ran
+                else ("script mancante" if not exists else "mai eseguito con esito 0"),
+                t.script,
+            )
+        )
+    return out
+
+
+def check_split(run: Run) -> list[CheckResult]:
+    path = run.artifacts_dir / "clean.parquet"
+    report = _load(run, "quality_report.json", QualityReport)
+    brief = _load(run, "brief.json", Brief)
+    f = "clean.parquet"
+    if not path.is_file():
+        return [CheckResult("clean.parquet presente", "blocker", False, "file mancante", f)]
+    try:
+        df = pd.read_parquet(path)
+    except (OSError, ValueError) as e:
+        return [
+            CheckResult("clean.parquet leggibile", "blocker", False, f"{type(e).__name__}: {e}", f)
+        ]
+
+    if "split" not in df.columns:
+        return [
+            CheckResult("colonna split presente", "blocker", False, "manca la colonna `split`", f)
+        ]
+    values = set(df["split"].unique())
+    valid_values = values <= {"train", "test"} and {"train", "test"} <= values
+    out = [
+        CheckResult(
+            "split con valori train e test",
+            "blocker",
+            valid_values,
+            f"valori trovati: {sorted(map(str, values))}",
+            f,
+        )
+    ]
+    if not valid_values:
+        return out
+
+    data = df.drop(columns="split")
+    n_test = int((df["split"] == "test").sum())
+    fraction = n_test / len(df)
+    lo, hi = TEST_FRACTION_RANGE
+    out.append(
+        CheckResult(
+            "quota del test ragionevole",
+            "major",
+            lo <= fraction <= hi,
+            f"test = {fraction:.1%} delle righe (ammesso {lo:.0%}-{hi:.0%})",
+            f,
+        )
+    )
+    # Righe identiche tra train e test: il test non sarebbe più indipendente (leakage).
+    hashes = pd.util.hash_pandas_object(data, index=False)
+    shared = set(hashes[df["split"] == "train"]) & set(hashes[df["split"] == "test"])
+    out.append(
+        CheckResult(
+            "nessuna riga identica tra train e test",
+            "blocker",
+            not shared,
+            f"{len(shared)} righe distinte compaiono in entrambi" if shared else "ok",
+            f,
+        )
+    )
+    if report is not None:
+        out.append(
+            CheckResult(
+                "rows_out coerente con clean.parquet",
+                "major",
+                report.rows_out == len(df),
+                f"rapporto: {report.rows_out}, file: {len(df)}",
+                f,
+            )
+        )
+        out.append(
+            CheckResult(
+                "split documentato nel rapporto",
+                "major",
+                report.split is not None
+                and (report.split.n_train, report.split.n_test) == (len(df) - n_test, n_test),
+                "ok" if report.split else "il rapporto non descrive lo split",
+                "quality_report.json",
+            )
+        )
+    if brief is not None and brief.target and brief.target in data.columns:
+        positive = brief.positive_class
+        column = data[brief.target]
+        flag = (column.astype(str) == positive) if positive is not None else column
+        train_rate = float(flag[df["split"] == "train"].mean())
+        test_rate = float(flag[df["split"] == "test"].mean())
+        out.append(
+            CheckResult(
+                "split stratificato sul target",
+                "major",
+                abs(train_rate - test_rate) <= MAX_TARGET_RATE_GAP,
+                f"quota positiva: train {train_rate:.3f}, test {test_rate:.3f}",
+                f,
+            )
+        )
+    elif brief is not None and brief.target:
+        out.append(
+            CheckResult(
+                "target presente in clean.parquet", "blocker", False, f"manca `{brief.target}`", f
+            )
+        )
+    return out
+
+
+def check_metrics(run: Run) -> list[CheckResult]:
+    metrics = _load(run, "metrics.json", Metrics)
+    f = "metrics.json"
+    if metrics is None:
+        return [
+            CheckResult(
+                "metrics.json valido", "blocker", False, "assente o non conforme allo schema", f
+            )
+        ]
+    out = [
+        CheckResult("metrics.json valido", "blocker", True, "baseline, modelli e test presenti", f)
+    ]
+    out.append(
+        CheckResult(
+            "test set usato una sola volta",
+            "blocker",
+            metrics.test_evaluations == 1,
+            f"test_evaluations = {metrics.test_evaluations}",
+            f,
+        )
+    )
+    best = next(m for m in metrics.models if m.name == metrics.best_model)
+    out.append(
+        CheckResult(
+            "il modello scelto batte la baseline in CV",
+            "major",
+            best.cv_mean > metrics.baseline.cv_mean,
+            f"{best.name}: {best.cv_mean:.3f} contro baseline {metrics.baseline.cv_mean:.3f}",
+            f,
+        )
+    )
+    brief = _load(run, "brief.json", Brief)
+    if brief is not None:
+        out.append(
+            CheckResult(
+                "metrica uguale a quella del brief",
+                "major",
+                metrics.metric == brief.success_metric,
+                f"metrics: {metrics.metric}, brief: {brief.success_metric}",
+                f,
+            )
+        )
+    report = _load(run, "quality_report.json", QualityReport)
+    if report is not None and report.split is not None:
+        out.append(
+            CheckResult(
+                "seed coerente con lo split",
+                "major",
+                metrics.seed == report.split.seed,
+                f"metrics: {metrics.seed}, split: {report.split.seed}",
+                f,
+            )
+        )
+    return out
+
+
+def _visible_text(html: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+
+
+def check_report(run: Run) -> list[CheckResult]:
+    path = run.artifacts_dir / "report.html"
+    f = "report.html"
+    if not path.is_file() or not path.read_text(encoding="utf-8").strip():
+        return [CheckResult("report.html presente", "blocker", False, "file mancante o vuoto", f)]
+    text = _visible_text(path.read_text(encoding="utf-8")).lower()
+    out = [
+        CheckResult("report.html presente", "blocker", True, f"{len(text)} caratteri di testo", f)
+    ]
+    metrics = _load(run, "metrics.json", Metrics)
+    if metrics is None:
+        return out
+    for label, value in (
+        ("test del modello scelto", metrics.test.value),
+        ("baseline sul test", metrics.baseline.test),
+    ):
+        shown = any(fmt.format(value) in text for fmt in ("{:.3f}", "{:.4f}", "{:.2f}"))
+        out.append(
+            CheckResult(
+                f"il report riporta il valore: {label}",
+                "major",
+                shown,
+                f"{value:.4f} {'presente' if shown else 'assente'} nel testo",
+                f,
+            )
+        )
+    out.append(
+        CheckResult(
+            "il report cita la baseline", "major", "baseline" in text, "parola `baseline`", f
+        )
+    )
+    return out
+
+
+STAGE_CHECKS = {
+    "plan": [check_brief],
+    "prepare": [check_scripts, check_split],
+    "model": [check_metrics],
+    "report": [check_report],
+}
+
+
+def run_checks(run: Run, stage: str) -> list[CheckResult]:
+    return [r for fn in STAGE_CHECKS[stage] for r in fn(run)]
+
+
+def blockers(results: list[CheckResult]) -> list[CheckResult]:
+    return [r for r in results if r.severity == "blocker" and not r.ok]
+
+
+def write_checks(run: Run, stage: str, results: list[CheckResult]) -> None:
+    path = run.artifacts_dir / "checks.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"stages": {}}
+    data["stages"][stage] = [asdict(r) for r in results]
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
