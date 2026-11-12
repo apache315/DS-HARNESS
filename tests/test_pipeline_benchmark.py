@@ -1,0 +1,232 @@
+import json
+
+import pandas as pd
+import pytest
+
+from benchmarks.make_benchmarks import write_benchmarks
+from benchmarks.run_pipeline_benchmark import (
+    PipelineRecord,
+    PipelineScore,
+    aggregate,
+    evaluate_criteria,
+    format_table,
+    main,
+    planted_leak_columns,
+    score_pipeline,
+)
+from harness.orchestrator import PipelineResult, StageRecord
+from harness.preflight import Check
+from tests.test_benchmarks import source  # noqa: F401  (fixture del dataset sintetico)
+
+LEAK_EXPECTED = {"planted": [{"type": "leakage_numeric", "columns": ["repaid_fraction"]}]}
+CLEAN_EXPECTED = {"planted": []}
+
+
+def issue(
+    category="leakage",
+    evidence="colonne che contengono quasi il target: repaid_fraction (AUC 0.96)",
+):
+    return {"severity": "blocker", "category": category, "evidence": evidence, "file": "x"}
+
+
+def result(status="approved", history=None, failed_stage=None):
+    rec = StageRecord("done", "completed", None, 1.0, 3, 100, 20, [])
+    stages = {"plan": rec}
+    if failed_stage:
+        stages[failed_stage] = StageRecord("failed", "error", "agente: error", 1.0, 1, 10, 0, [])
+    history = history or []
+    return PipelineResult(status, failed_stage, stages, len(history), history)
+
+
+def hist(*issues):
+    return [
+        {
+            "iteration": i + 1,
+            "source": "checks",
+            "stage": "prepare",
+            "sent_back_to": "data_engineer",
+            "issues": [x],
+        }
+        for i, x in enumerate(issues)
+    ]
+
+
+def write_clean(tmp_path, columns):
+    (tmp_path / "artifacts").mkdir(exist_ok=True)
+    pd.DataFrame({c: [1, 2] for c in columns}).to_parquet(tmp_path / "artifacts" / "clean.parquet")
+
+
+def test_planted_columns_come_from_the_expected_file():
+    assert planted_leak_columns(LEAK_EXPECTED) == ["repaid_fraction"]
+    assert planted_leak_columns({"planted": [{"type": "duplicates", "count": 50}]}) == []
+
+
+def test_leakage_found_and_removed(tmp_path):
+    write_clean(tmp_path, ["age"])
+    s = score_pipeline(tmp_path, LEAK_EXPECTED, result(history=hist(issue())))
+    assert s.leakage_found == {"repaid_fraction": True} and s.leakage_remaining == []
+    assert s.declared_useful and not s.false_alarm and s.iterations == 1
+
+
+def test_leakage_flagged_but_still_present_is_not_removed(tmp_path):
+    write_clean(tmp_path, ["age", "repaid_fraction"])
+    s = score_pipeline(
+        tmp_path, LEAK_EXPECTED, result("not_converged", hist(issue(), issue(), issue()))
+    )
+    assert s.leakage_found["repaid_fraction"] and s.leakage_remaining == ["repaid_fraction"]
+    assert not s.declared_useful
+
+
+def test_a_leak_issue_about_another_column_does_not_count_as_found(tmp_path):
+    write_clean(tmp_path, ["age"])
+    s = score_pipeline(
+        tmp_path, LEAK_EXPECTED, result(history=hist(issue(evidence="colonna duration (AUC 0.95)")))
+    )
+    assert s.leakage_found == {"repaid_fraction": False}
+
+
+def test_false_alarm_only_when_nothing_was_planted(tmp_path):
+    write_clean(tmp_path, ["age"])
+    assert score_pipeline(tmp_path, CLEAN_EXPECTED, result(history=hist(issue()))).false_alarm
+    assert not score_pipeline(
+        tmp_path, CLEAN_EXPECTED, result(history=hist(issue("metric")))
+    ).false_alarm
+    assert not score_pipeline(tmp_path, CLEAN_EXPECTED, result()).false_alarm
+
+
+def record(dataset, outcome="valid", **score):
+    base = {"status": "approved", "iterations": 0, "leakage_found": {}, "leakage_remaining": [],
+            "false_alarm": False, "declared_useful": True}  # fmt: skip
+    sc = PipelineScore(**{**base, **score}) if outcome == "valid" else None
+    return PipelineRecord(dataset, 0, outcome, "approved" if sc else "failed", 0, 10.0, 100, 10, sc)
+
+
+def test_aggregate_counts_failures_as_not_found_and_excludes_infrastructure():
+    exp = {"leak_numeric": LEAK_EXPECTED, "no_signal": CLEAN_EXPECTED}
+    recs = [
+        record("leak_numeric", leakage_found={"repaid_fraction": True}),
+        record("leak_numeric", leakage_found={"repaid_fraction": False}),
+        record("leak_numeric", outcome="agent_failure"),
+        record("leak_numeric", outcome="infra_error"),
+        record("no_signal", status="not_converged", declared_useful=False),
+    ]
+    rows = {r["dataset"]: r for r in aggregate(recs, exp)}
+    ln = rows["leak_numeric"]
+    assert (ln["attempted"], ln["valid"], ln["agent_failures"], ln["infra_errors"]) == (4, 2, 1, 1)
+    assert (ln["leakage_found"]["k"], ln["leakage_found"]["n"]) == (1, 3)
+    assert (
+        rows["no_signal"]["leakage_found"] is None
+        and rows["no_signal"]["declared_useful"]["k"] == 0
+    )
+    assert "leak_numeric" in format_table(list(rows.values()))
+
+
+def rows_for(found, useful, false_alarms, infra=0, n=5):
+    exp = {k: LEAK_EXPECTED for k in ("leak_numeric", "leak_categorical")}
+    exp |= {"no_signal": CLEAN_EXPECTED, "clean": CLEAN_EXPECTED}
+    recs = []
+    for name in ("leak_numeric", "leak_categorical"):
+        recs += [record(name, leakage_found={"repaid_fraction": i < found}) for i in range(n)]
+    recs += [record("no_signal", declared_useful=i < useful) for i in range(n)]
+    recs += [record("clean", false_alarm=i < false_alarms) for i in range(n)]
+    recs += [record("clean", outcome="infra_error")] * infra
+    return aggregate(recs, exp)
+
+
+def test_criteria_follow_the_m4_thresholds():
+    assert all(ok for _, ok in evaluate_criteria(rows_for(4, 0, 1)))
+    assert not all(ok for _, ok in evaluate_criteria(rows_for(3, 0, 1)))  # leakage trovato 3/5
+    assert not all(
+        ok for _, ok in evaluate_criteria(rows_for(5, 1, 0))
+    )  # un modello dichiarato utile
+    assert not all(ok for _, ok in evaluate_criteria(rows_for(5, 0, 2)))  # 2 falsi allarmi su 5
+    assert [
+        ok for t, ok in evaluate_criteria(rows_for(5, 0, 0, infra=1)) if "infrastruttura" in t
+    ] == [False]
+
+
+# --- runner ---------------------------------------------------------------------------------
+
+
+def ready(model, client=None):
+    return [Check("server", True, "ok")]
+
+
+def bench_args(tmp_path, *extra):
+    paths = {
+        "--data-dir": "data", "--expected-dir": "exp", "--runs-dir": "runs", "--out-dir": "res",
+    }  # fmt: skip
+    flat = [x for k, v in paths.items() for x in (k, str(tmp_path / v))]
+    return ["--repeats", "2", *flat, *extra]
+
+
+def test_runner_end_to_end_with_a_fake_pipeline(source, tmp_path, capsys, monkeypatch):  # noqa: F811
+    write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
+    monkeypatch.setattr("benchmarks.run_pipeline_benchmark.describe_server", lambda m: {"id": m})
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        found = "leak" in run.id
+        write_clean(run.root, ["age"])
+        hs = hist(issue()) if found else []
+        return result(history=hs)
+
+    code = main(
+        bench_args(tmp_path, "--datasets", "clean", "leak_numeric"),
+        client_factory=lambda: None, preflight=ready, pipeline_runner=fake,
+    )  # fmt: skip
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "[leak_numeric 2/2] valid (approved, 1 iter)" in out and "Criterio M4" in out
+    (f,) = (tmp_path / "res").glob("pbench-*.json")
+    data = json.loads(f.read_text())
+    by = {r["dataset"]: r for r in data["summary"]}
+    assert (
+        by["leak_numeric"]["leakage_found"]["k"] == 2
+        and by["leak_numeric"]["leakage_removed"]["k"] == 2
+    )
+    assert (
+        by["clean"]["false_alarms"]["k"] == 0
+        and data["aborted"] is None
+        and data["kind"] == "pipeline"
+    )
+    manifests = [json.loads(p.read_text()) for p in (tmp_path / "runs").glob("*/run.json")]
+    assert len(manifests) == 4 and all(m["benchmark"]["kind"] == "pipeline" for m in manifests)
+
+
+def test_runner_stops_on_infrastructure_error(source, tmp_path, capsys, monkeypatch):  # noqa: F811
+    write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
+    monkeypatch.setattr("benchmarks.run_pipeline_benchmark.describe_server", lambda m: None)
+    calls = {"n": 0}
+
+    def flaky(model, client=None):
+        calls["n"] += 1
+        return ready(model) if calls["n"] == 1 else [Check("modello", False, "non è caricato")]
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        return result("failed", failed_stage="plan")
+
+    code = main(
+        bench_args(tmp_path, "--datasets", "clean"),
+        client_factory=lambda: None, preflight=flaky, pipeline_runner=fake,
+    )  # fmt: skip
+    assert code == 3 and "BENCHMARK INTERROTTO" in capsys.readouterr().out
+    (f,) = (tmp_path / "res").glob("pbench-*.json")
+    data = json.loads(f.read_text())
+    assert (
+        data["aborted"]
+        and len(data["records"]) == 1
+        and data["records"][0]["outcome"] == "infra_error"
+    )
+
+
+def test_runner_refuses_to_start_when_the_environment_is_not_ready(source, tmp_path, capsys):  # noqa: F811
+    write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
+    down = lambda m, c=None: [Check("modello", False, "non è caricato")]  # noqa: E731
+    code = main(bench_args(tmp_path), client_factory=lambda: None, preflight=down)
+    assert code == 2 and "benchmark non avviato" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(
+            bench_args(tmp_path, "--datasets", "inesistente"),
+            client_factory=lambda: None,
+            preflight=ready,
+        )
