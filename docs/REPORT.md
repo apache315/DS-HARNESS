@@ -60,9 +60,14 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
   ogni trasformazione indica lo script che la giustifica.
 - **Benchmark con difetti piantati** (`benchmarks/`): 5 dataset da credit-g (controllo pulito, leakage numerico e
   categorico, duplicati, nessun segnale) con verità attesa e punteggio automatico di rilevamenti e falsi allarmi.
-- **Pipeline completa** (`orchestrator.py`, `checks.py`): PLAN, PREPARE, MODEL, REPORT con quattro agenti (Planner, Data
-  Engineer, Modeler, Reporter). `state.json` dopo ogni fase, verifiche deterministiche dopo ognuna, ripresa dall'ultima
-  fase valida, budget di contesto. I numeri di `metrics.json` e il dataset pulito si scrivono solo da script.
+- **Pipeline completa** (`orchestrator.py`, `checks.py`, `report.py`): PLAN, PREPARE, MODEL, EVALUATE, REPORT con cinque
+  agenti (Planner, Data Engineer, Modeler, Evaluator, Reporter). `state.json` dopo ogni fase, verifiche deterministiche
+  dopo ognuna, ripresa dall'ultima fase valida, budget di contesto. I numeri di `metrics.json` e il dataset pulito si
+  scrivono solo da script; il report HTML lo rende il codice e il Reporter scrive solo la narrativa.
+- **Valutazione e ciclo di ritorno** (M4): lo screening di leakage gira nel codice (AUC a feature singola, Cramér's V,
+  solo sul train); un blocker o un verdetto non approvato rimandano il lavoro all'agente indicato dall'issue più grave;
+  dopo 3 rimandi l'esito è `not_converged` e il Reporter lo dichiara. Un modello il cui intervallo non supera la
+  baseline è un blocker. Il Reporter può essere rimandato 2 volte se scrive numeri che non vengono dai risultati.
 - **Qualità**: 238 test senza rete, di cui 21 di sicurezza (modello finto con risposte registrate), ruff pulito.
 
 ## Decisioni prese e perché

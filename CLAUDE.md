@@ -62,20 +62,20 @@ cp .env.example .env                      # facoltativo: serve solo per cambiare
 # benchmark con difetti piantati (genera i dataset, poi ~30 min in locale con 5 ripetizioni):
 uv run python -m benchmarks.make_benchmarks && uv run python -m benchmarks.run_benchmark
 # Gemma locale (Unsloth Studio aperto, modello caricato con contesto 8192, API su :8888):
-make pipeline                             # pipeline completa su credit-g (~3 min): PLAN, PREPARE, MODEL, REPORT
+make pipeline                             # pipeline completa su credit-g (~3 min): PLAN, PREPARE, MODEL, EVALUATE, REPORT
 uv run python cli.py run --data X.csv --goal "Prevedi ... Metrica ROC-AUC, soglia 0.75."
 uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
+make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~90 min, 20 run)
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
-`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`;
-ancora solo docstring: `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `reporter`; `evaluator` è un
-placeholder) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`,
+`report`; ancora solo docstring: `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `compare_m0`; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `compare_m0`; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `memory/lessons.md` · `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
