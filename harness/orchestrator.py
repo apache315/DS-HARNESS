@@ -39,7 +39,13 @@ TEST_FRACTION = 0.3
 MAX_ITERATIONS = 3
 STATE_FILE = "state.json"
 SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2}
-AGENT_STAGE = {"planner": "plan", "data_engineer": "prepare", "modeler": "model"}
+REPORT_RETRIES = 2  # rifacimenti del solo report, a parte il budget del ciclo di valutazione
+AGENT_STAGE = {
+    "planner": "plan",
+    "data_engineer": "prepare",
+    "modeler": "model",
+    "reporter": "report",
+}
 
 
 @dataclass(frozen=True)
@@ -108,6 +114,7 @@ def _report_task(goal: str, ctx: dict[str, Any]) -> str:
         "artifacts/review.json, artifacts/checks.json e state.json. Scrivi artifacts/report.html: "
         "risposta alla domanda, metriche con baseline e intervallo, problemi trovati e limiti."
         + extra
+        + _feedback(ctx)
     )
 
 
@@ -274,6 +281,29 @@ def run_pipeline(
             _save_state(run, state)
             write_checks(run, _checks_from_state(state))
             break
+
+        if problems and stage.name == "report":
+            # Un report sbagliato si rifà, ma senza consumare il budget del ciclo di valutazione.
+            state["report_retries"] = state.get("report_retries", 0) + 1
+            state["history"].append(
+                {
+                    "iteration": state["iteration"],
+                    "stage": stage.name,
+                    "source": "checks",
+                    "issues": [i.model_dump() for i in problems],
+                    "sent_back_to": "reporter",
+                }
+            )
+            if state["report_retries"] > REPORT_RETRIES:
+                stopped_at = stage.name
+                _save_state(run, state)
+                write_checks(run, _checks_from_state(state))
+                break
+            state["pending_feedback"]["report"] = _feedback_text(problems, "reporter")
+            run.log("sent_back", to="report", iteration=state["iteration"], issues=len(problems))
+            _save_state(run, state)
+            write_checks(run, _checks_from_state(state))
+            continue
 
         if problems:
             state["iteration"] += 1

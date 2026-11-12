@@ -381,3 +381,54 @@ def test_issues_from_checks_keeps_only_fixable_blockers(run):
     assert i.severity == "blocker" and i.category == "leakage" and i.send_back_to == "data_engineer"
     assert "repaid" in i.evidence and i.file == "artifacts/clean.parquet"
     assert issues_from_checks(run_checks(run, "evaluate")) == []  # senza send_back non si rimanda
+
+
+# --- numeri nel report ----------------------------------------------------------------------
+
+
+def report_numbers(run, html):
+    put(run, "brief.json", BRIEF)
+    put(run, "metrics.json", metrics())
+    (run.artifacts_dir / "report.html").write_text(f"<html><body>{html}</body></html>")
+    return by_name(check_report(run))["i numeri nel report vengono dai risultati"]
+
+
+def test_numbers_that_come_from_the_results_or_the_threshold_are_accepted(run):
+    html = (
+        "<p>baseline 0.500, test 0.812 (IC 0.75-0.86), CV 0.78 ± 0.02, soglia 0.75; test 0.8123</p>"
+    )
+    ok = report_numbers(run, html)
+    assert ok.ok and ok.severity == "blocker" and ok.send_back_to is None  # assegnato da run_checks
+
+
+def test_an_invented_number_is_a_blocker_that_names_it(run):
+    r = report_numbers(run, "<p>baseline 0.500. Il modello ottiene 0.758 (IC 0.738-0.778).</p>")
+    assert not r.ok and "0.758" in r.detail and "0.778" in r.detail and "0.812" not in r.detail
+    assert r.file == "artifacts/report.html"
+    tagged = by_name(run_checks(run, "report"))["i numeri nel report vengono dai risultati"]
+    assert tagged.send_back_to == "reporter"
+
+
+def test_numbers_in_style_blocks_and_with_one_decimal_are_ignored(run):
+    css = "<style>td { opacity: 0.35; line-height: 1.6 }</style>"
+    assert report_numbers(run, css + "<p>baseline 0.5 e 0.812; il 1.6 per cento</p>").ok
+
+
+def test_report_numbers_check_needs_metrics(run):
+    (run.artifacts_dir / "report.html").write_text("<p>niente</p>")
+    assert "i numeri nel report vengono dai risultati" not in by_name(check_report(run))
+
+
+def test_numbers_quoted_by_the_harness_in_state_json_are_accepted(run):
+    state = {
+        "stages": {"model": {"checks": [{"detail": "IC 0.45, serve almeno 0.540"}]}},
+        "history": [
+            {"stage": "model", "issues": [{"evidence": "baseline 0.500, IC 0.45"}]},
+            {"stage": "report", "issues": [{"evidence": "numeri non validi: 0.999"}]},
+        ],
+    }
+    (run.root / "state.json").write_text(json.dumps(state))
+    assert report_numbers(run, "<p>baseline 0.500, serve almeno 0.540, test 0.812</p>").ok
+    assert not report_numbers(run, "<p>baseline 0.500, test 0.777</p>").ok  # in nessuna fonte
+    # Un numero respinto nella fase report non diventa ammesso per essere stato citato lì.
+    assert not report_numbers(run, "<p>baseline 0.500, test 0.999</p>").ok

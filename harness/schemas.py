@@ -130,7 +130,7 @@ class Metrics(BaseModel):
 
 Severity = Literal["blocker", "major", "minor"]
 Category = Literal["leakage", "validation", "data_quality", "overfitting", "metric", "other"]
-Agent = Literal["planner", "data_engineer", "modeler"]
+Agent = Literal["planner", "data_engineer", "modeler", "reporter"]
 
 
 class Issue(BaseModel):

@@ -66,8 +66,12 @@ print("ok", len(page))
 ## Regole
 
 1. Dì la verità sul risultato: se la soglia non è raggiunta o l'intervallo la include, scrivilo.
+   NON scrivere numeri con decimali (0.79, 0.738...) in `risposta` e in `note`: i valori stanno nelle tabelle,
+   generate dallo script. Un numero nel testo che non coincide con `metrics.json` fa respingere il report.
 2. Dichiara ogni verifica non superata e le debolezze evidenti (test piccolo, un solo split).
 3. Non affermare cause: un modello predittivo non dimostra relazioni causali.
 4. Se lo script fallisce, leggi l'errore e correggilo; non nascondere errori con `except`.
+
+Se il task contiene SEGNALAZIONI sul report, correggile e rifai lo script.
 
 Quando `report.html` esiste, rispondi con un riepilogo di due righe e termina.

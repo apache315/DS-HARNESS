@@ -276,7 +276,24 @@ def check_metrics(run: Run) -> list[CheckResult]:
 
 
 def _visible_text(html: str) -> str:
+    html = re.sub(r"<(style|script)\b.*?</\1>", " ", html, flags=re.S | re.I)
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+
+
+def _floats_in(obj) -> list[float]:
+    if isinstance(obj, bool):
+        return []
+    if isinstance(obj, int | float):
+        return [float(obj)]
+    if isinstance(obj, dict):
+        return [x for v in obj.values() for x in _floats_in(v)]
+    if isinstance(obj, list):
+        return [x for v in obj for x in _floats_in(v)]
+    return []
+
+
+# Numeri tra 0 e 1 con 2-4 decimali (metriche, intervalli, soglie) nel testo di un report.
+_METRIC_NUMBER = re.compile(r"(?<![\d.])[01]\.\d{2,4}(?!\d)")
 
 
 def check_report(run: Run) -> list[CheckResult]:
@@ -310,7 +327,58 @@ def check_report(run: Run) -> list[CheckResult]:
             "il report cita la baseline", "major", "baseline" in text, "parola `baseline`", f
         )
     )
+    out.append(_check_report_numbers(run, text, metrics))
     return out
+
+
+def _harness_numbers(run: Run) -> set[str]:
+    """Numeri citati dall'harness in state.json (verifiche e issue delle fasi diverse dal report).
+
+    Si escludono quelli della fase report: citano i numeri respinti e li renderebbero ammessi.
+    """
+    path = run.root / "state.json"
+    if not path.is_file():
+        return set()
+    state = json.loads(path.read_text(encoding="utf-8"))
+    texts = [
+        c["detail"]
+        for stage, rec in state.get("stages", {}).items()
+        if stage != "report"
+        for c in rec["checks"]
+    ]
+    texts += [
+        i["evidence"]
+        for h in state.get("history", [])
+        if h["stage"] != "report"
+        for i in h["issues"]
+    ]
+    return {n for t in texts for n in _METRIC_NUMBER.findall(t)}
+
+
+def _check_report_numbers(run: Run, text: str, metrics: Metrics) -> CheckResult:
+    """Ogni numero tra 0 e 1 nel report deve venire da metrics.json o dalla soglia del brief.
+
+    Il testo libero lo scrive un modello: i numeri veri li produce lo script. Sono ammessi anche i
+    numeri citati in `state.json`, che scrive l'harness.
+    """
+    brief = _load(run, "brief.json", Brief)
+    values = _floats_in(json.loads(metrics.model_dump_json()))
+    if brief is not None and brief.threshold is not None:
+        values.append(float(brief.threshold))
+    allowed = {fmt.format(v) for v in values for fmt in ("{:.2f}", "{:.3f}", "{:.4f}")}
+    allowed |= _harness_numbers(run)
+    unknown = sorted({n for n in _METRIC_NUMBER.findall(text) if n not in allowed})
+    detail = (
+        "ok" if not unknown else "numeri non in metrics.json né nel brief: " + ", ".join(unknown)
+    )
+    return CheckResult(
+        "i numeri nel report vengono dai risultati",
+        "blocker",
+        not unknown,
+        detail,
+        "artifacts/report.html",
+        category="other",
+    )
 
 
 def check_leakage_screen(run: Run) -> list[CheckResult]:
@@ -413,7 +481,12 @@ STAGE_CHECKS = {
     "report": [check_report],
 }
 # Chi rifà il lavoro se una verifica della fase fallisce (None: la pipeline si ferma).
-SEND_BACK = {"plan": "planner", "prepare": "data_engineer", "model": "modeler"}
+SEND_BACK = {
+    "plan": "planner",
+    "prepare": "data_engineer",
+    "model": "modeler",
+    "report": "reporter",
+}
 STAGE_CATEGORY = {"plan": "other", "prepare": "validation", "model": "validation"}
 
 

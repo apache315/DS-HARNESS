@@ -84,8 +84,17 @@ def problem(
     }
 
 
-def write_report(run):
-    html = "<html><body><p>La baseline fa 0.500; logistic ottiene 0.812 sul test.</p></body></html>"
+def write_report(run, extra=""):
+    if not (run.artifacts_dir / "metrics.json").exists():  # run non convergente prima del modello
+        (run.artifacts_dir / "report.html").write_text(
+            "<html><body><p>Non convergente.</p></body></html>"
+        )
+        return
+    m = json.loads((run.artifacts_dir / "metrics.json").read_text())
+    html = (
+        f"<html><body><p>La baseline fa {m['baseline']['test']:.3f}; {m['best_model']} ottiene "
+        f"{m['test']['value']:.3f} sul test.{extra}</p></body></html>"
+    )
     (run.artifacts_dir / "report.html").write_text(html)
 
 
@@ -287,19 +296,40 @@ def test_an_evaluator_blocker_citing_a_missing_file_is_fatal(run):
     assert "inventato.json" in result.stages["evaluate"].reason and "reporter" not in stub.calls
 
 
-def test_a_blocker_in_the_report_stage_is_fatal(run):
-    stub = Stub(
-        {
-            "reporter": [
-                lambda r: (r.artifacts_dir / "report.html").write_text("<p>niente numeri</p>")
-            ]
-        }
-    )
-    result = go(run, stub)
-    assert result.status == "approved"  # numeri mancanti sono major, non bloccano
-    stub = Stub({"reporter": [lambda r: None]})
+def test_missing_numbers_are_only_a_warning_but_a_wrong_number_is_sent_back(run):
+    def no_numbers(r):
+        (r.artifacts_dir / "report.html").write_text("<p>niente baseline qui</p>")
+
+    stub = Stub({"reporter": [no_numbers]})
+    assert (
+        go(run, stub).status == "approved"
+    )  # numeri e baseline assenti sono `major`, non bloccano
+
     other = Run.create(FIXTURES / "sample.csv", base=run.root.parent, run_id="r2")
-    assert go(other, stub).status == "failed"  # report assente: blocker senza a chi rimandare
+    stub = Stub({"reporter": [lambda r: write_report(r, " Con un AUC di 0.999."), write_report]})
+    result = go(other, stub)
+    assert result.status == "approved" and result.iterations == 0  # non consuma il budget
+    assert stub.calls.count("reporter") == 2
+    first, second = stub.tasks["reporter"]
+    assert "SEGNALAZIONI" not in first and "0.999" in second
+    state = load_state(other)
+    assert state["report_retries"] == 1 and state["history"][0]["sent_back_to"] == "reporter"
+    assert any(e["kind"] == "sent_back" and e["to"] == "report" for e in events(other))
+
+
+def test_a_report_that_stays_wrong_fails_the_pipeline_after_two_retries(run):
+    stub = Stub({"reporter": [lambda r: write_report(r, " AUC 0.999.")] * 5})
+    result = go(run, stub)
+    assert result.status == "failed" and result.stopped_at == "report"
+    assert stub.calls.count("reporter") == 3  # prima volta + 2 rifacimenti
+    assert "0.999" in result.history[-1]["issues"][0]["evidence"]
+
+
+def test_a_missing_report_is_retried_and_then_fatal(run):
+    stub = Stub({"reporter": [lambda r: None] * 5})
+    result = go(run, stub)
+    assert result.status == "failed" and result.stopped_at == "report"
+    assert stub.calls.count("reporter") == 3
 
 
 # --- ripresa ----------------------------------------------------------------------------------
