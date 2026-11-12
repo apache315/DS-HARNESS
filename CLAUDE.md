@@ -76,7 +76,8 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M2.2 · Benchmark affidabile (da iniziare).** M2.1 chiusa il 2026-11-12 (tag `m2.1`). Storia,
+**Milestone corrente: M3 · Pipeline lineare (branch `m3-pipeline-lineare`).** M2.2 chiusa il 2026-11-12 con una riserva
+(tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
 Fatto prima di M2.1 (155 test, nessuna chiamata di rete, ruff pulito): M0 (notebook su `credit-g`; riferimento per M3,
@@ -93,11 +94,19 @@ creabili, output con testa e coda reali. Tool: solo file regolari (FIFO e device
 sopra 50 MB, `write_file` sopra 1 M caratteri, `query_duckdb` interrotta dopo 20 s, tetto di 1 GiB per run controllato
 prima e dopo ogni script. Run reale con Gemma completato con la sandbox nuova (10 step, 46 s, report corretto).
 
+M2.2 (196 test): contratto strutturato (`leakage_checks` tipizzati con AUC e Cramér's V, `duplicates_found`), controlli
+preliminari (`make doctor`), esiti `valid`/`agent_failure`/`infra_error` con arresto su errore di infrastruttura, intervalli
+di Wilson, verifica automatica del criterio, `run.json` (codice, input, spec, server, seed), un retry sull'output non
+valido, `make check` e `make bench`. Benchmark con Gemma, 25 run, 30 minuti: `leak_numeric` 5/5, `duplicates` 5/5,
+`leak_categorical` 5/5, falsi allarmi su `clean` 0/5, nessun errore di infrastruttura; `no_signal` 3 validi e 2 fallimenti
+dell'agente (satura il contesto dopo tre script falliti: motivo del budget di contesto di M3). Criterio soddisfatto
+sulle soglie. Limite del metodo: con temperatura 0 e seed fisso le 5 ripetizioni NON sono indipendenti (stessa
+traiettoria in 1-4 varianti su 5), quindi gli intervalli sovrastimano l'informazione. Residuo: secondo modello.
+
 Limiti permanenti: contesto massimo 8192 token (con 32768 il modello non entra in RAM). Sandbox: non è un container,
 memoria non limitata, `sandbox-exec` deprecato e solo macOS, letture fuori dalla home permesse, metadati dei file
 visibili ovunque, niente multiprocessing (`n_jobs > 1` con processi fallisce; i thread funzionano), il tetto di spazio
 è verificato dopo lo script e non durante.
 
-Prossimi passi: M2.2 (criterio nella sezione 8 del piano): controlli preliminari e esiti separati nel runner,
-`leakage_checks` strutturato, controllo di leakage sulle categoriche, `run.json`, `make check` e `make bench`, benchmark
-su due modelli.
+Prossimi passi: M3 (run reale con Gemma e confronto con M0); poi benchmark su un secondo modello e ripetizioni
+indipendenti (varianti dei dataset con seed diversi, o temperatura > 0); poi M4.

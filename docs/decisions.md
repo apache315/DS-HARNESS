@@ -18,3 +18,6 @@ cambia, se ne aggiunge una nuova che la sostituisce.
 | 2026-11-12 | Sandbox: letture in lista bianca (run e installazione di Python), `fork` ed `exec` di altri programmi vietati, `(deny signal)` con eccezione per sé | Il prototipo ha mostrato che `(deny signal (target others))` non basta: l'eccezione `(target self)` sì. Vietando il fork non esistono discendenti da tracciare | Tracciare e uccidere l'albero dei processi; lista nera di cartelle |
 | 2026-11-12 | Il tetto di spazio per run (1 GiB) si controlla prima e dopo ogni script, non durante | Un controllo continuo richiederebbe un processo di sorveglianza; il limite per file (200 MB) e il timeout contengono il danno | Quota a livello di filesystem |
 | 2026-11-12 | M2.1 chiusa: 176 test, 15 test di sicurezza falliscono sul codice precedente | Dimostra che i test rilevano le falle e non sono tautologici | - |
+| 2026-11-12 | M2.2 chiusa con una riserva: il benchmark è stato eseguito solo con Gemma | Il criterio del piano chiede due modelli; il secondo va caricato in Studio dall'utente e non entra in memoria insieme al primo | Non chiudere M2.2 |
+| 2026-11-12 | Le 5 ripetizioni del benchmark sono dichiarate non indipendenti | Con temperatura 0 e seed fisso le traiettorie coincidono in gran parte (stessi step e token di input): `clean` ha 2 esecuzioni distinte su 5 | Presentare 5/5 come prova statistica |
+

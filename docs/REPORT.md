@@ -40,7 +40,9 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 | M0 · pipeline manuale | Fatta | Notebook su `credit-g` che gira da zero; baseline AUC 0.50, logistica 0.81 su test (IC95% 0.75-0.86) |
 | M1 · loop con un agente | Fatta | `models`, `schemas`, `events`, `run`, `tools`, `loop`; run reale con Gemma locale su 30 righe: completato, 4 step, 42 s |
 | M2 · sandbox | Fatta (rinforzata in M2.1, 2026-11-12: attacchi trovati dalla revisione corretti e coperti da test) | `sandbox.py`, `run_python`, `query_duckdb`; 176 test; run reale con Gemma su 1000 righe: completato, 10 step, 46 s, report corretto |
-| M3-M6 | Da fare | Pipeline lineare, Evaluator e ciclo di ritorno, memoria e costi, esperimenti |
+| M2.2 · benchmark affidabile | Fatta, con una riserva | Benchmark Gemma, 25 run in 30 min: `leak_numeric` 5/5, `duplicates` 5/5, `leak_categorical` 5/5, falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserva: manca il secondo modello; le ripetizioni non sono indipendenti |
+| M3 · pipeline lineare | Scritta, da provare | Orchestratore, Planner, Modeler, Reporter, controlli deterministici, ripresa, budget di contesto; test end-to-end con modello programmato; manca il run reale con Gemma |
+| M4-M6 | Da fare | Evaluator e ciclo di ritorno, memoria e costi, esperimenti |
 
 ## Cosa è stato costruito
 
@@ -81,14 +83,19 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
   AUC > 0.9 e inghiottiva errori con `except: pass`, che il prompt vietava. Il prompt più preciso ha corretto l'AUC ma non
   il `pass`. Risolto nel codice: `run_python` rifiuta gli script con `except` che nascondono l'errore; Gemma li ha riscritti
   e il run è completato. Altri controlli simili (es. leakage dichiarato senza numeri) restano da fare nell'Evaluator.
+- **Le 5 ripetizioni del benchmark non sono indipendenti.** Con temperatura 0 e seed fisso Gemma segue quasi sempre
+  la stessa traiettoria (stessi step e token di input; su `clean` 2 varianti distinte su 5). "5/5" è quindi una prova più
+  debole di quanto sembri e gli intervalli di Wilson sovrastimano l'informazione. Servono varianti dei dataset con seed
+  diversi o temperatura > 0, e almeno 20 ripetizioni per affermazioni da tesi.
+- **`no_signal` fallisce nel 40% dei run** (2 su 5): dopo tre script falliti il contesto da 8192 token si satura e il
+  modello si ferma per `max_tokens`. È il caso per cui è stato scritto il budget di contesto di M3.
 - **Non verificato**: qualità di Gemma come Evaluator.
 - **Non fatto dal piano**: lettura di DATAGEN; il progetto non è un repository git.
 - **Rischio principale del piano**: costruire tutta l'infrastruttura prima di sapere se l'Evaluator trova davvero gli errori.
 
 ## Direzione
 
-1. **Prima di M3, usare il benchmark** (costruito) per migliorare il Data Engineer dove fallisce: riduce il rischio
-   principale senza aspettare M4.
+1. **Fatto: benchmark affidabile** (M2.2). Da fare: secondo modello e ripetizioni indipendenti (varianti dei dataset).
 2. **M3**: Planner, Data Engineer (con `clean.parquet` e colonna `split`), Modeler, Reporter; schemi `Brief` e
    `Metrics`; orchestratore con checkpoint; confronto con i numeri del notebook M0 (AUC attesa 0.77-0.81).
 3. **M4**: Evaluator e ciclo di ritorno (max 3 iterazioni). Criterio: trova il leakage in almeno 4 run su 5 e non
