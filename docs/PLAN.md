@@ -1,25 +1,9 @@
-# Piano v2: kdd-agents
+# Piano: kdd-agents
 
-2026-11-12 · Approvato dall'utente il 2026-11-12; sostituisce il piano originale, conservato come storia in
+2026-11-12 · Approvato dall'utente; sostituisce il piano originale, conservato come storia in
 [PLAN_v1.md](PLAN_v1.md). Scritto dopo M0-M2, sulla base di ciò che è stato misurato, non di ipotesi.
 
-## 1. Cosa cambia rispetto alla v1, in breve
-
-| Tema | v1 | v2 | Evidenza che lo motiva |
-| --- | --- | --- | --- |
-| Ordine del lavoro | Evaluator e benchmark in M4 | Valutazione prima della pipeline: benchmark affidabile subito | È il rischio principale dichiarato dalla v1 stessa |
-| Controlli | Regole nei prompt, un controllo nel codice (`blocker`) | Verifiche deterministiche nel codice prima del giudizio LLM | Gemma ha ignorato due volte un divieto esplicito (`except: pass`) |
-| Sicurezza | "Sandbox senza rete", un test sulla scrittura | Modello di minaccia, 8 controlli, suite di attacchi come test di regressione | 10 prove di attacco riuscite su 17, riconducibili a 8 problemi distinti |
-| Modello | SDK Anthropic, prompt caching, costi in euro | Server locale compatibile OpenAI, contesto 8192, budget in token e tempo | Vincolo dell'utente; 32k di contesto non entrano in 24 GB di RAM |
-| Contesto | Compattazione in M5 come ottimizzazione | Budget di contesto per agente da M3, come requisito | Un run è fallito per 5021 token di ragionamento in 8192 di contesto |
-| Contratti | Campi di testo libero | Campi strutturati, `schema_version`, provenienza dei numeri | Il punteggio del benchmark oggi è per corrispondenza di stringhe |
-| Affidabilità | Non trattata | Errori di infrastruttura distinti da errori dell'agente, controlli preliminari | 22 run su 25 del benchmark falliti perché il server ha scaricato il modello |
-| Processo | Milestone con un criterio | Definition of Done, branch per milestone, registro delle decisioni, manifest del run | Decisioni oggi sparse tra CLAUDE.md e chat; git introdotto solo dopo M2 |
-
-Restano invariati: i cinque agenti, l'orchestratore deterministico, la comunicazione tramite artefatti su
-disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazioni, la baseline obbligatoria.
-
-## 2. Obiettivo e vincoli
+## 1. Obiettivo e vincoli
 
 **Obiettivo (invariato).** Dato un dataset tabellare e una domanda, produrre un'analisi riproducibile (script,
 modelli, metriche, report) e una revisione critica indipendente che dica se il risultato è affidabile.
@@ -31,7 +15,7 @@ modelli, metriche, report) e una revisione critica indipendente che dica se il r
 - Deve funzionare con un modello piccolo e 8192 token di contesto. Un modello più capace deve poter essere
   sostituito cambiando URL e nome, senza toccare il codice.
 
-## 3. Fatti misurati su cui si basa la proposta
+## 2. Fatti misurati su cui si basa la proposta
 
 - Pipeline manuale su `credit-g`: baseline ROC-AUC 0.50, logistica 0.809 sul test (IC95% 0.753-0.862).
 - Loop con un agente e Gemma 4 26B locale: su 1000 righe 8-12 step, 66-84 s, rapporto di qualità corretto.
@@ -45,7 +29,7 @@ modelli, metriche, report) e una revisione critica indipendente che dica se il r
   aveva scaricato il modello. Il runner li ha contati tutti come fallimenti dell'agente.
 - 155 test senza rete. Il test sul troncamento dell'output non verificava ciò che dichiarava.
 
-## 4. Architettura
+## 3. Architettura
 
 ### Principi
 
@@ -100,7 +84,7 @@ PLAN -> PREPARE -> MODEL -> VERIFY -> EVALUATE -> REPORT
 
 ### Guardrail per agente
 
-| Guardrail | v1 | v2 |
+| Guardrail | Piano originale | Piano |
 | --- | --- | --- |
 | Step | `max_steps` | Invariato |
 | Token | `max_tokens`, significato non precisato | Totale cumulativo input più output, controllato prima di ogni chiamata |
@@ -108,7 +92,7 @@ PLAN -> PREPARE -> MODEL -> VERIFY -> EVALUATE -> REPORT
 | Tempo | Dichiarato, non implementato | `max_seconds` per agente, oltre al timeout per script |
 | Output non valido | Un retry in M3 | Invariato: un retry che riporta l'errore di schema all'agente |
 
-## 5. Contratti degli artefatti
+## 4. Contratti degli artefatti
 
 Regole comuni: ogni artefatto JSON ha `schema_version`; campi extra vietati; i campi che governano il flusso o il
 punteggio sono strutturati, il testo libero serve solo alle persone.
@@ -129,7 +113,7 @@ tra train e test; duplicati a cavallo dello split; AUC a feature singola per col
 nessuno script con `except` che nasconde errori; ogni script citato esiste ed è stato eseguito con esito 0;
 `test_evaluations` uguale a 1.
 
-## 6. Sicurezza
+## 5. Sicurezza
 
 **Minaccia.** Non un attaccante esterno, ma codice generato sbagliato o deviato. Un dataset può contenere testo
 che il modello interpreta come istruzioni: la v1 non lo considerava.
@@ -137,7 +121,7 @@ che il modello interpreta come istruzioni: la v1 non lo considerava.
 **Da proteggere.** I dati di input, i file dell'utente fuori dal run, i processi del Mac, la disponibilità
 dell'harness.
 
-| Controllo | Stato oggi | v2 |
+| Controllo | Stato prima di M2.1 | Piano |
 | --- | --- | --- |
 | Scrittura solo nel run | Fatto, testato | Invariato |
 | Rete bloccata | Fatto, testato | Invariato |
@@ -154,7 +138,7 @@ Ogni attacco riuscito diventa un test permanente in `tests/test_security.py`. Ri
 `sandbox-exec` è deprecato e solo macOS; la memoria non è limitata. Docker resta l'alternativa da rivalutare
 se un controllo della tabella non fosse realizzabile.
 
-## 7. Qualità e processo
+## 6. Qualità e processo
 
 **Definition of Done di ogni milestone.**
 1. Il criterio è verificato da un comando ripetibile, non da un'ispezione.
@@ -181,7 +165,7 @@ temperatura, seed, commit git, hash delle spec e dell'input. Il seed viene passa
 **Controlli preliminari.** `kdd doctor` e l'avvio di ogni run verificano: server raggiungibile, modello caricato,
 contesto sufficiente, sandbox disponibile. Durante un benchmark un errore di infrastruttura ferma il lavoro.
 
-## 8. Valutazione
+## 7. Valutazione
 
 - **Punteggio strutturato.** Il rilevamento si legge dai campi `suspect` e `duplicates_found`, non dal testo.
 - **Esiti separati.** Ogni run è `valido`, `fallimento dell'agente` o `errore di infrastruttura`. Solo i primi due
@@ -196,7 +180,7 @@ contesto sufficiente, sandbox disponibile. Durante un benchmark un errore di inf
 Metriche del sistema (invariate): tasso di rilevamento per categoria, falsi allarmi sui dataset puliti,
 riproducibilità su 5 run, token e tempo per run.
 
-## 9. Roadmap
+## 8. Roadmap
 
 Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 
@@ -205,7 +189,7 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 - [x] **M2 · Sandbox.** Fatta secondo il criterio della v1, che però era insufficiente.
 - [ ] **M2.1 · Sandbox e tool robusti** (1-2 sessioni)
 
-  Gli otto controlli della tabella in sezione 6.
+  Gli otto controlli della tabella in sezione 5.
 
   Criterio: `tests/test_security.py` contiene tutti gli attacchi provati e passano tutti; nessun test esistente
   regredisce; un run reale completa ancora.
@@ -245,7 +229,7 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 
 Totale stimato da M2.1 a M5: 9-13 sessioni.
 
-## 10. Rischi
+## 9. Rischi
 
 | Rischio | Conseguenza | Mitigazione |
 | --- | --- | --- |
@@ -258,7 +242,7 @@ Totale stimato da M2.1 a M5: 9-13 sessioni.
 | Server locale instabile | Benchmark inutilizzabili | Controlli preliminari; arresto su errore di infrastruttura |
 | Scope creep | Progetto mai concluso | Nessuna funzione oltre la milestone corrente; interfaccia grafica e provider cloud fuori scope |
 
-## 11. Decisioni che servono da te
+## 10. Decisioni che servono da te
 
 1. **Principio 9.** Gli artefatti numerici li scrivono solo gli script, e `write_file` del modello non può
    crearli. Più rigoroso, ma chiede più step al modello. Proposta: sì, verificandolo in M3.
@@ -270,10 +254,3 @@ Totale stimato da M2.1 a M5: 9-13 sessioni.
    oppure dedicargli un'ora prima di M3 per confrontare la gestione dello stato.
 6. **Tesi.** Se sì, la domanda di ricerca va fissata prima di M4. Una candidata coerente con i dati raccolti:
    "le verifiche deterministiche permettono a un modello locale piccolo di fare da Evaluator affidabile?"
-
-## 12. Rimosso rispetto alla v1
-
-- La tabella "Stato dell'arte" con stelle e attività non verificate: resta in `PLAN.md` come storia.
-- Il client Anthropic, il prompt caching e i costi in euro.
-- La decisione aperta "sandbox: Docker o subprocess", sostituita dalla sezione 6.
-- La decisione aperta sul contatto con Elai Agent, che non riguarda il progetto.

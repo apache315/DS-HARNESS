@@ -1,9 +1,9 @@
 # kdd-agents
 
-Fonte di verità: [docs/PLAN.md](docs/PLAN.md), piano v2 approvato il 2026-11-12 (architettura, contratti, sicurezza,
-valutazione, roadmap). Il piano originale è in [docs/PLAN_v1.md](docs/PLAN_v1.md) come storia. Le decisioni stanno in
-[docs/decisions.md](docs/decisions.md). Se il piano sembra sbagliato o ambiguo, segnalarlo e chiedere: non correggerlo
-in silenzio.
+Fonte di verità: [docs/PLAN.md](docs/PLAN.md), approvato il 2026-11-12 (architettura, contratti, sicurezza,
+valutazione, roadmap). Il piano originale è in [docs/PLAN_v1.md](docs/PLAN_v1.md) come storia; cosa è cambiato è nel
+[report](docs/REPORT.md). Le decisioni stanno in [docs/decisions.md](docs/decisions.md). Se il piano sembra sbagliato
+o ambiguo, segnalarlo e chiedere: non correggerlo in silenzio.
 
 ## Obiettivo
 
@@ -77,7 +77,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 ## Stato
 
 **Milestone corrente: M2.2 · Benchmark affidabile (da iniziare).** M2.1 chiusa il 2026-11-12 (tag `m2.1`). Storia,
-risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 9 di `docs/PLAN.md`.
+risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
 Fatto prima di M2.1 (155 test, nessuna chiamata di rete, ruff pulito): M0 (notebook su `credit-g`; riferimento per M3,
 SEED=42: baseline ROC-AUC 0.50, logistica test 0.809, IC95% 0.753-0.862), M1 (loop, tool, client locale), M2 (sandbox,
@@ -98,6 +98,6 @@ memoria non limitata, `sandbox-exec` deprecato e solo macOS, letture fuori dalla
 visibili ovunque, niente multiprocessing (`n_jobs > 1` con processi fallisce; i thread funzionano), il tetto di spazio
 è verificato dopo lo script e non durante.
 
-Prossimi passi: M2.2 (criterio nella sezione 9 del piano): controlli preliminari e esiti separati nel runner,
+Prossimi passi: M2.2 (criterio nella sezione 8 del piano): controlli preliminari e esiti separati nel runner,
 `leakage_checks` strutturato, controllo di leakage sulle categoriche, `run.json`, `make check` e `make bench`, benchmark
 su due modelli.

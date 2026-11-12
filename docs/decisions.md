@@ -12,8 +12,8 @@ cambia, se ne aggiunge una nuova che la sostituisce.
 | 2026-11-12 | `Transformation.script` obbligatorio | Ogni trasformazione deve poter essere ricondotta a uno script eseguito | Campo opzionale |
 | 2026-11-12 | `run_python` rifiuta script con `except` che nascondono l'errore | Gemma ha ignorato due volte il divieto scritto nel prompt | Solo regola nel prompt |
 | 2026-11-12 | Repository git inizializzato dopo M2 | Cancellazioni irreversibili già avvenute senza storia | - |
-| 2026-11-12 | Piano v2 approvato come fonte di verità; v1 conservata in `docs/PLAN_v1.md` | Il piano v2 nasce dai dati di M0-M2 | - |
-| 2026-11-12 | Approvate come proposte le decisioni 1-4 della sezione 11 del piano v2 (artefatti numerici scritti da script, secondo modello locale, `send_back_to` con `planner`, budget in token e secondi) | L'utente ha approvato il piano nel suo insieme | - |
+| 2026-11-12 | Piano rivisto approvato come fonte di verità; originale conservato in `docs/PLAN_v1.md` | Il piano rivisto nasce dai dati di M0-M2 | - |
+| 2026-11-12 | Approvate come proposte le decisioni 1-4 della sezione 10 del piano (all'epoca numerata 11) (artefatti numerici scritti da script, secondo modello locale, `send_back_to` con `planner`, budget in token e secondi) | L'utente ha approvato il piano nel suo insieme | - |
 | 2026-11-12 | Ancora aperte: DATAGEN (leggerlo o toglierlo dal piano) e domanda di ricerca della tesi | Non ancora decise | - |
 | 2026-11-12 | Sandbox: letture in lista bianca (run e installazione di Python), `fork` ed `exec` di altri programmi vietati, `(deny signal)` con eccezione per sé | Il prototipo ha mostrato che `(deny signal (target others))` non basta: l'eccezione `(target self)` sì. Vietando il fork non esistono discendenti da tracciare | Tracciare e uccidere l'albero dei processi; lista nera di cartelle |
 | 2026-11-12 | Il tetto di spazio per run (1 GiB) si controlla prima e dopo ogni script, non durante | Un controllo continuo richiederebbe un processo di sorveglianza; il limite per file (200 MB) e il timeout contengono il danno | Quota a livello di filesystem |

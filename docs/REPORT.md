@@ -1,12 +1,37 @@
 # kdd-agents: report di avanzamento e direzione
 
-Aggiornato il 2026-11-12. Fonte di verità del progetto: [PLAN.md](PLAN.md) (piano v2; il piano originale è in [PLAN_v1.md](PLAN_v1.md)). Dettagli operativi: [CLAUDE.md](../CLAUDE.md).
+Aggiornato il 2026-11-12. Fonte di verità del progetto: [PLAN.md](PLAN.md) (il piano originale è in [PLAN_v1.md](PLAN_v1.md)). Dettagli operativi: [CLAUDE.md](../CLAUDE.md).
 
 ## In una riga
 
 Un harness Python che fa eseguire a 5 agenti LLM il ciclo CRISP-DM con un orchestratore deterministico e un
 Evaluator indipendente. Oggi funziona il loop con **un** agente (Data Engineer) che scrive ed esegue codice in
 sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark.
+
+## Cosa è cambiato rispetto al piano originale
+
+Il piano attuale è [PLAN.md](PLAN.md); l'originale è in [PLAN_v1.md](PLAN_v1.md).
+
+| Tema | Piano originale | Piano attuale | Evidenza che lo motiva |
+| --- | --- | --- | --- |
+| Ordine del lavoro | Evaluator e benchmark in M4 | Valutazione prima della pipeline: benchmark affidabile subito | È il rischio principale dichiarato dal piano originale stesso |
+| Controlli | Regole nei prompt, un controllo nel codice (`blocker`) | Verifiche deterministiche nel codice prima del giudizio LLM | Gemma ha ignorato due volte un divieto esplicito (`except: pass`) |
+| Sicurezza | "Sandbox senza rete", un test sulla scrittura | Modello di minaccia, 8 controlli, suite di attacchi come test di regressione | 10 prove di attacco riuscite su 17, riconducibili a 8 problemi distinti |
+| Modello | SDK Anthropic, prompt caching, costi in euro | Server locale compatibile OpenAI, contesto 8192, budget in token e tempo | Vincolo dell'utente; 32k di contesto non entrano in 24 GB di RAM |
+| Contesto | Compattazione in M5 come ottimizzazione | Budget di contesto per agente da M3, come requisito | Un run è fallito per 5021 token di ragionamento in 8192 di contesto |
+| Contratti | Campi di testo libero | Campi strutturati, `schema_version`, provenienza dei numeri | Il punteggio del benchmark oggi è per corrispondenza di stringhe |
+| Affidabilità | Non trattata | Errori di infrastruttura distinti da errori dell'agente, controlli preliminari | 22 run su 25 del benchmark falliti perché il server ha scaricato il modello |
+| Processo | Milestone con un criterio | Definition of Done, branch per milestone, registro delle decisioni, manifest del run | Decisioni oggi sparse tra CLAUDE.md e chat; git introdotto solo dopo M2 |
+
+Restano invariati: i cinque agenti, l'orchestratore deterministico, la comunicazione tramite artefatti su
+disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazioni, la baseline obbligatoria.
+
+### Rimosso rispetto al piano originale
+
+- La tabella "Stato dell'arte" con stelle e attività non verificate: resta in `PLAN.md` come storia.
+- Il client Anthropic, il prompt caching e i costi in euro.
+- La decisione aperta "sandbox: Docker o subprocess", sostituita dalla sezione 5 del piano.
+- La decisione aperta sul contatto con Elai Agent, che non riguarda il progetto.
 
 ## Stato per milestone
 
