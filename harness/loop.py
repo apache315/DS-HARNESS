@@ -20,6 +20,12 @@ from harness.tools import ToolRegistry
 OUTPUT_TOKEN_CAP = 8192
 # Un solo ritorno all'agente con l'errore di schema: i JSON malformati sono un fallimento frequente.
 OUTPUT_RETRIES = 1
+# Budget di contesto: oltre COMPACT_AT della finestra si abbreviano i risultati dei tool più vecchi.
+COMPACT_AT = 0.6
+KEEP_RECENT_RESULTS = 2
+COMPACT_PREVIEW_CHARS = 200
+COMPACT_ARG_CHARS = 300
+COMPACT_MARK = "[abbreviato] "
 ARG_PREVIEW_CHARS = 300
 RESULT_PREVIEW_CHARS = 200
 
@@ -36,7 +42,53 @@ class AgentResult(BaseModel):
     model_error: bool = False
 
 
-def _initial_message(spec: AgentSpec, task: str, run: Run) -> Message:
+def compact_messages(messages: list[Message], keep_recent: int = KEEP_RECENT_RESULTS) -> int:
+    """Abbrevia in place i turni vecchi (risultati e argomenti lunghi).
+
+    Restituisce i caratteri risparmiati.
+
+    Deterministico e idempotente: l'agente può sempre rileggere un file se gli serve di nuovo.
+    """
+    result_idx = [i for i, m in enumerate(messages) if m.tool_results]
+    protected = set(result_idx[-keep_recent:]) if keep_recent else set()
+    last_result = result_idx[-1] if result_idx else -1
+    saved = 0
+    for i, m in enumerate(messages):
+        if m.tool_results and i not in protected:
+            new_results = []
+            for r in m.tool_results:
+                if len(r.content) > COMPACT_PREVIEW_CHARS + 100 and not r.content.startswith(
+                    COMPACT_MARK
+                ):
+                    short = (
+                        f"{COMPACT_MARK}{r.content[:COMPACT_PREVIEW_CHARS]}... "
+                        f"(troncato: {len(r.content)} caratteri)"
+                    )
+                    saved += len(r.content) - len(short)
+                    r = r.model_copy(update={"content": short})
+                new_results.append(r)
+            messages[i] = m.model_copy(update={"tool_results": new_results})
+        elif m.tool_calls and i < last_result - 1:
+            new_calls = []
+            for c in m.tool_calls:
+                args = {}
+                for k, v in c.args.items():
+                    if (
+                        isinstance(v, str)
+                        and len(v) > COMPACT_ARG_CHARS + 100
+                        and not v.startswith(COMPACT_MARK)
+                    ):
+                        head = v[:COMPACT_ARG_CHARS]
+                        short = f"{COMPACT_MARK}{head}... (troncato: {len(v)} caratteri)"
+                        saved += len(v) - len(short)
+                        v = short
+                    args[k] = v
+                new_calls.append(c.model_copy(update={"args": args}))
+            messages[i] = m.model_copy(update={"tool_calls": new_calls})
+    return saved
+
+
+def _initial_message(spec: AgentSpec, task: str, run: Run, outputs: list[str]) -> Message:
     lines = [task, "", "Percorsi, relativi alla radice del run:"]
     for name in spec.inputs:
         if name == DATASET_INPUT:
@@ -45,7 +97,7 @@ def _initial_message(spec: AgentSpec, task: str, run: Run) -> Message:
             ]
         else:
             lines.append(f"- input: artifacts/{name}")
-    lines += [f"- da scrivere: artifacts/{name}" for name in spec.outputs]
+    lines += [f"- da scrivere: artifacts/{name}" for name in outputs]
     return Message(role="user", text="\n".join(lines))
 
 
@@ -65,8 +117,12 @@ def run_agent(
     client: ModelClient,
     registry: ToolRegistry,
     prices: dict[str, ModelPrice] | None = None,
+    outputs: list[str] | None = None,
 ) -> AgentResult:
+    """Esegue un agente; `outputs` sostituisce quelli della spec (li decide l'orchestratore)."""
     prices = prices or {}
+    expected_outputs = spec.outputs if outputs is None else outputs
+    last_input_tokens = 0
     tools = registry.subset(
         spec.tools
     )  # un tool fuori dalla spec non è nemmeno visibile al modello
@@ -87,7 +143,7 @@ def run_agent(
         model=spec.model,
         tools=spec.tools,
         inputs=spec.inputs,
-        outputs=spec.outputs,
+        outputs=expected_outputs,
         max_steps=spec.max_steps,
         max_tokens=spec.max_tokens,
     )
@@ -109,7 +165,7 @@ def run_agent(
         status = "error"
         errors = [f"input mancanti: {', '.join(missing)}"]
         run.log("error", agent=spec.name, step=0, error=errors[0])
-    messages = [_initial_message(spec, task, run)] if not missing else []
+    messages = [_initial_message(spec, task, run, expected_outputs)] if not missing else []
 
     for step in range(1, spec.max_steps + 1):
         if missing:
@@ -120,6 +176,19 @@ def run_agent(
             status = "budget_exceeded"
             break
 
+        if last_input_tokens > COMPACT_AT * spec.max_context:
+            saved = compact_messages(messages)
+            if saved:
+                run.log(
+                    "context_compacted",
+                    agent=spec.name,
+                    step=step,
+                    input_tokens=last_input_tokens,
+                    saved_chars=saved,
+                )
+        # Lo spazio per l'output è quello che resta nella finestra, non oltre il budget residuo.
+        room = max(256, spec.max_context - last_input_tokens - 64)
+
         call_started = time.monotonic()
         try:
             resp = client.complete(
@@ -127,7 +196,7 @@ def run_agent(
                 spec.system_prompt,
                 messages,
                 tools.specs(),
-                min(OUTPUT_TOKEN_CAP, remaining),
+                min(OUTPUT_TOKEN_CAP, remaining, room),
             )
         except ModelError as e:
             status = "error"
@@ -137,6 +206,7 @@ def run_agent(
             break
 
         steps = step
+        last_input_tokens = resp.usage.input_tokens
         usage = Usage(
             input_tokens=usage.input_tokens + resp.usage.input_tokens,
             output_tokens=usage.output_tokens + resp.usage.output_tokens,
@@ -181,7 +251,7 @@ def run_agent(
             continue
 
         if resp.stop_reason == "end_turn":
-            errors = run.validate(spec.outputs)
+            errors = run.validate(expected_outputs)
             if errors and retries_left > 0:
                 retries_left -= 1
                 run.log("output_retry", agent=spec.name, step=step, errors=errors)

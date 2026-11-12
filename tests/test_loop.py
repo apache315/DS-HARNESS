@@ -5,7 +5,7 @@ import pytest
 
 from harness.events import ModelPrice, read_events, summarize
 from harness.loop import OUTPUT_TOKEN_CAP, run_agent
-from harness.models import ModelError
+from harness.models import Message, ModelError, ToolResult
 from harness.run import Run
 from harness.schemas import AgentSpec
 from harness.tools import UnknownToolError, default_registry
@@ -89,7 +89,7 @@ def test_model_sees_clean_context_tools_and_paths(run):
         and "artifacts/quality_report.json" in text
     )
     assert {t.name for t in first.tools} == {"read_file", "write_file", "list_files"}
-    assert first.max_tokens == OUTPUT_TOKEN_CAP
+    assert first.max_tokens == min(OUTPUT_TOKEN_CAP, 8192 - 64)  # finestra meno un margine
     assert [m.role for m in second.messages] == ["user", "assistant", "user"]
     assert second.messages[2].tool_results[0].call_id == "w"
 
@@ -292,3 +292,76 @@ def test_only_one_retry_is_allowed(run):
 def test_model_error_flag_distinguishes_client_failures(run):
     assert go(run, FailingClient()).model_error is True
     assert go(run, ReplayClient([reply("x"), reply("y")])).model_error is False
+
+
+# --- budget di contesto ---------------------------------------------------------------------
+
+
+def long_turns(n_results=4, size=1200):
+
+    msgs = [Message(role="user", text="task")]
+    for i in range(n_results):
+        call = tool_call("write_file", f"c{i}", path=f"scripts/s{i}.py", content="x" * size)
+        msgs.append(Message(role="assistant", tool_calls=[call]))
+        msgs.append(
+            Message(role="user", tool_results=[ToolResult(call_id=f"c{i}", content="y" * size)])
+        )
+    return msgs
+
+
+def test_compact_messages_shortens_old_turns_and_protects_the_recent_ones():
+    from harness.loop import COMPACT_MARK, compact_messages
+
+    msgs = long_turns(4)
+    saved = compact_messages(msgs, keep_recent=2)
+    results = [m.tool_results[0].content for m in msgs if m.tool_results]
+    assert all(r.startswith(COMPACT_MARK) for r in results[:2]) and results[2:] == ["y" * 1200] * 2
+    args = [m.tool_calls[0].args["content"] for m in msgs if m.tool_calls]
+    assert args[0].startswith(COMPACT_MARK) and args[-1] == "x" * 1200  # l'ultimo turno è intatto
+    assert saved > 2000
+    assert compact_messages(msgs, keep_recent=2) == 0  # idempotente
+
+
+def test_compact_messages_leaves_short_content_alone():
+    from harness.loop import compact_messages
+
+    msgs = long_turns(4, size=50)
+    assert compact_messages(msgs) == 0
+
+
+def test_loop_compacts_when_the_window_is_nearly_full_and_shrinks_the_output_room(run):
+    big = tool_call("write_file", "a", path="artifacts/big.txt", content="z" * 1500)
+    read = tool_call("read_file", "b", path="artifacts/big.txt")
+    ls = tool_call("list_files", "c", path="input")
+    replies = [
+        reply(calls=(big,), in_tokens=700),
+        reply(calls=(read,), in_tokens=700),
+        reply(calls=(ls,), in_tokens=700),
+        reply(calls=(ls,), in_tokens=700),
+        reply(calls=(WRITE_REPORT,), in_tokens=700),
+        reply("fatto", in_tokens=700),
+    ]
+    client = ReplayClient(replies)
+    result = go(run, client, max_context=1000)
+    assert result.status == "completed"
+
+    events = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "context_compacted"]
+    assert events and events[0]["saved_chars"] > 1000 and events[0]["input_tokens"] == 700
+    last = client.calls[-1]
+    old_read = next(m for m in last.messages if m.tool_results and m.tool_results[0].call_id == "b")
+    assert old_read.tool_results[0].content.startswith("[abbreviato]")
+    old_write = next(m for m in last.messages if m.tool_calls and m.tool_calls[0].id == "a")
+    assert old_write.tool_calls[0].args["content"].startswith("[abbreviato]")
+    # finestra 1000, input 700: restano 236 token, ma non meno di 256
+    assert client.calls[1].max_tokens == 256 and client.calls[0].max_tokens == 1000 - 64
+
+
+def test_loop_never_compacts_when_there_is_room(run):
+    ls = tool_call("list_files", "c", path="input")
+    client = ReplayClient(
+        [reply(calls=(ls,), in_tokens=100)] * 4 + [reply(calls=(WRITE_REPORT,)), reply("ok")]
+    )
+    go(run, client)
+    assert not [
+        e for e in read_events(run.root / "events.jsonl") if e["kind"] == "context_compacted"
+    ]
