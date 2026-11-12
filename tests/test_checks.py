@@ -8,10 +8,14 @@ import pytest
 from harness.checks import (
     blockers,
     check_brief,
+    check_leakage_screen,
     check_metrics,
     check_report,
+    check_review,
     check_scripts,
     check_split,
+    check_usefulness,
+    issues_from_checks,
     run_checks,
     write_checks,
 )
@@ -255,3 +259,125 @@ def test_write_checks_writes_a_full_copy_and_run_checks_dispatches(run):
     assert data["stages"]["model"][0]["ok"] is False
     write_checks(run, {"plan": []})  # la copia viene riscritta per intero, non unita
     assert json.loads((run.artifacts_dir / "checks.json").read_text()) == {"stages": {"plan": []}}
+
+
+# --- screening di leakage, utilità, review (M4) ---------------------------------------------
+
+
+def leaky_frame(kind):
+    df = frame()
+    rng = np.random.default_rng(5)
+    is_bad = (df["y"] == "bad").to_numpy()
+    if kind == "numeric":
+        df["repaid"] = np.where(is_bad, rng.uniform(0, 0.4, len(df)), rng.uniform(0.7, 1, len(df)))
+    elif kind == "categorical":
+        labels = np.array(["legal", "reminder", "none"])
+        bad = rng.choice(labels, len(df), p=[0.6, 0.3, 0.1])
+        good = rng.choice(labels, len(df), p=[0.02, 0.08, 0.9])
+        df["collection"] = np.where(is_bad, bad, good)
+    elif kind == "id_like":
+        df["ticket"] = [f"T{i}" for i in range(len(df))]
+    return df
+
+
+def screen(run, df):
+    put(run, "brief.json", BRIEF)
+    put_parquet(run, df)
+    return check_leakage_screen(run)
+
+
+@pytest.mark.parametrize(("kind", "column"), [("numeric", "repaid"), ("categorical", "collection")])
+def test_leakage_screen_finds_planted_columns_in_the_code(run, kind, column):
+    (r,) = screen(run, leaky_frame(kind))
+    assert not r.ok and r.severity == "blocker" and r.category == "leakage"
+    assert column in r.detail and r.file == "artifacts/clean.parquet"
+
+
+@pytest.mark.parametrize("kind", ["clean", "id_like"])
+def test_leakage_screen_passes_clean_data_and_ignores_identifiers(run, kind):
+    (r,) = screen(run, leaky_frame(kind))
+    assert r.ok, r.detail
+
+
+def test_leakage_screen_ignores_signal_that_exists_only_in_the_test_rows(run):
+    df = frame()
+    test_rows = df["split"] == "test"
+    df["late"] = np.where(test_rows, (df["y"] == "bad").astype(float), 0.5)
+    (r,) = screen(run, df)
+    assert r.ok  # in train la colonna è costante: lo screening usa solo il train
+
+
+def test_leakage_screen_does_nothing_without_brief_target_or_parquet(run):
+    assert check_leakage_screen(run) == []
+    put(run, "brief.json", {**BRIEF, "target": None})
+    put_parquet(run, frame())
+    assert check_leakage_screen(run) == []
+
+
+def test_usefulness_requires_the_interval_to_clear_the_baseline(run):
+    put(run, "metrics.json", metrics())
+    assert check_usefulness(run)[0].ok
+    weak = metrics(test=0.52)
+    weak["test"]["ci_low"], weak["test"]["ci_high"] = 0.45, 0.59
+    put(run, "metrics.json", weak)
+    (r,) = check_usefulness(run)
+    assert not r.ok and r.severity == "blocker" and "senza segnale" in r.detail
+
+
+def verdict(issues=(), approved=True, confidence=0.8):
+    return {"approved": approved, "issues": list(issues), "confidence": confidence}
+
+
+def issue(file="artifacts/clean.parquet", severity="major"):
+    return {"severity": severity, "category": "leakage", "evidence": "colonna x", "file": file,
+            "send_back_to": "data_engineer"}  # fmt: skip
+
+
+def test_review_check_requires_issues_to_cite_existing_files(run):
+    put_parquet(run, frame())
+    put(run, "review.json", verdict([issue()]))
+    assert all(r.ok for r in check_review(run))
+    put(run, "review.json", verdict([issue("artifacts/inventato.json", "blocker")], approved=False))
+    bad = [r for r in check_review(run) if not r.ok]
+    assert len(bad) == 1 and bad[0].severity == "blocker" and "inventato.json" in bad[0].name
+    put(run, "review.json", verdict([issue("../../etc/passwd", "minor")]))
+    assert [r.severity for r in check_review(run) if not r.ok] == ["major"]
+
+
+def test_review_check_flags_a_missing_or_invalid_verdict(run):
+    assert not check_review(run)[0].ok
+    put(run, "review.json", {"approved": True})
+    assert not check_review(run)[0].ok
+
+
+def test_verdict_cannot_approve_with_a_blocker():
+    from pydantic import ValidationError
+
+    from harness.schemas import Verdict
+
+    with pytest.raises(ValidationError, match="blocker"):
+        Verdict(**verdict([issue(severity="blocker")], approved=True))
+    assert Verdict(**verdict([issue(severity="blocker")], approved=False)).approved is False
+
+
+def test_run_checks_tags_each_result_with_who_should_redo_the_work(run):
+    put(run, "brief.json", {**BRIEF, "target": None})
+    r = by_name(run_checks(run, "plan"))["brief: target dichiarato"]
+    assert r.send_back_to == "planner"
+    good_split_run(run)
+    put_parquet(run, leaky_frame("numeric"))
+    prep = run_checks(run, "prepare")
+    assert all(x.send_back_to == "data_engineer" for x in prep)
+    assert by_name(prep)["nessuna colonna con leakage evidente"].category == "leakage"
+    assert all(x.send_back_to is None for x in run_checks(run, "evaluate"))
+
+
+def test_issues_from_checks_keeps_only_fixable_blockers(run):
+    good_split_run(run)
+    put_parquet(run, leaky_frame("numeric"))
+    issues = issues_from_checks(run_checks(run, "prepare"))
+    assert len(issues) == 1
+    i = issues[0]
+    assert i.severity == "blocker" and i.category == "leakage" and i.send_back_to == "data_engineer"
+    assert "repaid" in i.evidence and i.file == "artifacts/clean.parquet"
+    assert issues_from_checks(run_checks(run, "evaluate")) == []  # senza send_back non si rimanda

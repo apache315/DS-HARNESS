@@ -1,7 +1,7 @@
 """Contratti pydantic: artefatti scambiati tra agenti e spec degli agenti.
 
-Artefatti: `Brief` (Planner), `QualityReport` (Data Engineer), `Metrics` (Modeler). `Verdict`
-(Evaluator) arriva in M4. `clean.parquet` e `report.html` non sono JSON: li verificano i controlli
+Artefatti: `Brief` (Planner), `QualityReport` (Data Engineer), `Metrics` (Modeler), `Verdict`
+(Evaluator). `clean.parquet` e `report.html` non sono JSON: li verificano i controlli
 deterministici in `checks.py`.
 """
 
@@ -128,6 +128,39 @@ class Metrics(BaseModel):
         return self
 
 
+Severity = Literal["blocker", "major", "minor"]
+Category = Literal["leakage", "validation", "data_quality", "overfitting", "metric", "other"]
+Agent = Literal["planner", "data_engineer", "modeler"]
+
+
+class Issue(BaseModel):
+    """Un problema trovato dall'Evaluator o da una verifica deterministica."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    severity: Severity
+    category: Category
+    evidence: str  # che cosa non va e il numero che lo dimostra
+    file: str  # file del run che lo prova, relativo alla radice (es. artifacts/clean.parquet)
+    send_back_to: Agent
+
+
+class Verdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    approved: bool
+    issues: list[Issue]
+    confidence: float = Field(ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _blocker_prevents_approval(self) -> Self:
+        # Regola del piano: un blocker impedisce l'approvazione anche se l'Evaluator dice di sì.
+        if self.approved and any(i.severity == "blocker" for i in self.issues):
+            raise ValueError("approved=true con un blocker tra le issue")
+        return self
+
+
 # Nome file in artifacts/ -> modello pydantic che lo valida (None = non JSON). Le spec possono
 # dichiarare solo output e input presenti qui.
 ARTIFACTS: dict[str, type[BaseModel] | None] = {
@@ -135,6 +168,7 @@ ARTIFACTS: dict[str, type[BaseModel] | None] = {
     "quality_report.json": QualityReport,
     "clean.parquet": None,
     "metrics.json": Metrics,
+    "review.json": Verdict,
     "report.html": None,
 }
 

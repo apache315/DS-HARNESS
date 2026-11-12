@@ -6,6 +6,7 @@ L'orchestratore li tiene in `state.json` (non scrivibile dagli agenti) e ne scri
 Interfaccia: `run_checks(run, stage) -> list[CheckResult]`, `write_checks(run, stages)`.
 """
 
+import dataclasses
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -13,14 +14,25 @@ from typing import Literal
 
 import pandas as pd
 from pydantic import ValidationError
+from scipy.stats.contingency import association
+from sklearn.metrics import roc_auc_score
 
 from harness.events import read_events
 from harness.run import Run
-from harness.schemas import Brief, Metrics, QualityReport
+from harness.schemas import Brief, Issue, Metrics, QualityReport, Verdict
 
 Severity = Literal["blocker", "major", "minor"]
 TEST_FRACTION_RANGE = (0.1, 0.5)
 MAX_TARGET_RATE_GAP = 0.1  # differenza ammessa tra train e test nella quota della classe positiva
+# Soglie dello screening di leakage (come nel prompt del Data Engineer, ma ricalcolate dal codice).
+AUC_SUSPECT = 0.9
+CRAMERS_V_SUSPECT = 0.6
+MAX_UNIQUE_SHARE = (
+    0.5  # una categorica quasi tutta di valori distinti è un identificatore, non un segnale
+)
+MIN_GAIN_OVER_BASELINE = (
+    0.02  # l'estremo inferiore dell'IC deve superare la baseline di almeno questo
+)
 
 
 @dataclass(frozen=True)
@@ -30,6 +42,9 @@ class CheckResult:
     ok: bool
     detail: str
     file: str | None = None
+    # Valorizzati da run_checks: a chi rimandare il lavoro se questa verifica fallisce.
+    category: str = "other"
+    send_back_to: str | None = None
 
 
 def _load(run: Run, name: str, schema):
@@ -298,16 +313,134 @@ def check_report(run: Run) -> list[CheckResult]:
     return out
 
 
+def check_leakage_screen(run: Run) -> list[CheckResult]:
+    """Ricalcola nel codice, sulle sole righe di train, quali colonne contengono quasi il target.
+
+    Non dipende da ciò che l'agente ha dichiarato: AUC a feature singola per le numeriche e
+    Cramér's V per le categoriche.
+    """
+    brief = _load(run, "brief.json", Brief)
+    path = run.artifacts_dir / "clean.parquet"
+    if brief is None or not brief.target or not path.is_file():
+        return []
+    f = "artifacts/clean.parquet"
+    df = pd.read_parquet(path)
+    if "split" not in df.columns or brief.target not in df.columns:
+        return []
+    train = df[df["split"] == "train"]
+    positive = brief.positive_class
+    y = (
+        (train[brief.target].astype(str) == positive)
+        if positive is not None
+        else train[brief.target]
+    )
+    y = y.astype(int)
+    if y.nunique() < 2:
+        return []
+    suspects = []
+    for col in train.columns.drop([brief.target, "split"]):
+        values = train[col]
+        if pd.api.types.is_numeric_dtype(values):
+            if values.nunique() < 2:
+                continue
+            auc = roc_auc_score(y, values.fillna(values.median()))
+            score = max(auc, 1 - auc)
+            if score >= AUC_SUSPECT:
+                suspects.append(f"{col} (AUC {score:.3f})")
+        elif values.nunique() <= MAX_UNIQUE_SHARE * len(values):
+            v = float(association(pd.crosstab(values, y), method="cramer"))
+            if v >= CRAMERS_V_SUSPECT:
+                suspects.append(f"{col} (Cramér's V {v:.3f})")
+    return [
+        CheckResult(
+            "nessuna colonna con leakage evidente",
+            "blocker",
+            not suspects,
+            "colonne che contengono quasi il target: " + ", ".join(suspects) if suspects else "ok",
+            f,
+            category="leakage",
+        )
+    ]
+
+
+def check_usefulness(run: Run) -> list[CheckResult]:
+    """Il modello scelto deve distinguersi dalla baseline: assume una metrica più alta = meglio."""
+    metrics = _load(run, "metrics.json", Metrics)
+    if metrics is None:
+        return []
+    low = metrics.test.ci_low if metrics.test.ci_low is not None else metrics.test.value
+    needed = metrics.baseline.test + MIN_GAIN_OVER_BASELINE
+    return [
+        CheckResult(
+            "il modello è distinguibile dalla baseline",
+            "blocker",
+            low > needed,
+            f"estremo inferiore dell'IC {low:.3f} contro baseline {metrics.baseline.test:.3f} "
+            f"(serve almeno {needed:.3f}): senza segnale non c'è un modello utile",
+            "artifacts/metrics.json",
+            category="metric",
+        )
+    ]
+
+
+def check_review(run: Run) -> list[CheckResult]:
+    verdict = _load(run, "review.json", Verdict)
+    f = "artifacts/review.json"
+    if verdict is None:
+        return [CheckResult("review.json valido", "blocker", False, "assente o non conforme", f)]
+    out = [CheckResult("review.json valido", "blocker", True, f"{len(verdict.issues)} issue", f)]
+    root = run.root.resolve()
+    for i in verdict.issues:
+        target = (run.root / i.file).resolve()
+        exists = target.is_relative_to(root) and target.is_file()
+        out.append(
+            CheckResult(
+                f"l'issue cita un file esistente: {i.file}",
+                "blocker" if i.severity == "blocker" else "major",
+                exists,
+                "ok" if exists else f"file non trovato nel run per: {i.evidence[:80]}",
+                f,
+            )
+        )
+    return out
+
+
 STAGE_CHECKS = {
     "plan": [check_brief],
-    "prepare": [check_scripts, check_split],
-    "model": [check_metrics],
+    "prepare": [check_scripts, check_split, check_leakage_screen],
+    "model": [check_metrics, check_usefulness],
+    "evaluate": [check_review],
     "report": [check_report],
 }
+# Chi rifà il lavoro se una verifica della fase fallisce (None: la pipeline si ferma).
+SEND_BACK = {"plan": "planner", "prepare": "data_engineer", "model": "modeler"}
+STAGE_CATEGORY = {"plan": "other", "prepare": "validation", "model": "validation"}
 
 
 def run_checks(run: Run, stage: str) -> list[CheckResult]:
-    return [r for fn in STAGE_CHECKS[stage] for r in fn(run)]
+    results = []
+    for fn in STAGE_CHECKS[stage]:
+        for r in fn(run):
+            category = r.category if r.category != "other" else STAGE_CATEGORY.get(stage, "other")
+            results.append(
+                dataclasses.replace(r, category=category, send_back_to=SEND_BACK.get(stage))
+            )
+    return results
+
+
+def issues_from_checks(results: list[CheckResult]) -> list[Issue]:
+    """Blocker non superati che si possono correggere rifacendo il lavoro di un agente."""
+    return [
+        Issue(
+            severity="blocker",
+            category=r.category,  # type: ignore[arg-type]
+            evidence=f"{r.name}: {r.detail}",
+            file=r.file or "state.json",
+            send_back_to=r.send_back_to,  # type: ignore[arg-type]
+        )
+        for r in blockers(results)
+        if r.send_back_to
+    ]
 
 
 def blockers(results: list[CheckResult]) -> list[CheckResult]:
