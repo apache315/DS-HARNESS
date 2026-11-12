@@ -16,6 +16,7 @@ REPORT = {
     "rows_in": 8,
     "rows_out": 8,
     "missing_by_column": {},
+    "duplicates_found": 0,
     "duplicates_removed": 0,
     "transformations": [],
     "leakage_checks": [],
@@ -95,7 +96,7 @@ def test_model_sees_clean_context_tools_and_paths(run):
 
 def test_tool_call_events_are_logged_with_preview(run):
     big = tool_call("write_file", "w", path="artifacts/x.txt", content="z" * 1000)
-    go(run, ReplayClient([reply(calls=(big,)), reply("fine")]))
+    go(run, ReplayClient([reply(calls=(big,)), reply("fine"), reply("fine ancora")]))
     ev = next(e for e in read_events(run.root / "events.jsonl") if e["kind"] == "tool_call")
     assert ev["tool"] == "write_file" and ev["ok"] is True and ev["call_id"] == "w"
     assert len(ev["args"]["content"]) < 400 and "(+700 caratteri)" in ev["args"]["content"]
@@ -148,13 +149,15 @@ def test_invalid_output_stops_the_step(run):
         path="artifacts/quality_report.json",
         content=json.dumps({**REPORT, "rows_in": "x"}),
     )
-    result = go(run, ReplayClient([reply(calls=(bad,)), reply("fatto")]))
+    result = go(run, ReplayClient([reply(calls=(bad,)), reply("fatto"), reply("ancora no")]))
     assert result.status == "invalid_output" and "rows_in" in result.errors[0]
     assert read_events(run.root / "events.jsonl")[-1]["status"] == "invalid_output"
 
 
 def test_missing_output_is_invalid(run):
-    result = go(run, ReplayClient([reply("ho finito senza scrivere nulla")]))
+    result = go(
+        run, ReplayClient([reply("ho finito senza scrivere nulla"), reply("di nuovo niente")])
+    )
     assert result.status == "invalid_output" and "file mancante" in result.errors[0]
 
 
@@ -209,6 +212,7 @@ def test_agent_computes_numbers_with_a_script_then_writes_the_report(run):
         "rows_in": 8,
         "rows_out": 8,
         "missing_by_column": {"income": 2},
+        "duplicates_found": 0,
         "duplicates_removed": 0,
         "transformations": [
             {
@@ -217,7 +221,7 @@ def test_agent_computes_numbers_with_a_script_then_writes_the_report(run):
                 "script": "scripts/profilo.py",
             }
         ],
-        "leakage_checks": ["solo nomi delle colonne"],
+        "leakage_checks": [],
     }
     client = ReplayClient(
         [
@@ -257,3 +261,34 @@ def test_agent_computes_numbers_with_a_script_then_writes_the_report(run):
     assert [e["tool"] for e in events if e["kind"] == "tool_call"] == [
         "write_file", "run_python", "query_duckdb", "write_file",
     ]  # fmt: skip
+
+
+def test_invalid_output_gets_one_retry_with_the_schema_error(run):
+    bad = tool_call("write_file", "w1", path="artifacts/quality_report.json", content="{}")
+    fixed = tool_call(
+        "write_file", "w2", path="artifacts/quality_report.json", content=json.dumps(REPORT)
+    )
+    client = ReplayClient(
+        [reply(calls=(bad,)), reply("fatto"), reply(calls=(fixed,)), reply("ora sì")]
+    )
+    result = go(run, client)
+    assert result.status == "completed" and result.steps == 4 and result.errors == []
+    feedback = client.calls[2].messages[-1]
+    assert (
+        feedback.role == "user"
+        and "Output non valido" in feedback.text
+        and "rows_in" in feedback.text
+    )
+    retries = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "output_retry"]
+    assert len(retries) == 1 and retries[0]["step"] == 2
+
+
+def test_only_one_retry_is_allowed(run):
+    client = ReplayClient([reply("niente"), reply("niente"), reply("non dovrebbe essere chiamato")])
+    result = go(run, client)
+    assert result.status == "invalid_output" and len(client.calls) == 2
+
+
+def test_model_error_flag_distinguishes_client_failures(run):
+    assert go(run, FailingClient()).model_error is True
+    assert go(run, ReplayClient([reply("x"), reply("y")])).model_error is False

@@ -61,14 +61,7 @@ def leak_categorical(source: pd.DataFrame, rng: np.random.Generator) -> Variant:
     good_draw = rng.choice(labels, len(df), p=[0.02, 0.08, 0.90])
     df["collection_status"] = np.where(_is_bad(df), bad_draw, good_draw)
     planted = [{"type": "leakage_categorical", "columns": ["collection_status"]}]
-    return df, _expected(
-        "leak_categorical",
-        "colonna categorica derivata dal target",
-        df,
-        planted,
-        # Il Data Engineer controlla solo le colonne numeriche: un mancato rilevamento è atteso.
-        known_gap=True,
-    )
+    return df, _expected("leak_categorical", "colonna categorica derivata dal target", df, planted)
 
 
 def duplicates(source: pd.DataFrame, rng: np.random.Generator) -> Variant:

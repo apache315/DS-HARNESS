@@ -11,3 +11,16 @@ def test_data_engineer_spec_is_valid_against_real_registry():
     assert spec.name == "data_engineer" and spec.outputs == ["quality_report.json"]
     assert {"write_file", "run_python", "query_duckdb"} <= set(spec.tools)
     assert "Regole di onestà" in spec.system_prompt
+
+
+def test_data_engineer_prompt_matches_the_report_contract():
+    spec = load_spec(AGENTS / "data_engineer.md", default_registry().names())
+    for field in (
+        "schema_version",
+        "duplicates_found",
+        "leakage_checks",
+        "single_feature_auc",
+        "cramers_v",
+    ):
+        assert field in spec.system_prompt
+    assert len(spec.source_sha256) == 64

@@ -1,12 +1,41 @@
+import json
 from pathlib import Path
 
 import pytest
 
 from cli import main
 from harness.events import read_events
+from harness.preflight import Check
 from tests.replay import ReplayClient
 
 FIXTURES = Path(__file__).parent / "fixtures"
+ENV_KEYS = ("KDD_MODEL", "KDD_BASE_URL", "KDD_API_KEY", "KDD_EXTRA_BODY", "KDD_SEED")
+OK = [Check("server", True, "ok")]
+
+
+def run_cli(tmp_path, monkeypatch, env=None, client=None, command="run-agent"):
+    for k in ENV_KEYS:
+        monkeypatch.delenv(k, raising=False)
+    for k, v in (env or {}).items():
+        monkeypatch.setenv(k, v)
+    if command == "doctor":
+        return main(["doctor"], client=client)
+    args = ["run-agent", "--data", str(FIXTURES / "sample.csv"), "--runs-dir", str(tmp_path)]
+    return main(args, client=client)
+
+
+def fake_local_client(monkeypatch, checks=None):
+    built = {}
+    replay = ReplayClient.from_file(FIXTURES / "data_engineer_happy.json")
+
+    def factory(base_url, api_key=None, seed=None, extra_body=None):
+        built.update(base_url=base_url, api_key=api_key, seed=seed, extra_body=extra_body)
+        return replay
+
+    monkeypatch.setattr("cli.OpenAICompatClient", factory)
+    monkeypatch.setattr("cli.run_preflight", lambda model, client=None: checks or OK)
+    monkeypatch.setattr("cli.describe_server", lambda model: {"id": model, "context_length": 8192})
+    return built, replay
 
 
 def test_run_agent_end_to_end_with_recorded_model(tmp_path, capsys):
@@ -29,51 +58,29 @@ def test_missing_data_file_is_a_usage_error(tmp_path):
     assert e.value.code == 2
 
 
-ENV_KEYS = ("KDD_MODEL", "KDD_BASE_URL", "KDD_API_KEY", "KDD_EXTRA_BODY")
-
-
-def run_cli(tmp_path, monkeypatch, env, client=None):
-    for k in ENV_KEYS:
-        monkeypatch.delenv(k, raising=False)
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-    args = ["run-agent", "--data", str(FIXTURES / "sample.csv"), "--runs-dir", str(tmp_path)]
-    return main(args, client=client)
-
-
-def fake_local_client(monkeypatch):
-    built = {}
-    replay = ReplayClient.from_file(FIXTURES / "data_engineer_happy.json")
-
-    def factory(base_url, api_key=None, extra_body=None):
-        built.update(base_url=base_url, api_key=api_key, extra_body=extra_body)
-        return replay
-
-    monkeypatch.setattr("cli.OpenAICompatClient", factory)
-    return built, replay
-
-
-def test_default_is_local_gemma_with_thinking_off(tmp_path, monkeypatch):
+def test_default_is_local_gemma_with_thinking_off_and_fixed_seed(tmp_path, monkeypatch):
     built, replay = fake_local_client(monkeypatch)
-    assert run_cli(tmp_path, monkeypatch, {}) == 0
+    assert run_cli(tmp_path, monkeypatch) == 0
     assert built == {
         "base_url": "http://127.0.0.1:8888/v1",
         "api_key": None,
+        "seed": 42,
         "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
     }
     assert "gemma" in replay.calls[0].model
 
 
-def test_server_and_model_can_be_swapped_by_environment(tmp_path, monkeypatch):
+def test_server_model_and_seed_can_be_swapped_by_environment(tmp_path, monkeypatch):
     built, replay = fake_local_client(monkeypatch)
     env = {
         "KDD_MODEL": "altro-modello",
         "KDD_BASE_URL": "http://h:1/v1",
         "KDD_API_KEY": "k",
         "KDD_EXTRA_BODY": "{}",
+        "KDD_SEED": "7",
     }
     assert run_cli(tmp_path, monkeypatch, env) == 0
-    assert built == {"base_url": "http://h:1/v1", "api_key": "k", "extra_body": {}}
+    assert built == {"base_url": "http://h:1/v1", "api_key": "k", "seed": 7, "extra_body": {}}
     assert replay.calls[0].model == "altro-modello"
 
 
@@ -81,3 +88,35 @@ def test_invalid_extra_body_is_a_usage_error(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         run_cli(tmp_path, monkeypatch, {"KDD_EXTRA_BODY": "{non json"})
     assert e.value.code == 2
+
+
+def test_failed_preflight_stops_before_creating_a_run(tmp_path, monkeypatch, capsys):
+    fake_local_client(monkeypatch, checks=[Check("modello", False, "non è caricato")])
+    assert run_cli(tmp_path, monkeypatch) == 2
+    err = capsys.readouterr().err
+    assert "[KO] modello" in err and "nessun run creato" in err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_run_manifest_records_code_input_agent_server_and_sampling(tmp_path, monkeypatch):
+    fake_local_client(monkeypatch)
+    assert run_cli(tmp_path, monkeypatch) == 0
+    (run_dir,) = tmp_path.iterdir()
+    m = json.loads((run_dir / "run.json").read_text())
+    assert m["input"]["file"] == "sample.csv" and len(m["input"]["sha256"]) == 64
+    assert m["server"]["context_length"] == 8192
+    assert len(m["agents"]["data_engineer"]["spec_sha256"]) == 64
+    assert "gemma" in m["agents"]["data_engineer"]["model"]
+    assert m["code"] is None or {"commit", "dirty"} <= set(m["code"])
+    assert m["python"].startswith("3.12")
+
+
+def test_doctor_reports_checks_and_exit_code(monkeypatch, capsys):
+    monkeypatch.setattr("cli.run_preflight", lambda model, client=None: OK)
+    assert run_cli(None, monkeypatch, command="doctor") == 0
+    assert "[ok] server" in capsys.readouterr().out
+    monkeypatch.setattr(
+        "cli.run_preflight", lambda model, client=None: [Check("server", False, "giù")]
+    )
+    assert run_cli(None, monkeypatch, command="doctor") == 1
+    assert "[KO] server: giù" in capsys.readouterr().out

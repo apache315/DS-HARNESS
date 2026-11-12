@@ -208,6 +208,15 @@ class OpenAICompatClient:
         self._transport = transport
         self._sleep = sleep
 
+    def describe(self) -> dict[str, Any]:
+        """Parametri di campionamento e server, per il manifest del run."""
+        return {
+            "base_url": self._url.removesuffix("/chat/completions"),
+            "temperature": self._temperature,
+            "seed": self._seed,
+            "extra_body": self._extra_body,
+        }
+
     def complete(
         self,
         model: str,

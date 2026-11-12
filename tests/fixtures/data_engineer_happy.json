@@ -51,7 +51,7 @@
      "name": "write_file",
      "args": {
       "path": "artifacts/quality_report.json",
-      "content": "{\"rows_in\": 8, \"rows_out\": 8, \"missing_by_column\": {\"income\": 2}, \"duplicates_removed\": 0, \"transformations\": [{\"description\": \"nessuna trasformazione applicata\", \"reason\": \"dataset piccolo, solo diagnosi in M1\", \"script\": \"scripts/profilo.py\"}], \"leakage_checks\": [\"nessuna colonna derivata dal target nell'intestazione (controllo sui soli nomi)\"]}"
+      "content": "{\"rows_in\": 8, \"rows_out\": 8, \"missing_by_column\": {\"income\": 2}, \"duplicates_removed\": 0, \"transformations\": [{\"description\": \"nessuna trasformazione applicata\", \"reason\": \"dataset piccolo, solo diagnosi in M1\", \"script\": \"scripts/profilo.py\"}], \"leakage_checks\": [{\"column\": \"age\", \"method\": \"single_feature_auc\", \"value\": 0.55, \"suspect\": false}], \"duplicates_found\": 0}"
      }
     }
    ]

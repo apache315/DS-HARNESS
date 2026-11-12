@@ -6,10 +6,14 @@ events.jsonl. Interfaccia: `Run.create(data)`, `run.log(kind, **data)`, `run.res
 """
 
 import hashlib
+import json
 import os
+import platform
 import secrets
 import shutil
 import stat
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +25,39 @@ from harness.schemas import ARTIFACTS, DATASET_INPUT
 
 WRITABLE_DIRS = ("artifacts", "scripts")
 MAX_RUN_BYTES = 1024 * 1024 * 1024  # tetto di spazio per run; oltre, niente nuovi script
+
+
+def git_state(cwd: Path) -> dict[str, Any] | None:
+    """Commit e modifiche non committate del codice che esegue il run, se è un repo git."""
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {"commit": commit, "dirty": bool(dirty)}
+
+
+def _merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge(base[k], v)
+        else:
+            base[k] = v
+    return base
 
 
 class PathError(ValueError):
@@ -50,14 +87,39 @@ class Run:
         shutil.copy2(data, copy)
         # Sola lettura a livello di file; il blocco vero delle scritture sta in resolve(write=True).
         copy.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+        input_sha256 = hashlib.sha256(copy.read_bytes()).hexdigest()
         run.log(
             "run_start",
             run_id=run.id,
             data=str(data),
             input_file=copy.name,
-            input_sha256=hashlib.sha256(copy.read_bytes()).hexdigest(),
+            input_sha256=input_sha256,
+        )
+        run.update_manifest(
+            run_id=run.id,
+            created_at=datetime.now().isoformat(timespec="seconds"),
+            python=sys.version.split()[0],
+            platform=platform.platform(),
+            code=git_state(Path(__file__).resolve().parent.parent),
+            input={"file": copy.name, "sha256": input_sha256},
         )
         return run
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.root / "run.json"
+
+    def update_manifest(self, **data: Any) -> None:
+        """Aggiunge informazioni a run.json (unione ricorsiva): modello, spec, server."""
+        current = (
+            json.loads(self.manifest_path.read_text(encoding="utf-8"))
+            if self.manifest_path.exists()
+            else {}
+        )
+        self.manifest_path.write_text(
+            json.dumps(_merge(current, data), indent=2, ensure_ascii=False, default=str) + "\n",
+            encoding="utf-8",
+        )
 
     def log(self, kind: str, **data: Any) -> None:
         self.events.log(kind, **data)

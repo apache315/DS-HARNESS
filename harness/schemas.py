@@ -4,7 +4,9 @@ Per ora contiene solo ciò che serve al Data Engineer: `QualityReport` e `AgentS
 Gli altri artefatti (Brief, Metrics, Verdict) arrivano con le milestone che li usano.
 """
 
+import hashlib
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -18,15 +20,30 @@ class Transformation(BaseModel):
     script: str  # percorso in scripts/ dello script che ha prodotto i numeri a supporto
 
 
+class LeakageCheck(BaseModel):
+    """Esito di un controllo di leakage su una colonna, rispetto al target."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str
+    # single_feature_auc: max(auc, 1-auc) di una colonna numerica; cramers_v: associazione di una
+    # colonna categorica con il target.
+    method: Literal["single_feature_auc", "cramers_v"]
+    value: float = Field(ge=0, le=1)
+    suspect: bool
+
+
 class QualityReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    schema_version: Literal[1] = 1
     rows_in: int = Field(ge=0)
     rows_out: int = Field(ge=0)
     missing_by_column: dict[str, int]
+    duplicates_found: int = Field(ge=0)
     duplicates_removed: int = Field(ge=0)
     transformations: list[Transformation]
-    leakage_checks: list[str]
+    leakage_checks: list[LeakageCheck]
 
 
 # Nome file in artifacts/ -> modello pydantic che lo valida (None = non JSON). Le spec possono
@@ -53,6 +70,8 @@ class AgentSpec(BaseModel):
     # Budget cumulativo di token (input + output, somma di tutte le chiamate) per run_agent.
     max_tokens: int = Field(gt=0)
     system_prompt: str
+    # Hash del file di spec: finisce nel manifest del run per riprodurre l'esperimento.
+    source_sha256: str = ""
 
 
 def load_spec(path: Path, known_tools: set[str]) -> AgentSpec:
@@ -67,7 +86,11 @@ def load_spec(path: Path, known_tools: set[str]) -> AgentSpec:
     if not isinstance(meta, dict):
         raise SpecError(f"{path}: il frontmatter deve essere una mappa")
     try:
-        spec = AgentSpec(**meta, system_prompt=parts[2].strip())
+        spec = AgentSpec(
+            **meta,
+            system_prompt=parts[2].strip(),
+            source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        )
     except ValidationError as e:
         raise SpecError(f"{path}: {e}") from e
 

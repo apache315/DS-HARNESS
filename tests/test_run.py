@@ -94,6 +94,7 @@ def valid_report():
         "rows_in": 2,
         "rows_out": 2,
         "missing_by_column": {},
+        "duplicates_found": 0,
         "duplicates_removed": 0,
         "transformations": [],
         "leakage_checks": [],
@@ -123,3 +124,24 @@ def test_missing_inputs(run):
     assert run.missing_inputs(["dataset", "quality_report.json"]) == [
         "artifacts/quality_report.json"
     ]
+
+
+def test_manifest_is_written_at_creation_and_merged_recursively(run):
+    m = json.loads((run.root / "run.json").read_text())
+    assert m["run_id"] == "r1" and m["input"]["file"] == "data.csv"
+    assert m["input"]["sha256"] == hashlib.sha256(CSV.encode()).hexdigest()
+    run.update_manifest(agents={"a": {"model": "m1"}}, server={"context_length": 8192})
+    run.update_manifest(agents={"b": {"model": "m2"}})
+    m = json.loads((run.root / "run.json").read_text())
+    assert set(m["agents"]) == {"a", "b"} and m["server"]["context_length"] == 8192
+    assert m["input"]["file"] == "data.csv"  # le chiavi esistenti non si perdono
+
+
+def test_git_state_reports_commit_and_dirty_flag_or_none(tmp_path):
+    from pathlib import Path
+
+    from harness.run import git_state
+
+    state = git_state(Path(__file__).resolve().parent.parent)
+    assert state is None or (len(state["commit"]) == 40 and isinstance(state["dirty"], bool))
+    assert git_state(tmp_path) is None

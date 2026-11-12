@@ -1,0 +1,117 @@
+"""Controlli preliminari: l'ambiente è pronto prima di far partire un run o un benchmark.
+
+Un server senza modello caricato non è un fallimento dell'agente: va fermato il lavoro e detto
+chiaramente, altrimenti le statistiche si riempiono di errori che non dipendono dal sistema.
+Interfaccia: `check_environment(...) -> list[Check]`, `failed(checks)`, `format_checks(checks)`.
+"""
+
+import json
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from harness.models import Message, ModelClient, ModelError
+from harness.sandbox import sandbox_available
+
+MIN_CONTEXT = 8192  # sotto questa soglia il prompt degli agenti e i risultati dei tool non entrano
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    ok: bool
+    detail: str
+
+
+Fetch = Callable[[str, dict[str, str], float], dict[str, Any]]
+
+
+def _fetch_json(url: str, headers: dict[str, str], timeout: float) -> dict[str, Any]:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read())
+
+
+def failed(checks: list[Check]) -> list[Check]:
+    return [c for c in checks if not c.ok]
+
+
+def format_checks(checks: list[Check]) -> str:
+    return "\n".join(f"[{'ok' if c.ok else 'KO'}] {c.name}: {c.detail}" for c in checks)
+
+
+def server_entry(
+    base_url: str,
+    model: str,
+    *,
+    api_key: str | None = None,
+    fetch: Fetch = _fetch_json,
+    timeout: float = 10.0,
+) -> dict[str, Any] | None:
+    """Voce del modello nell'elenco del server (id, quantizzazione, contesto), se disponibile."""
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    data = fetch(base_url.rstrip("/") + "/models", headers, timeout)
+    return next((m for m in data.get("data", []) if m.get("id") == model), None)
+
+
+def check_environment(
+    base_url: str,
+    model: str,
+    *,
+    api_key: str | None = None,
+    min_context: int = MIN_CONTEXT,
+    client: ModelClient | None = None,
+    fetch: Fetch = _fetch_json,
+    sandbox_ok: Callable[[], bool] = sandbox_available,
+) -> list[Check]:
+    checks = [
+        Check(
+            "sandbox",
+            sandbox_ok(),
+            "sandbox-exec disponibile"
+            if sandbox_ok()
+            else "sandbox-exec non disponibile: il codice generato non può girare in sicurezza",
+        )
+    ]
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        data = fetch(base_url.rstrip("/") + "/models", headers, 10.0)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        checks.append(
+            Check("server", False, f"{base_url} non raggiungibile ({type(e).__name__}: {e})")
+        )
+        return checks
+    checks.append(Check("server", True, base_url))
+
+    entries = {m.get("id"): m for m in data.get("data", [])}
+    entry = entries.get(model)
+    if entry is None:
+        available = ", ".join(sorted(str(k) for k in entries)) or "nessuno"
+        checks.append(
+            Check("modello", False, f"{model} non è tra i modelli del server ({available})")
+        )
+        return checks
+    if entry.get("loaded") is False:
+        checks.append(Check("modello", False, f"{model} è nell'elenco ma non è caricato"))
+        return checks
+    checks.append(
+        Check("modello", True, f"{model}" + (f" ({entry['quant']})" if entry.get("quant") else ""))
+    )
+
+    context = entry.get("context_length")
+    if context is None:
+        checks.append(Check("contesto", True, "non dichiarato dal server: non verificabile"))
+    else:
+        checks.append(
+            Check("contesto", context >= min_context, f"{context} token (minimo {min_context})")
+        )
+
+    if client is not None:
+        try:
+            client.complete(model, "", [Message(role="user", text="ok")], [], 1)
+            checks.append(Check("risposta", True, "il modello risponde"))
+        except ModelError as e:
+            checks.append(Check("risposta", False, f"il modello non risponde: {e}"))
+    return checks

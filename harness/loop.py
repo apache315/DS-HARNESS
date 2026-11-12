@@ -18,6 +18,8 @@ from harness.tools import ToolRegistry
 
 # Tetto di output per chiamata; il budget totale (spec.max_tokens) può restringerlo.
 OUTPUT_TOKEN_CAP = 8192
+# Un solo ritorno all'agente con l'errore di schema: i JSON malformati sono un fallimento frequente.
+OUTPUT_RETRIES = 1
 ARG_PREVIEW_CHARS = 300
 RESULT_PREVIEW_CHARS = 200
 
@@ -30,6 +32,8 @@ class AgentResult(BaseModel):
     duration_s: float
     final_text: str
     errors: list[str]
+    # True se l'esecuzione si è fermata per un errore del client del modello (rete, server, HTTP).
+    model_error: bool = False
 
 
 def _initial_message(spec: AgentSpec, task: str, run: Run) -> Message:
@@ -74,6 +78,8 @@ def run_agent(
     status = "max_steps"
     errors: list[str] = []
     final_text = ""
+    model_error = False
+    retries_left = OUTPUT_RETRIES
 
     run.log(
         "agent_start",
@@ -84,6 +90,18 @@ def run_agent(
         outputs=spec.outputs,
         max_steps=spec.max_steps,
         max_tokens=spec.max_tokens,
+    )
+
+    run.update_manifest(
+        agents={
+            spec.name: {
+                "model": spec.model,
+                "spec_sha256": spec.source_sha256,
+                "tools": spec.tools,
+                "max_steps": spec.max_steps,
+                "max_tokens": spec.max_tokens,
+            }
+        }
     )
 
     missing = run.missing_inputs(spec.inputs)
@@ -113,6 +131,7 @@ def run_agent(
             )
         except ModelError as e:
             status = "error"
+            model_error = True
             errors.append(str(e))
             run.log("error", agent=spec.name, step=step, error=str(e))
             break
@@ -163,6 +182,19 @@ def run_agent(
 
         if resp.stop_reason == "end_turn":
             errors = run.validate(spec.outputs)
+            if errors and retries_left > 0:
+                retries_left -= 1
+                run.log("output_retry", agent=spec.name, step=step, errors=errors)
+                messages.append(
+                    Message(
+                        role="user",
+                        text="Output non valido: "
+                        + "; ".join(errors)
+                        + ". Correggi i file richiesti e termina.",
+                    )
+                )
+                errors = []
+                continue
             status = "invalid_output" if errors else "completed"
         else:
             status = "error"
@@ -190,4 +222,5 @@ def run_agent(
         duration_s=duration,
         final_text=final_text,
         errors=errors,
+        model_error=model_error,
     )

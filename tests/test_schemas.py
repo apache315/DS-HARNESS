@@ -59,9 +59,10 @@ def test_quality_report_validation():
         "rows_in": 10,
         "rows_out": 9,
         "missing_by_column": {"a": 1},
+        "duplicates_found": 1,
         "duplicates_removed": 1,
         "transformations": [{"description": "d", "reason": "r", "script": "scripts/p.py"}],
-        "leakage_checks": ["x"],
+        "leakage_checks": [{"column": "a", "method": "cramers_v", "value": 0.2, "suspect": False}],
     }
     assert QualityReport(**ok).transformations[0].script == "scripts/p.py"
     with pytest.raises(ValidationError):
