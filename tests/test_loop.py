@@ -1,0 +1,259 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from harness.events import ModelPrice, read_events, summarize
+from harness.loop import OUTPUT_TOKEN_CAP, run_agent
+from harness.models import ModelError
+from harness.run import Run
+from harness.schemas import AgentSpec
+from harness.tools import UnknownToolError, default_registry
+from tests.replay import ReplayClient, reply, tool_call
+
+FIXTURES = Path(__file__).parent / "fixtures"
+REPORT = {
+    "rows_in": 8,
+    "rows_out": 8,
+    "missing_by_column": {},
+    "duplicates_removed": 0,
+    "transformations": [],
+    "leakage_checks": [],
+}
+WRITE_REPORT = tool_call(
+    "write_file", "w", path="artifacts/quality_report.json", content=json.dumps(REPORT)
+)
+
+
+def make_spec(**kw):
+    base = {
+        "name": "data_engineer",
+        "model": "m",
+        "tools": ["read_file", "write_file", "list_files"],
+        "inputs": ["dataset"],
+        "outputs": ["quality_report.json"],
+        "max_steps": 10,
+        "max_tokens": 100_000,
+        "system_prompt": "SYSTEM",
+    }
+    return AgentSpec(**{**base, **kw})
+
+
+@pytest.fixture
+def run(tmp_path):
+    return Run.create(FIXTURES / "sample.csv", base=tmp_path / "runs", run_id="r")
+
+
+def go(run, client, **spec_kw):
+    return run_agent(make_spec(**spec_kw), "TASK", run, client, default_registry())
+
+
+def kinds(run):
+    return [e["kind"] for e in read_events(run.root / "events.jsonl")]
+
+
+def test_happy_path_from_recorded_responses(run):
+    client = ReplayClient.from_file(FIXTURES / "data_engineer_happy.json")
+    prices = {"m": ModelPrice(input_per_mtok=3.0, output_per_mtok=15.0)}
+    result = run_agent(make_spec(), "Analizza i dati.", run, client, default_registry(), prices)
+
+    assert result.status == "completed" and result.errors == []
+    assert result.steps == 4 and result.usage.input_tokens == 200 + 320 + 900 + 1100
+    assert result.usage.output_tokens == 40 + 40 + 150 + 20
+    assert result.cost_usd == pytest.approx((2520 * 3.0 + 250 * 15.0) / 1_000_000)
+    assert result.final_text.startswith("Rapporto qualit")
+    assert json.loads((run.artifacts_dir / "quality_report.json").read_text())["rows_in"] == 8
+
+    expected = ["run_start", "agent_start"] + ["model_call", "tool_call"] * 3
+    assert kinds(run) == expected + ["model_call", "agent_end"]
+    stats = summarize(run.root / "events.jsonl")["data_engineer"]
+    assert (
+        stats.steps == 4
+        and stats.input_tokens == 2520
+        and stats.cost_usd == pytest.approx(result.cost_usd)
+    )
+    end = read_events(run.root / "events.jsonl")[-1]
+    assert end["status"] == "completed" and end["errors"] == []
+
+
+def test_model_sees_clean_context_tools_and_paths(run):
+    client = ReplayClient([reply(calls=(WRITE_REPORT,)), reply("fatto")])
+    go(run, client)
+    first, second = client.calls
+    assert len(first.messages) == 1 and first.system == "SYSTEM" and first.model == "m"
+    text = first.messages[0].text
+    assert (
+        text.startswith("TASK")
+        and "input/sample.csv" in text
+        and "artifacts/quality_report.json" in text
+    )
+    assert {t.name for t in first.tools} == {"read_file", "write_file", "list_files"}
+    assert first.max_tokens == OUTPUT_TOKEN_CAP
+    assert [m.role for m in second.messages] == ["user", "assistant", "user"]
+    assert second.messages[2].tool_results[0].call_id == "w"
+
+
+def test_tool_call_events_are_logged_with_preview(run):
+    big = tool_call("write_file", "w", path="artifacts/x.txt", content="z" * 1000)
+    go(run, ReplayClient([reply(calls=(big,)), reply("fine")]))
+    ev = next(e for e in read_events(run.root / "events.jsonl") if e["kind"] == "tool_call")
+    assert ev["tool"] == "write_file" and ev["ok"] is True and ev["call_id"] == "w"
+    assert len(ev["args"]["content"]) < 400 and "(+700 caratteri)" in ev["args"]["content"]
+
+
+def test_max_steps(run):
+    client = ReplayClient([reply(calls=(tool_call("list_files", path="input"),))] * 3)
+    result = go(run, client, max_steps=3)
+    assert result.status == "max_steps" and result.steps == 3 and len(client.calls) == 3
+    assert kinds(run)[-1] == "agent_end"
+
+
+def test_budget_exceeded_checked_before_each_call(run):
+    step = reply(calls=(tool_call("list_files", path="input"),), in_tokens=500, out_tokens=100)
+    client = ReplayClient([step] * 5)
+    result = go(run, client, max_tokens=1000)
+    assert result.status == "budget_exceeded" and result.steps == 2 and len(client.calls) == 2
+    assert client.calls[1].max_tokens == 400  # budget residuo, sotto il tetto per chiamata
+    assert result.usage.total == 1200
+
+
+def test_tool_error_is_returned_to_model_which_recovers(run):
+    before = (run.input_dir / "sample.csv").read_text()
+    bad = tool_call("write_file", "bad", path="input/sample.csv", content="boom")
+    client = ReplayClient([reply(calls=(bad,)), reply(calls=(WRITE_REPORT,)), reply("ok")])
+    result = go(run, client)
+    assert result.status == "completed"
+    seen = client.calls[1].messages[-1].tool_results[0]
+    assert seen.is_error and "PathError" in seen.content
+    assert (run.input_dir / "sample.csv").read_text() == before
+    tool_events = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "tool_call"]
+    assert [e["ok"] for e in tool_events] == [False, True]
+
+
+def test_tool_outside_spec_is_not_executed(run):
+    spec_kw = {"tools": ["list_files", "write_file"]}
+    sneaky = tool_call("read_file", "s", path="input/sample.csv")
+    client = ReplayClient([reply(calls=(sneaky,)), reply(calls=(WRITE_REPORT,)), reply("ok")])
+    result = go(run, client, **spec_kw)
+    assert result.status == "completed"
+    assert {t.name for t in client.calls[0].tools} == {"list_files", "write_file"}
+    seen = client.calls[1].messages[-1].tool_results[0]
+    assert seen.is_error and "tool sconosciuto: read_file" in seen.content
+
+
+def test_invalid_output_stops_the_step(run):
+    bad = tool_call(
+        "write_file",
+        "w",
+        path="artifacts/quality_report.json",
+        content=json.dumps({**REPORT, "rows_in": "x"}),
+    )
+    result = go(run, ReplayClient([reply(calls=(bad,)), reply("fatto")]))
+    assert result.status == "invalid_output" and "rows_in" in result.errors[0]
+    assert read_events(run.root / "events.jsonl")[-1]["status"] == "invalid_output"
+
+
+def test_missing_output_is_invalid(run):
+    result = go(run, ReplayClient([reply("ho finito senza scrivere nulla")]))
+    assert result.status == "invalid_output" and "file mancante" in result.errors[0]
+
+
+class FailingClient:
+    def complete(self, *a, **kw):
+        raise ModelError("retry esauriti")
+
+
+def test_model_error_becomes_error_status(run):
+    result = go(run, FailingClient())
+    assert result.status == "error" and result.steps == 0 and "retry esauriti" in result.errors[0]
+    assert kinds(run)[-2:] == ["error", "agent_end"]
+
+
+@pytest.mark.parametrize("stop", ["max_tokens", "other"])
+def test_unexpected_stop_reason_is_error(run, stop):
+    result = go(run, ReplayClient([reply("tagliato", stop=stop)]))
+    assert result.status == "error" and stop in result.errors[0]
+
+
+def test_missing_input_artifact_fails_without_calling_model(run):
+    client = ReplayClient([])
+    result = go(run, client, inputs=["dataset", "quality_report.json"])
+    assert result.status == "error" and "artifacts/quality_report.json" in result.errors[0]
+    assert client.calls == []
+    assert kinds(run) == ["run_start", "agent_start", "error", "agent_end"]
+
+
+def test_spec_with_tool_missing_from_registry_raises(run):
+    with pytest.raises(UnknownToolError):
+        go(run, ReplayClient([]), tools=["read_file", "web_search"])
+
+
+def test_cost_is_none_without_prices(run):
+    result = go(run, ReplayClient([reply(calls=(WRITE_REPORT,)), reply("ok")]))
+    assert result.cost_usd is None
+    assert summarize(run.root / "events.jsonl")["data_engineer"].cost_usd is None
+
+
+PROFILE_SCRIPT = """\
+import json
+import pandas as pd
+
+df = pd.read_csv("input/sample.csv")
+missing = {c: int(n) for c, n in df.isna().sum().items() if n}
+print(json.dumps({"rows": len(df), "missing": missing}))
+"""
+
+
+def test_agent_computes_numbers_with_a_script_then_writes_the_report(run):
+    report = {
+        "rows_in": 8,
+        "rows_out": 8,
+        "missing_by_column": {"income": 2},
+        "duplicates_removed": 0,
+        "transformations": [
+            {
+                "description": "RACCOMANDATO (non applicato): imputare income",
+                "reason": "2 mancanti",
+                "script": "scripts/profilo.py",
+            }
+        ],
+        "leakage_checks": ["solo nomi delle colonne"],
+    }
+    client = ReplayClient(
+        [
+            reply(
+                calls=(
+                    tool_call("write_file", "a", path="scripts/profilo.py", content=PROFILE_SCRIPT),
+                )
+            ),
+            reply(calls=(tool_call("run_python", "b", path="scripts/profilo.py"),)),
+            reply(calls=(tool_call("query_duckdb", "c", sql="SELECT count(*) FROM sample"),)),
+            reply(
+                calls=(
+                    tool_call(
+                        "write_file",
+                        "d",
+                        path="artifacts/quality_report.json",
+                        content=json.dumps(report),
+                    ),
+                )
+            ),
+            reply("Fatto."),
+        ]
+    )
+    spec = make_spec(tools=["read_file", "write_file", "list_files", "run_python", "query_duckdb"])
+    result = run_agent(spec, "TASK", run, client, default_registry())
+
+    assert result.status == "completed" and result.steps == 5
+    script_out = client.calls[2].messages[-1].tool_results[0]
+    assert (
+        not script_out.is_error
+        and '"rows": 8' in script_out.content
+        and '"income": 2' in script_out.content
+    )
+    assert client.calls[3].messages[-1].tool_results[0].content.endswith("8")
+    events = read_events(run.root / "events.jsonl")
+    assert [e["kind"] for e in events].count("script_run") == 1
+    assert [e["tool"] for e in events if e["kind"] == "tool_call"] == [
+        "write_file", "run_python", "query_duckdb", "write_file",
+    ]  # fmt: skip

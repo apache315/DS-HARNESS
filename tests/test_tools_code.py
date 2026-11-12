@@ -1,0 +1,184 @@
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from harness.events import read_events
+from harness.run import Run
+from harness.tools import default_registry
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def run(tmp_path):
+    return Run.create(FIXTURES / "sample.csv", base=tmp_path / "runs", run_id="r")
+
+
+@pytest.fixture
+def reg():
+    return default_registry()
+
+
+def write_script(run, code, name="s.py"):
+    (run.scripts_dir / name).write_text(code)
+    return f"scripts/{name}"
+
+
+# --- run_python -----------------------------------------------------------------------------
+
+
+def test_run_python_returns_stdout_and_logs_script_run(reg, run):
+    path = write_script(run, "import pandas as pd; print(pd.read_csv('input/sample.csv').shape)")
+    out = reg.execute("run_python", {"path": path}, run)
+    assert not out.is_error and "(8, 4)" in out.content and "exit_code=0" in out.content
+    ev = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "script_run"]
+    assert ev[0]["script"] == path and ev[0]["exit_code"] == 0 and ev[0]["timed_out"] is False
+
+
+def test_run_python_failure_is_an_error_with_traceback(reg, run):
+    path = write_script(run, "print('prima'); raise KeyError('colonna_inesistente')")
+    out = reg.execute("run_python", {"path": path}, run)
+    assert out.is_error and "exit_code=1" in out.content
+    assert "prima" in out.content and "KeyError" in out.content and "stderr" in out.content
+
+
+def test_run_python_timeout_is_an_error(reg, run):
+    path = write_script(run, "while True:\n    pass")
+    out = reg.execute("run_python", {"path": path, "timeout_s": 1}, run)
+    assert out.is_error and "TIMEOUT" in out.content
+
+
+def test_run_python_only_executes_scripts_in_scripts_dir(reg, run):
+    out = reg.execute("run_python", {"path": "input/sample.csv"}, run)
+    assert out.is_error and "scripts/" in out.content
+    out = reg.execute("run_python", {"path": "scripts/manca.py"}, run)
+    assert out.is_error and "non trovato" in out.content
+    assert reg.execute("run_python", {"path": "../x.py"}, run).is_error
+    assert reg.execute("run_python", {"path": "scripts/a.py", "timeout_s": 9999}, run).is_error
+
+
+def test_run_python_script_cannot_modify_input(reg, run):
+    before = (run.input_dir / "sample.csv").read_text()
+    path = write_script(run, "open('input/sample.csv', 'w').write('boom')")
+    out = reg.execute("run_python", {"path": path}, run)
+    assert out.is_error and "PermissionError" in out.content
+    assert (run.input_dir / "sample.csv").read_text() == before
+
+
+# --- query_duckdb ---------------------------------------------------------------------------
+
+
+def q(reg, run, sql, **kw):
+    return reg.execute("query_duckdb", {"sql": sql, **kw}, run)
+
+
+def test_query_counts_rows_and_lists_views(reg, run):
+    out = q(reg, run, "SELECT count(*) AS n, count(income) AS non_null FROM sample")
+    assert not out.is_error
+    header, cols, row = out.content.split("\n")
+    assert "viste disponibili: sample" in header and cols == "n\tnon_null" and row == "8\t6"
+
+
+def test_query_summarize_and_describe_are_allowed(reg, run):
+    assert not q(reg, run, "SUMMARIZE sample").is_error
+    assert not q(reg, run, "DESCRIBE sample").is_error
+
+
+def test_query_max_rows_truncates(reg, run):
+    out = q(reg, run, "SELECT * FROM sample", max_rows=3)
+    assert "righe mostrate: 3" in out.content and "max_rows=3" in out.content
+    assert len(out.content.split("\n")) == 2 + 3
+
+
+def test_query_sees_parquet_artifacts(reg, run):
+    pd.DataFrame({"x": [1, 2, 3]}).to_parquet(run.artifacts_dir / "clean.parquet")
+    out = q(reg, run, "SELECT sum(x) FROM clean")
+    assert not out.is_error and out.content.endswith("6")
+    assert "sample, clean" in out.content
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DROP VIEW sample",
+        "CREATE TABLE t AS SELECT 1",
+        "INSERT INTO sample VALUES (1,1,1,1)",
+        "COPY sample TO 'artifacts/out.csv'",
+        "ATTACH 'x.db'",
+        "INSTALL httpfs",
+        "SET enable_external_access=true",
+        "SELECT 1; SELECT 2",
+        "PRAGMA database_list",
+    ],
+)
+def test_query_rejects_anything_but_one_read_only_statement(reg, run, sql):
+    out = q(reg, run, sql)
+    assert out.is_error
+    assert not (run.artifacts_dir / "out.csv").exists()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM read_csv('/etc/hosts')",
+        "SELECT * FROM read_text('/etc/hosts')",
+        "SELECT * FROM glob('/*')",
+        "SELECT * FROM read_csv('../../../../etc/hosts')",
+    ],
+)
+def test_query_cannot_read_files_outside_input_and_artifacts(reg, run, sql):
+    out = q(reg, run, sql)
+    assert out.is_error and "Error" in out.content
+
+
+def test_query_bad_sql_and_unknown_table_are_clean_errors(reg, run):
+    assert "Error" in q(reg, run, "SELEC 1").content
+    out = q(reg, run, "SELECT * FROM inesistente")
+    assert out.is_error and "inesistente" in out.content
+
+
+def test_query_input_file_is_untouched(reg, run):
+    before = (run.input_dir / "sample.csv").read_text()
+    q(reg, run, "COPY sample TO 'input/sample.csv'")
+    assert (run.input_dir / "sample.csv").read_text() == before
+
+
+# --- controllo statico sugli errori inghiottiti ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "try:\n    x = 1 / 0\nexcept:\n    pass",
+        "try:\n    x = 1 / 0\nexcept Exception:\n    pass",
+        "for i in range(3):\n    try:\n        1 / 0\n    except ValueError:\n        continue",
+        "try:\n    x = 1 / 0\nexcept Exception:\n    'ignorato'",
+        "def f():\n    try:\n        1 / 0\n    except Exception:\n        pass\n",
+    ],
+)
+def test_run_python_rejects_scripts_that_swallow_errors(reg, run, body):
+    path = write_script(run, body + "\nprint('eseguito')")
+    out = reg.execute("run_python", {"path": path}, run)
+    assert out.is_error and "rifiutato" in out.content and "non eseguito" in out.content
+    assert "eseguito'" not in out.content
+    assert not [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "script_run"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "try:\n    1 / 0\nexcept ZeroDivisionError as e:\n    print('errore:', e)",
+        "try:\n    1 / 0\nexcept ZeroDivisionError:\n    raise",
+        "try:\n    1 / 0\nexcept ZeroDivisionError:\n    x = 0\n    print(x)",
+        "try:\n    pass\nfinally:\n    print('ok')",
+    ],
+)
+def test_run_python_accepts_handlers_that_do_something(reg, run, body):
+    out = reg.execute("run_python", {"path": write_script(run, body)}, run)
+    assert "rifiutato" not in out.content
+
+
+def test_syntax_errors_are_not_rejected_by_the_check_but_fail_normally(reg, run):
+    out = reg.execute("run_python", {"path": write_script(run, "def (:")}, run)
+    assert out.is_error and "SyntaxError" in out.content and "rifiutato" not in out.content

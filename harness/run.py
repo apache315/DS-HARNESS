@@ -1,0 +1,109 @@
+"""Oggetto Run: cartella runs/<run_id>/, risoluzione sicura dei percorsi, validazione degli output.
+
+Layout: input/ (copia in sola lettura dei dati), artifacts/ e scripts/ (scrivibili dagli agenti),
+events.jsonl. Interfaccia: `Run.create(data)`, `run.log(kind, **data)`, `run.resolve(rel, write=)`,
+`run.validate(outputs)`. I budget per run arrivano in M5.
+"""
+
+import hashlib
+import secrets
+import shutil
+import stat
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from harness.events import EventLog
+from harness.schemas import ARTIFACTS, DATASET_INPUT
+
+WRITABLE_DIRS = ("artifacts", "scripts")
+
+
+class PathError(ValueError):
+    """Percorso fuori dalla cartella del run o non scrivibile."""
+
+
+class Run:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.input_dir = root / "input"
+        self.artifacts_dir = root / "artifacts"
+        self.scripts_dir = root / "scripts"
+        self.events = EventLog(root / "events.jsonl")
+
+    @property
+    def id(self) -> str:
+        return self.root.name
+
+    @classmethod
+    def create(cls, data: Path, base: Path = Path("runs"), run_id: str | None = None) -> "Run":
+        run_id = run_id or f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+        run = cls(base / run_id)
+        run.root.mkdir(parents=True)  # niente exist_ok: un run non ne sovrascrive un altro
+        for d in (run.input_dir, run.artifacts_dir, run.scripts_dir):
+            d.mkdir()
+        copy = run.input_dir / data.name
+        shutil.copy2(data, copy)
+        # Sola lettura a livello di file; il blocco vero delle scritture sta in resolve(write=True).
+        copy.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+        run.log(
+            "run_start",
+            run_id=run.id,
+            data=str(data),
+            input_file=copy.name,
+            input_sha256=hashlib.sha256(copy.read_bytes()).hexdigest(),
+        )
+        return run
+
+    def log(self, kind: str, **data: Any) -> None:
+        self.events.log(kind, **data)
+
+    def resolve(self, rel: str, *, write: bool) -> Path:
+        path = Path(rel)
+        if path.is_absolute():
+            raise PathError(f"percorso assoluto non ammesso: {rel}; usa percorsi relativi al run")
+        root = self.root.resolve()
+        # resolve() segue anche i symlink: un link che punta fuori dal run finisce fuori da `root`.
+        target = (root / path).resolve()
+        if not target.is_relative_to(root):
+            raise PathError(f"percorso fuori dalla cartella del run: {rel}")
+        if write:
+            parts = target.relative_to(root).parts
+            if len(parts) < 2 or parts[0] not in WRITABLE_DIRS:
+                raise PathError(
+                    f"scrittura ammessa solo dentro {' o '.join(d + '/' for d in WRITABLE_DIRS)}: "
+                    f"{rel}"
+                )
+        return target
+
+    def missing_inputs(self, inputs: list[str]) -> list[str]:
+        missing = []
+        for name in inputs:
+            if name == DATASET_INPUT:
+                if not any(p.is_file() for p in self.input_dir.iterdir()):
+                    missing.append("dataset in input/")
+            elif not (self.artifacts_dir / name).is_file():
+                missing.append(f"artifacts/{name}")
+        return missing
+
+    def validate(self, outputs: list[str]) -> list[str]:
+        errors = []
+        for name in outputs:
+            path = self.artifacts_dir / name
+            if not path.is_file():
+                errors.append(f"{name}: file mancante in artifacts/")
+                continue
+            schema = ARTIFACTS.get(name)
+            if schema is None:
+                continue
+            try:
+                schema.model_validate_json(path.read_text(encoding="utf-8"))
+            except ValidationError as e:
+                detail = "; ".join(
+                    f"{'.'.join(str(p) for p in err['loc']) or '(radice)'}: {err['msg']}"
+                    for err in e.errors()
+                )
+                errors.append(f"{name}: non conforme allo schema ({detail})")
+        return errors

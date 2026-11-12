@@ -1,0 +1,8 @@
+# Prezzi in USD per milione di token. La chiave è il campo `model` della spec dell'agente.
+# Da compilare con il listino del provider (per un modello locale il costo è zero o n/d).
+# Senza prezzo il costo nel log resta null.
+#
+# [models."claude-sonnet-5-5"]
+# input_per_mtok = 0.0
+# output_per_mtok = 0.0
+[models]

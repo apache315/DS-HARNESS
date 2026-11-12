@@ -1,0 +1,193 @@
+"""Ciclo agentico generico: modello -> tool -> ripeti, nel rispetto di max_steps e budget di token.
+
+Interfaccia: `run_agent(spec, task, run, client, registry, prices) -> AgentResult`.
+Ogni agente parte con contesto pulito (solo il task). Gli output dichiarati vengono validati
+alla fine; il retry su output non valido arriva in M3, tool paralleli e caching in M5.
+"""
+
+import time
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from harness.events import ModelPrice, cost_usd
+from harness.models import Message, ModelClient, ModelError, ToolResult, Usage
+from harness.run import Run
+from harness.schemas import DATASET_INPUT, AgentSpec
+from harness.tools import ToolRegistry
+
+# Tetto di output per chiamata; il budget totale (spec.max_tokens) può restringerlo.
+OUTPUT_TOKEN_CAP = 8192
+ARG_PREVIEW_CHARS = 300
+RESULT_PREVIEW_CHARS = 200
+
+
+class AgentResult(BaseModel):
+    status: Literal["completed", "max_steps", "budget_exceeded", "invalid_output", "error"]
+    steps: int
+    usage: Usage
+    cost_usd: float | None
+    duration_s: float
+    final_text: str
+    errors: list[str]
+
+
+def _initial_message(spec: AgentSpec, task: str, run: Run) -> Message:
+    lines = [task, "", "Percorsi, relativi alla radice del run:"]
+    for name in spec.inputs:
+        if name == DATASET_INPUT:
+            lines += [
+                f"- dati in input (sola lettura): input/{p.name}" for p in run.input_dir.iterdir()
+            ]
+        else:
+            lines.append(f"- input: artifacts/{name}")
+    lines += [f"- da scrivere: artifacts/{name}" for name in spec.outputs]
+    return Message(role="user", text="\n".join(lines))
+
+
+def _preview_args(args: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in args.items():
+        if isinstance(v, str) and len(v) > ARG_PREVIEW_CHARS:
+            v = f"{v[:ARG_PREVIEW_CHARS]}... (+{len(v) - ARG_PREVIEW_CHARS} caratteri)"
+        out[k] = v
+    return out
+
+
+def run_agent(
+    spec: AgentSpec,
+    task: str,
+    run: Run,
+    client: ModelClient,
+    registry: ToolRegistry,
+    prices: dict[str, ModelPrice] | None = None,
+) -> AgentResult:
+    prices = prices or {}
+    tools = registry.subset(
+        spec.tools
+    )  # un tool fuori dalla spec non è nemmeno visibile al modello
+    started = time.monotonic()
+    usage = Usage()
+    cost: float | None = None
+    steps = 0
+    status: Literal["completed", "max_steps", "budget_exceeded", "invalid_output", "error"]
+    status = "max_steps"
+    errors: list[str] = []
+    final_text = ""
+
+    run.log(
+        "agent_start",
+        agent=spec.name,
+        model=spec.model,
+        tools=spec.tools,
+        inputs=spec.inputs,
+        outputs=spec.outputs,
+        max_steps=spec.max_steps,
+        max_tokens=spec.max_tokens,
+    )
+
+    missing = run.missing_inputs(spec.inputs)
+    if missing:
+        status = "error"
+        errors = [f"input mancanti: {', '.join(missing)}"]
+        run.log("error", agent=spec.name, step=0, error=errors[0])
+    messages = [_initial_message(spec, task, run)] if not missing else []
+
+    for step in range(1, spec.max_steps + 1):
+        if missing:
+            break
+        # Il budget si controlla prima di ogni chiamata: una singola chiamata può superarlo di poco.
+        remaining = spec.max_tokens - usage.total
+        if remaining <= 0:
+            status = "budget_exceeded"
+            break
+
+        call_started = time.monotonic()
+        try:
+            resp = client.complete(
+                spec.model,
+                spec.system_prompt,
+                messages,
+                tools.specs(),
+                min(OUTPUT_TOKEN_CAP, remaining),
+            )
+        except ModelError as e:
+            status = "error"
+            errors.append(str(e))
+            run.log("error", agent=spec.name, step=step, error=str(e))
+            break
+
+        steps = step
+        usage = Usage(
+            input_tokens=usage.input_tokens + resp.usage.input_tokens,
+            output_tokens=usage.output_tokens + resp.usage.output_tokens,
+        )
+        call_cost = cost_usd(spec.model, resp.usage, prices)
+        if call_cost is not None:
+            cost = (cost or 0.0) + call_cost
+        run.log(
+            "model_call",
+            agent=spec.name,
+            step=step,
+            model=spec.model,
+            response_model=resp.model,
+            input_tokens=resp.usage.input_tokens,
+            output_tokens=resp.usage.output_tokens,
+            cost_usd=call_cost,
+            latency_s=round(time.monotonic() - call_started, 3),
+            stop_reason=resp.stop_reason,
+        )
+        messages.append(resp.message)
+        final_text = resp.message.text
+
+        if resp.stop_reason == "tool_use" and resp.message.tool_calls:
+            results: list[ToolResult] = []
+            for call in resp.message.tool_calls:
+                tool_started = time.monotonic()
+                result = tools.execute(call.name, call.args, run, call_id=call.id)
+                results.append(result)
+                run.log(
+                    "tool_call",
+                    agent=spec.name,
+                    step=step,
+                    tool=call.name,
+                    call_id=call.id,
+                    args=_preview_args(call.args),
+                    ok=not result.is_error,
+                    duration_s=round(time.monotonic() - tool_started, 3),
+                    result_chars=len(result.content),
+                    result_preview=result.content[:RESULT_PREVIEW_CHARS],
+                )
+            messages.append(Message(role="user", tool_results=results))
+            continue
+
+        if resp.stop_reason == "end_turn":
+            errors = run.validate(spec.outputs)
+            status = "invalid_output" if errors else "completed"
+        else:
+            status = "error"
+            errors.append(f"interruzione inattesa del modello (stop_reason={resp.stop_reason})")
+            run.log("error", agent=spec.name, step=step, error=errors[-1])
+        break
+
+    duration = time.monotonic() - started
+    run.log(
+        "agent_end",
+        agent=spec.name,
+        status=status,
+        steps=steps,
+        duration_s=round(duration, 3),
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cost_usd=cost,
+        errors=errors,
+    )
+    return AgentResult(
+        status=status,
+        steps=steps,
+        usage=usage,
+        cost_usd=cost,
+        duration_s=duration,
+        final_text=final_text,
+        errors=errors,
+    )

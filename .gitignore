@@ -1,0 +1,15 @@
+# Output dei run (artefatti, script generati, log) e segreti
+runs/
+.env
+
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.DS_Store
+data/
+benchmarks/data/
+benchmarks/results/

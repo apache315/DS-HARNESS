@@ -1,0 +1,75 @@
+# kdd-agents: report di avanzamento e direzione
+
+Aggiornato il 2026-11-12. Fonte di verità del progetto: [PLAN.md](PLAN.md). Dettagli operativi: [CLAUDE.md](../CLAUDE.md).
+
+## In una riga
+
+Un harness Python che fa eseguire a 5 agenti LLM il ciclo CRISP-DM con un orchestratore deterministico e un
+Evaluator indipendente. Oggi funziona il loop con **un** agente (Data Engineer) che scrive ed esegue codice in
+sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark.
+
+## Stato per milestone
+
+| Milestone | Stato | Evidenza |
+| --- | --- | --- |
+| M0 · pipeline manuale | Fatta | Notebook su `credit-g` che gira da zero; baseline AUC 0.50, logistica 0.81 su test (IC95% 0.75-0.86) |
+| M1 · loop con un agente | Fatta | `models`, `schemas`, `events`, `run`, `tools`, `loop`; run reale con Gemma locale su 30 righe: completato, 4 step, 42 s |
+| M2 · sandbox | Fatta | `sandbox.py`, `run_python`, `query_duckdb`; 140 test; run reale con Gemma su 1000 righe: completato, 8 step, 66 s, report corretto |
+| M3-M6 | Da fare | Pipeline lineare, Evaluator e ciclo di ritorno, memoria e costi, esperimenti |
+
+## Cosa è stato costruito
+
+- **Loop generico** (`loop.py`): modello, tool, ripeti, con limiti su step e token. Ogni chiamata e ogni tool
+  finiscono in `events.jsonl` (token, costo, durata). Output validati con pydantic.
+- **Interfaccia neutra al modello** (`models.py`): un client per server locali compatibili OpenAI (Unsloth Studio con
+  Gemma 4 26B-A4B; vale anche per llama.cpp, Ollama, LM Studio, vLLM). Il loop non conosce il provider.
+- **Sandbox** (`sandbox.py`): subprocess sotto `sandbox-exec` con scrittura solo in `artifacts/`, `scripts/` e `tmp/`
+  del run, rete bloccata anche su loopback, credenziali note non leggibili, ambiente ripulito, timeout con kill
+  dei figli, output troncato. `input/` è in sola lettura. Ogni punto ha un test automatico.
+- **Cinque tool**: `read_file`, `write_file`, `list_files`, `run_python`, `query_duckdb` (una sola SELECT, accesso
+  ai file limitato a `input/` e `artifacts/`).
+- **Data Engineer** (`agents/data_engineer.md`): calcola i numeri con script e li riporta in `quality_report.json`;
+  ogni trasformazione indica lo script che la giustifica.
+- **Qualità**: 146 test senza rete (modello finto con risposte registrate), ruff pulito.
+
+## Decisioni prese e perché
+
+- **Interfaccia neutra al modello**: il vincolo "model agnostic" del piano contraddiceva un wrapper solo Anthropic.
+  Il client Anthropic previsto dal piano è stato rimosso (non usato, mai verificato).
+- **Gemma locale**: richiesta dell'utente; costo zero, nessun dato fuori dal Mac.
+- **Subprocess invece di Docker**: con 24 GB e un modello da 13 GB, Docker Desktop toglierebbe memoria al modello.
+- **Budget `max_tokens` cumulativo** per agente, controllato prima di ogni chiamata.
+- **Nessun prezzo inventato**: `prices.toml` va compilato dall'utente, senza prezzo il costo è `n/d`.
+- **"searchweb" non aggiunto**: contraddice esecuzione locale e riproducibilità.
+
+## Limiti noti e rischi
+
+- **La sandbox non è un container.** Le letture fuori dal run sono permesse salvo una lista nera, la memoria e i
+  processi figli non hanno limiti, `sandbox-exec` è deprecato e solo macOS. Da rivalutare in M3.
+- **Contesto locale di 8192 token** (non si riesce ad alzarlo: 32k non entra nella RAM). Con il ragionamento di
+  Gemma attivo un run è fallito per saturazione del contesto; con ragionamento spento funziona. M5 (compattazione
+  del contesto) diventa necessaria per i modelli locali, non solo ottimizzante.
+- **Le regole nel prompt non bastano con un modello piccolo.** Gemma ha scritto un controllo di leakage che segnalava solo
+  AUC > 0.9 e inghiottiva errori con `except: pass`, che il prompt vietava. Il prompt più preciso ha corretto l'AUC ma non
+  il `pass`. Risolto nel codice: `run_python` rifiuta gli script con `except` che nascondono l'errore; Gemma li ha riscritti
+  e il run è completato. Altri controlli simili (es. leakage dichiarato senza numeri) restano da fare nell'Evaluator.
+- **Non verificato**: qualità di Gemma come Evaluator.
+- **Non fatto dal piano**: lettura di DATAGEN; il progetto non è un repository git.
+- **Rischio principale del piano**: costruire tutta l'infrastruttura prima di sapere se l'Evaluator trova davvero gli errori.
+
+## Direzione
+
+1. **Prima di M3, un benchmark minimo**: un solo dataset con leakage piantato, per verificare presto se il Data
+   Engineer lo nota nei suoi `leakage_checks`. Riduce il rischio principale senza aspettare M4.
+2. **M3**: Planner, Data Engineer (con `clean.parquet` e colonna `split`), Modeler, Reporter; schemi `Brief` e
+   `Metrics`; orchestratore con checkpoint; confronto con i numeri del notebook M0 (AUC attesa 0.77-0.81).
+3. **M4**: Evaluator e ciclo di ritorno (max 3 iterazioni). Criterio: trova il leakage in almeno 4 run su 5 e non
+   inventa un modello sul dataset senza segnale.
+4. **M5-M6**: memoria, costi, compattazione del contesto; poi confronti con e senza Evaluator, Gemma contro Claude,
+   AutoML come riferimento.
+
+## Decisioni ancora aperte
+
+- Modelli per agente e budget massimo per run in euro.
+- Se il progetto diventa tesi (la domanda di ricerca va fissata prima di M4).
+- Se l'Evaluator può essere un modello locale piccolo o richiede un modello più forte (si misura in M4).
