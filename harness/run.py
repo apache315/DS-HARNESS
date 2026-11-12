@@ -105,6 +105,15 @@ class Run:
         )
         return run
 
+    @classmethod
+    def open(cls, root: Path) -> "Run":
+        """Riaggancia un run esistente (ripresa dopo un'interruzione): i file restano dov'erano."""
+        run = cls(root)
+        for d in (run.input_dir, run.artifacts_dir, run.scripts_dir):
+            if not d.is_dir():
+                raise FileNotFoundError(f"{root} non è un run valido: manca {d.name}/")
+        return run
+
     @property
     def manifest_path(self) -> Path:
         return self.root / "run.json"

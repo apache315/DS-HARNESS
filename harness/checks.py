@@ -1,8 +1,9 @@
 """Verifiche deterministiche sugli artefatti di un run: codice, non giudizio di un modello.
 
 Ogni verifica restituisce `CheckResult` con gravità; un `blocker` non superato ferma la pipeline.
-I risultati si accumulano in `artifacts/checks.json`, che il Reporter legge per dichiarare i limiti.
-Interfaccia: `run_checks(run, stage) -> list[CheckResult]`, `write_checks(run, stage, results)`.
+L'orchestratore li tiene in `state.json` (non scrivibile dagli agenti) e ne scrive una copia in
+`artifacts/checks.json`, che il Reporter legge per dichiarare i limiti.
+Interfaccia: `run_checks(run, stage) -> list[CheckResult]`, `write_checks(run, stages)`.
 """
 
 import json
@@ -313,8 +314,9 @@ def blockers(results: list[CheckResult]) -> list[CheckResult]:
     return [r for r in results if r.severity == "blocker" and not r.ok]
 
 
-def write_checks(run: Run, stage: str, results: list[CheckResult]) -> None:
-    path = run.artifacts_dir / "checks.json"
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"stages": {}}
-    data["stages"][stage] = [asdict(r) for r in results]
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+def write_checks(run: Run, stages: dict[str, list[CheckResult]]) -> None:
+    """Scrive artifacts/checks.json per intero. È una copia: l'originale sta in state.json."""
+    data = {"stages": {name: [asdict(r) for r in results] for name, results in stages.items()}}
+    (run.artifacts_dir / "checks.json").write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )

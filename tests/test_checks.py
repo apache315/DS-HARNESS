@@ -242,10 +242,10 @@ def test_report_must_exist_and_quote_the_metrics(run):
 # --- registro ---------------------------------------------------------------------------------
 
 
-def test_write_checks_accumulates_stages_and_run_checks_dispatches(run):
+def test_write_checks_writes_a_full_copy_and_run_checks_dispatches(run):
     put(run, "brief.json", BRIEF)
-    write_checks(run, "plan", run_checks(run, "plan"))
-    write_checks(run, "model", check_metrics(run))
+    plan = run_checks(run, "plan")
+    write_checks(run, {"plan": plan, "model": check_metrics(run)})
     data = json.loads((run.artifacts_dir / "checks.json").read_text())
     assert set(data["stages"]) == {"plan", "model"}
     assert (
@@ -253,5 +253,5 @@ def test_write_checks_accumulates_stages_and_run_checks_dispatches(run):
         and data["stages"]["plan"][0]["ok"] is True
     )
     assert data["stages"]["model"][0]["ok"] is False
-    write_checks(run, "plan", [])  # una nuova valutazione sostituisce la precedente
-    assert json.loads((run.artifacts_dir / "checks.json").read_text())["stages"]["plan"] == []
+    write_checks(run, {"plan": []})  # la copia viene riscritta per intero, non unita
+    assert json.loads((run.artifacts_dir / "checks.json").read_text()) == {"stages": {"plan": []}}

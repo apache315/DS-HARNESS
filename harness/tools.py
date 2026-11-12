@@ -23,6 +23,10 @@ MAX_READ_CHARS = 20_000
 MAX_READ_FILE_BYTES = 50 * 1024 * 1024  # oltre, read_file rifiuta: servono query o script
 MAX_WRITE_CHARS = 1_000_000
 MAX_QUERY_CHARS = 10_000
+# Artefatti numerici o binari: li produce uno script eseguito, mai il modello con write_file.
+SCRIPT_ONLY_ARTIFACTS = {"metrics.json", "clean.parquet"}
+# Scritto solo dall'harness: decide se una fase è superata.
+HARNESS_ARTIFACTS = {"checks.json"}
 QUERY_TIMEOUT_S = 20.0
 
 
@@ -166,6 +170,14 @@ def _read_file(run: Run, a: ReadFileArgs) -> str:
 
 def _write_file(run: Run, a: WriteFileArgs) -> str:
     target = run.resolve(a.path, write=True)
+    if target.parent == run.artifacts_dir.resolve():
+        if target.name in SCRIPT_ONLY_ARTIFACTS:
+            raise ToolError(
+                f"{target.name} lo scrive solo uno script eseguito con run_python: i numeri "
+                "devono venire dal codice, non da te"
+            )
+        if target.name in HARNESS_ARTIFACTS:
+            raise ToolError(f"{target.name} è scritto solo dall'harness")
     if target.exists() and not target.is_file():
         raise ToolError(f"{a.path} esiste e non è un file regolare")
     target.parent.mkdir(parents=True, exist_ok=True)
