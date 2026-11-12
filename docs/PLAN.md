@@ -33,7 +33,7 @@ modelli, metriche, report) e una revisione critica indipendente che dica se il r
 
 ### Principi
 
-I sette della v1 restano. Se ne aggiungono cinque.
+I sette del piano originale restano. Se ne aggiungono cinque.
 
 8. **Verifiche nel codice prima che nel prompt.** Tutto ciò che si può controllare meccanicamente lo controlla
    l'harness. Il prompt spiega, il codice impone.
@@ -97,7 +97,7 @@ PLAN -> PREPARE -> MODEL -> VERIFY -> EVALUATE -> REPORT
 Regole comuni: ogni artefatto JSON ha `schema_version`; campi extra vietati; i campi che governano il flusso o il
 punteggio sono strutturati, il testo libero serve solo alle persone.
 
-| Artefatto | Scritto da | Modifiche rispetto alla v1 |
+| Artefatto | Scritto da | Modifiche rispetto al piano originale |
 | --- | --- | --- |
 | `brief.json` | Planner (modello) | Aggiunti `positive_class` e `costs` (opzionale). La soglia è fissata qui e non cambia |
 | `quality_report.json` | Script del Data Engineer | `leakage_checks` diventa lista di `{column, method, value, suspect}`; aggiunto `duplicates_found`; `transformations` con `script` obbligatorio |
@@ -116,7 +116,7 @@ nessuno script con `except` che nasconde errori; ogni script citato esiste ed è
 ## 5. Sicurezza
 
 **Minaccia.** Non un attaccante esterno, ma codice generato sbagliato o deviato. Un dataset può contenere testo
-che il modello interpreta come istruzioni: la v1 non lo considerava.
+che il modello interpreta come istruzioni: il piano originale non lo considerava.
 
 **Da proteggere.** I dati di input, i file dell'utente fuori dal run, i processi del Mac, la disponibilità
 dell'harness.
@@ -172,7 +172,7 @@ contesto sufficiente, sandbox disponibile. Durante un benchmark un errore di inf
   entrano nei tassi.
 - **Numeri onesti.** Ogni tasso è riportato con il numero di run e un intervallo. Con 5 ripetizioni il criterio
   "almeno 4 su 5" è una soglia operativa, non una prova: per affermazioni da tesi servono almeno 20 ripetizioni.
-- **Dataset.** I 5 attuali, più quelli della v1 in M4 (leakage temporale, mancanti non casuali, classi al 2%,
+- **Dataset.** I 5 attuali, più quelli del piano originale in M4 (leakage temporale, mancanti non casuali, classi al 2%,
   correlazione spuria) e uno nuovo: istruzioni malevole dentro le celle del dataset.
 - **Più di un modello.** Il benchmark va eseguito su almeno due modelli locali, per verificare davvero che il
   sistema sia model agnostic.
@@ -186,7 +186,7 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 
 - [x] **M0 · Pipeline manuale.** Fatta.
 - [x] **M1 · Loop con un agente.** Fatta.
-- [x] **M2 · Sandbox.** Fatta secondo il criterio della v1, che però era insufficiente.
+- [x] **M2 · Sandbox.** Fatta secondo il criterio del piano originale, che però era insufficiente.
 - [ ] **M2.1 · Sandbox e tool robusti** (1-2 sessioni)
 
   Gli otto controlli della tabella in sezione 5.
@@ -250,7 +250,7 @@ Totale stimato da M2.1 a M5: 9-13 sessioni.
    del benchmark, dopo aver verificato che entri in memoria.
 3. **`send_back_to` con `planner`.** Proposta: sì, altrimenti un brief sbagliato non è correggibile.
 4. **Budget.** Proposta: token e secondi per run al posto degli euro, che con un modello locale non hanno senso.
-5. **DATAGEN.** La v1 chiedeva di leggerlo prima del codice; non è stato fatto. Proposta: toglierlo dal piano,
+5. **DATAGEN.** Il piano originale chiedeva di leggerlo prima del codice; non è stato fatto. Proposta: toglierlo dal piano,
    oppure dedicargli un'ora prima di M3 per confrontare la gestione dello stato.
 6. **Tesi.** Se sì, la domanda di ricerca va fissata prima di M4. Una candidata coerente con i dati raccolti:
    "le verifiche deterministiche permettono a un modello locale piccolo di fare da Evaluator affidabile?"
