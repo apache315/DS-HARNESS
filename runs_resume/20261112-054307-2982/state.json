@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "goal": "Prevedi se un richiedente di prestito sarà un cattivo pagatore (class = bad). Metrica ROC-AUC, soglia 0.75.",
+  "status": "running",
+  "stages": {
+    "plan": {
+      "status": "done",
+      "agent_status": "completed",
+      "reason": null,
+      "duration_s": 12.2,
+      "steps": 5,
+      "input_tokens": 7240,
+      "output_tokens": 223,
+      "checks": [
+        {
+          "name": "brief valido",
+          "severity": "blocker",
+          "ok": true,
+          "detail": "schema rispettato",
+          "file": "brief.json"
+        },
+        {
+          "name": "brief: target dichiarato",
+          "severity": "blocker",
+          "ok": true,
+          "detail": "class",
+          "file": "brief.json"
+        },
+        {
+          "name": "brief: soglia di successo fissata",
+          "severity": "major",
+          "ok": true,
+          "detail": "0.75",
+          "file": "brief.json"
+        }
+      ]
+    }
+  },
+  "stopped_at": null
+}

@@ -1,0 +1,1 @@
+{"schema_version": 1, "question": "Prevedere se un richiedente di prestito sarà un cattivo pagatore (classe 'bad').", "task_type": "classification", "target": "class", "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.75, "constraints": [], "costs": null}

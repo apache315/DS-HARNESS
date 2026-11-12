@@ -55,21 +55,28 @@ Regole che ne derivano: nessuna funzione oltre la milestone corrente; ogni ottim
 ```bash
 uv sync                                   # crea .venv con Python 3.12 e installa le dipendenze
 uv run pytest                             # test (nessuna chiamata di rete)
-uv run ruff check . && uv run ruff format --check .
+uv run ruff check . && uv run ruff format --check .      # oppure: make check (lint, formato, test)
+make doctor                               # sandbox, server, modello, contesto: tutto pronto?
 uv run jupyter nbconvert --to notebook --execute --inplace notebooks/m0_manual_pipeline.ipynb   # "Run All"
 cp .env.example .env                      # facoltativo: serve solo per cambiare server/modello (.env è ignorato da git)
 # benchmark con difetti piantati (genera i dataset, poi ~30 min in locale con 5 ripetizioni):
 uv run python -m benchmarks.make_benchmarks && uv run python -m benchmarks.run_benchmark
-# run reale con Gemma locale (Unsloth Studio aperto, modello caricato con contesto 8192, API su :8888):
-uv run python cli.py run-agent --data data/credit_g.csv --task "... il target è la colonna 'class' ..."
+# Gemma locale (Unsloth Studio aperto, modello caricato con contesto 8192, API su :8888):
+make pipeline                             # pipeline completa su credit-g (~3 min): PLAN, PREPARE, MODEL, REPORT
+uv run python cli.py run --data X.csv --goal "Prevedi ... Metrica ROC-AUC, soglia 0.75."
+uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
+uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
+uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
-`harness/` (M1-M2: `models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`; ancora solo docstring:
-`orchestrator`, `memory`) · `agents/data_engineer.md` (gli altri sono placeholder) · `cli.py` (solo `run-agent`) ·
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`;
+ancora solo docstring: `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `reporter`; `evaluator` è un
+placeholder) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`; `expected/` versionato, `data/` e `results/` ignorati) ·
+`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `compare_m0`; `expected/` versionato, `data/` e `results/`
+ignorati) ·
 `memory/lessons.md` · `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
 La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
