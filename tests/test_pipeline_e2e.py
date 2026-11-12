@@ -1,8 +1,9 @@
 """Pipeline intera attraverso loop, orchestratore, tool, sandbox e verifiche reali.
 
-Il modello è programmato (`PolicyClient`): per ogni agente fa ciò che farebbe un buon agente,
-cioè scrive ed esegue gli script di riferimento dei prompt e compone il rapporto dai loro output.
-Così si prova tutto il cablaggio, ripresa dopo un crash compresa, senza un modello vero.
+Il modello è programmato (`PolicyClient`): per ogni agente fa ciò che farebbe un buon agente, cioè
+scrive ed esegue gli script di riferimento dei prompt, compone il rapporto dai loro output e tiene
+conto delle segnalazioni. Così si prova tutto il cablaggio, ciclo di ritorno e ripresa compresi,
+senza un modello vero.
 """
 
 import json
@@ -37,22 +38,19 @@ ID = {
     "Planner": "planner",
     "Data Engineer": "data_engineer",
     "Modeler": "modeler",
+    "Evaluator": "evaluator",
     "Reporter": "reporter",
 }
 
 
 def agent_of(system: str) -> str:
-    return next(v for k, v in ID.items() if f"Sei il {k}" in system)
+    return next(v for k, v in ID.items() if f"Sei l'{k}" in system or f"Sei il {k}" in system)
 
 
 def call(name: str, i: int, **args) -> ModelResponse:
     msg = Message(role="assistant", tool_calls=[ToolCall(id=f"{name}{i}", name=name, args=args)])
-    return ModelResponse(
-        message=msg,
-        usage=Usage(input_tokens=500, output_tokens=50),
-        stop_reason="tool_use",
-        model="prog",
-    )
+    usage = Usage(input_tokens=500, output_tokens=50)
+    return ModelResponse(message=msg, usage=usage, stop_reason="tool_use", model="prog")
 
 
 def done(text="fatto") -> ModelResponse:
@@ -65,6 +63,13 @@ def last_json(messages: list[Message], nth: int) -> dict:
     """JSON stampato dall'n-esimo run_python eseguito (ultima riga che inizia con '{')."""
     outs = [r.content for m in messages for r in m.tool_results if "--- stdout ---" in r.content]
     return json.loads([ln for ln in outs[nth].splitlines() if ln.startswith("{")][-1])
+
+
+def dropped_columns(messages: list[Message]) -> list[str]:
+    """Colonne con leakage indicate nelle SEGNALAZIONI del task, se ce ne sono."""
+    text = messages[0].text
+    found = re.search(r"colonne che contengono quasi il target: (.*?)(?:\n|$)", text)
+    return re.findall(r"([A-Za-z_]+) \((?:AUC|Cram)", found.group(1)) if found else []
 
 
 class PolicyClient:
@@ -80,49 +85,81 @@ class PolicyClient:
         step = sum(1 for m in messages if m.role == "assistant")
         blocks = python_blocks(agent)
         csv = lambda code: code.replace("input/NOME.csv", f"input/{CSV_NAME}")  # noqa: E731
-        if agent == "planner":
-            return [
-                call("write_file", 0, path="artifacts/brief.json", content=json.dumps(BRIEF)),
-                done(),
-            ][step]
-        if agent == "data_engineer":
-            if step == 4:
-                profile, prep = last_json(messages, 0), last_json(messages, 1)
-                transformation = {
+        return getattr(self, agent)(step, messages, blocks, csv)
+
+    def planner(self, step, messages, blocks, csv):
+        write = call("write_file", 0, path="artifacts/brief.json", content=json.dumps(BRIEF))
+        return [write, done()][step]
+
+    def data_engineer(self, step, messages, blocks, csv):
+        drop = dropped_columns(messages)
+        if step == 4:
+            profile, prep = last_json(messages, 0), last_json(messages, 1)
+            transformations = [
+                {
                     "description": "Split stratificato",
                     "reason": "test indipendente",
                     "script": "scripts/prepara.py",
                 }
-                report = {
-                    "schema_version": 1,
-                    "rows_in": profile["rows_in"],
-                    "rows_out": prep["rows_out"],
-                    "missing_by_column": profile["missing_by_column"],
-                    "duplicates_found": profile["duplicates_found"],
-                    "duplicates_removed": 0,
-                    "transformations": [transformation],
-                    "leakage_checks": profile["leakage_checks"],
-                    "split": prep["split"],
+            ] + [
+                {
+                    "description": f"Rimossa la colonna {c}: leakage",
+                    "reason": "contiene quasi il target",
+                    "script": "scripts/prepara.py",
                 }
-                return call(
-                    "write_file",
-                    4,
-                    path="artifacts/quality_report.json",
-                    content=json.dumps(report),
-                )
-            actions = [
-                call("write_file", 0, path="scripts/profilo.py", content=csv(blocks[0])),
-                call("run_python", 1, path="scripts/profilo.py"),
-                call("write_file", 2, path="scripts/prepara.py", content=csv(blocks[1])),
-                call("run_python", 3, path="scripts/prepara.py"),
+                for c in drop
             ]
-            return actions[step] if step < 4 else done()
-        if agent == "modeler":
-            actions = [
-                call("write_file", 0, path="scripts/modello.py", content=blocks[0]),
-                call("run_python", 1, path="scripts/modello.py", timeout_s=240),
-            ]
-            return actions[step] if step < 2 else done()
+            report = {
+                "schema_version": 1,
+                "rows_in": profile["rows_in"],
+                "rows_out": prep["rows_out"],
+                "missing_by_column": profile["missing_by_column"],
+                "duplicates_found": profile["duplicates_found"],
+                "duplicates_removed": 0,
+                "transformations": transformations,
+                "leakage_checks": profile["leakage_checks"],
+                "split": prep["split"],
+            }
+            return call(
+                "write_file", 4, path="artifacts/quality_report.json", content=json.dumps(report)
+            )
+        prepara = csv(blocks[1])
+        if drop:  # il lavoro rifatto dopo una segnalazione: toglie le colonne indicate
+            prepara = prepara.replace(
+                ".drop_duplicates()", f".drop_duplicates().drop(columns={drop!r})"
+            )
+        actions = [
+            call("write_file", 0, path="scripts/profilo.py", content=csv(blocks[0])),
+            call("run_python", 1, path="scripts/profilo.py"),
+            call("write_file", 2, path="scripts/prepara.py", content=prepara),
+            call("run_python", 3, path="scripts/prepara.py"),
+        ]
+        return actions[step] if step < 4 else done()
+
+    def modeler(self, step, messages, blocks, csv):
+        actions = [
+            call("write_file", 0, path="scripts/modello.py", content=blocks[0]),
+            call("run_python", 1, path="scripts/modello.py", timeout_s=240),
+        ]
+        return actions[step] if step < 2 else done()
+
+    def evaluator(self, step, messages, blocks, csv):
+        if step == 2:
+            ev = last_json(messages, 0)
+            ok = abs(ev["dichiarato_test"] - ev["riferimento_test"]) < 0.1
+            issues = [] if ok else [
+                {"severity": "major", "category": "validation", "file": "artifacts/metrics.json",
+                 "evidence": "numero non riproducibile", "send_back_to": "modeler"}
+            ]  # fmt: skip
+            review = {"approved": ok, "issues": issues, "confidence": 0.8}
+            return call("write_file", 2, path="artifacts/review.json", content=json.dumps(review))
+        actions = [
+            call("write_file", 0, path="scripts/verifica.py", content=blocks[0]),
+            call("run_python", 1, path="scripts/verifica.py"),
+        ]
+        return actions[step] if step < 2 else done()
+
+    def reporter(self, step, messages, blocks, csv):
         code = blocks[0].replace('risposta = "..."', 'risposta = "Sì, con riserve."')
         code = code.replace('note = ["..."]', 'note = ["Test piccolo: intervallo largo."]')
         actions = [
@@ -132,24 +169,34 @@ class PolicyClient:
         return actions[step] if step < 2 else done()
 
 
-@pytest.fixture(scope="module")
-def dataset(tmp_path_factory):
+def make_dataset(tmp_path_factory, kind="plain"):
     rng = np.random.default_rng(3)
     n = 500
     x = rng.normal(size=n)
+    y = np.where(x + rng.normal(scale=0.8, size=n) > 0.6, "bad", "good")
     df = pd.DataFrame(
         {
             "age": rng.integers(20, 70, n),
             "amount": rng.lognormal(7, 0.6, n).round(0),
             "signal": x.round(3),
             "housing": rng.choice(["own", "rent", "free"], n),
-            "class": np.where(x + rng.normal(scale=0.8, size=n) > 0.6, "bad", "good"),
+            "class": y,
         }
     )
     df.loc[rng.choice(n, 20, replace=False), "amount"] = np.nan
-    path = tmp_path_factory.mktemp("e2e") / CSV_NAME
+    if kind == "leak":
+        frac = np.where(y == "bad", rng.uniform(0, 0.4, n), rng.uniform(0.7, 1, n))
+        df["repaid_fraction"] = frac.round(3)
+    if kind == "no_signal":
+        df["class"] = rng.permutation(y)
+    path = tmp_path_factory.mktemp(f"e2e_{kind}") / CSV_NAME
     df.to_csv(path, index=False)
     return path
+
+
+@pytest.fixture(scope="module")
+def dataset(tmp_path_factory):
+    return make_dataset(tmp_path_factory)
 
 
 def specs():
@@ -157,50 +204,78 @@ def specs():
     return {s.agent: load_spec(AGENTS / f"{s.agent}.md", registry.names()) for s in PIPELINE}
 
 
+def script_runs(run):
+    events = [json.loads(ln) for ln in (run.root / "events.jsonl").read_text().splitlines()]
+    return [e["script"] for e in events if e["kind"] == "script_run" and e["exit_code"] == 0]
+
+
 def test_whole_pipeline_with_real_loop_tools_sandbox_and_checks(dataset, tmp_path):
     run = Run.create(dataset, base=tmp_path / "runs", run_id="e2e")
     client = PolicyClient()
     result = run_pipeline(run, "Prevedi i cattivi pagatori", client, specs(), default_registry())
-    assert result.status == "completed", {n: (r.status, r.reason) for n, r in result.stages.items()}
-    assert [r.status for r in result.stages.values()] == ["done"] * 4
+    assert result.status == "approved", {n: (r.status, r.reason) for n, r in result.stages.items()}
+    assert result.iterations == 0 and [r.status for r in result.stages.values()] == ["done"] * 5
 
     state = load_state(run)
-    assert all(
-        not c["detail"].startswith("assente")
-        for st in state["stages"].values()
-        for c in st["checks"]
-    )
-    assert all(c["ok"] for st in state["stages"].values() for c in st["checks"]), [
-        c for st in state["stages"].values() for c in st["checks"] if not c["ok"]
-    ]
-    for name in (
-        "brief.json",
-        "quality_report.json",
-        "clean.parquet",
-        "metrics.json",
-        "report.html",
-        "checks.json",
-    ):
-        assert (run.artifacts_dir / name).is_file(), name
+    all_checks = [c for st in state["stages"].values() for c in st["checks"]]
+    assert all_checks and all(c["ok"] for c in all_checks), [c for c in all_checks if not c["ok"]]
+    for name in ("brief", "quality_report", "metrics", "review", "checks"):
+        assert (run.artifacts_dir / f"{name}.json").is_file(), name
+    assert (run.artifacts_dir / "clean.parquet").is_file() and (
+        run.artifacts_dir / "report.html"
+    ).is_file()
     report = (run.artifacts_dir / "report.html").read_text()
     metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
     assert f"{metrics['test']['value']:.3f}" in report and "Sì, con riserve." in report
     assert metrics["test_evaluations"] == 1 and metrics["baseline"]["test"] == pytest.approx(0.5)
 
     # Gli agenti non scrivono i numeri: metrics.json esiste solo perché l'ha prodotto uno script.
-    events = [json.loads(ln) for ln in (run.root / "events.jsonl").read_text().splitlines()]
-    scripts = [e["script"] for e in events if e["kind"] == "script_run" and e["exit_code"] == 0]
-    assert scripts == [
-        "scripts/profilo.py",
-        "scripts/prepara.py",
-        "scripts/modello.py",
-        "scripts/report.py",
-    ]
+    assert script_runs(run) == [
+        "scripts/profilo.py", "scripts/prepara.py", "scripts/modello.py",
+        "scripts/verifica.py", "scripts/report.py",
+    ]  # fmt: skip
     manifest = json.loads((run.root / "run.json").read_text())
-    assert set(manifest["agents"]) == {"planner", "data_engineer", "modeler", "reporter"}
-    assert re.fullmatch(r"[0-9a-f]{64}", manifest["agents"]["modeler"]["spec_sha256"])
-    # il confronto con M0 è definito per credit-g: qui si verifica solo che giri sui file del run
-    assert compare(run.root).lines
+    assert set(manifest["agents"]) == set(client.calls)
+    assert re.fullmatch(r"[0-9a-f]{64}", manifest["agents"]["evaluator"]["spec_sha256"])
+    assert compare(run.root).lines  # il confronto con M0 è definito per credit-g: qui gira sui file
+
+
+def test_planted_leakage_is_found_by_the_code_and_fixed_by_the_data_engineer(
+    tmp_path_factory, tmp_path
+):
+    data = make_dataset(tmp_path_factory, "leak")
+    run = Run.create(data, base=tmp_path / "runs", run_id="leak")
+    result = run_pipeline(run, "obiettivo", PolicyClient(), specs(), default_registry())
+    assert result.status == "approved" and result.iterations == 1
+    (h,) = result.history
+    assert h["source"] == "checks" and h["sent_back_to"] == "data_engineer"
+    issue = h["issues"][0]
+    assert issue["category"] == "leakage" and "repaid_fraction" in issue["evidence"]
+    assert result.stages["prepare"].attempts == 2
+    clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
+    assert "repaid_fraction" not in clean.columns  # il rimedio: colonna tolta prima dello split
+    quality = json.loads((run.artifacts_dir / "quality_report.json").read_text())
+    assert any("repaid_fraction" in t["description"] for t in quality["transformations"])
+    metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
+    assert metrics["test"]["value"] < 0.95  # senza la colonna che regala il target
+    report = (run.artifacts_dir / "report.html").read_text()
+    assert "repaid_fraction" in report  # il problema trovato è dichiarato nel report
+
+
+def test_a_dataset_without_signal_ends_not_converged_and_the_report_says_so(
+    tmp_path_factory, tmp_path
+):
+    data = make_dataset(tmp_path_factory, "no_signal")
+    run = Run.create(data, base=tmp_path / "runs", run_id="nosignal")
+    client = PolicyClient()
+    result = run_pipeline(run, "obiettivo", client, specs(), default_registry())
+    assert result.status == "not_converged" and result.iterations == 3
+    assert "evaluator" not in client.calls  # il codice blocca il Modeler prima di ogni giudizio
+    assert all(h["issues"][0]["category"] == "metric" for h in result.history)
+    metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
+    assert metrics["test"]["ci_low"] < 0.6  # nessun segnale: l'intervallo include la baseline
+    report = (run.artifacts_dir / "report.html").read_text().lower()
+    assert "non convergente" in report and "senza segnale" in report
 
 
 def test_crash_in_the_model_stage_then_resume_does_not_redo_finished_stages(dataset, tmp_path):
@@ -215,8 +290,8 @@ def test_crash_in_the_model_stage_then_resume_does_not_redo_finished_stages(data
 
     second = PolicyClient()
     resumed = run_pipeline(run, "obiettivo", second, specs(), default_registry())
-    assert resumed.status == "completed"
-    assert set(second.calls) == {"modeler", "reporter"}  # Planner e Data Engineer non ripartono
+    assert resumed.status == "approved"
+    assert set(second.calls) == {"modeler", "evaluator", "reporter"}  # Planner e DE non ripartono
     assert (run.artifacts_dir / "brief.json").read_bytes() == brief_before
     assert (run.artifacts_dir / "clean.parquet").read_bytes() == parquet_before
-    assert load_state(run)["status"] == "completed"
+    assert load_state(run)["status"] == "approved"

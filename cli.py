@@ -68,12 +68,20 @@ def describe_server(model: str) -> dict | None:
 
 
 def format_pipeline(result: PipelineResult) -> str:
-    lines = [f"{'fase':<9}{'esito':<8}{'step':>5}{'token':>9}{'s':>7}  note"]
+    lines = [f"{'fase':<9}{'esito':<8}{'tent.':>6}{'step':>5}{'token':>9}{'s':>7}  note"]
     for name, rec in result.stages.items():
         tokens = rec.input_tokens + rec.output_tokens
         note = rec.reason or ""
         lines.append(
-            f"{name:<9}{rec.status:<8}{rec.steps:>5}{tokens:>9}{rec.duration_s:>7}  {note}"
+            f"{name:<9}{rec.status:<8}{rec.attempts:>6}{rec.steps:>5}{tokens:>9}"
+            f"{rec.duration_s:>7}  {note}"
+        )
+    for h in result.history:
+        first = h["issues"][0]
+        lines.append(
+            f"iterazione {h['iteration']} ({h['source']}, fase {h['stage']}): "
+            f"{len(h['issues'])} issue, rimandato a {h['sent_back_to']}: "
+            f"[{first['severity']}/{first['category']}] {first['evidence'][:90]}"
         )
     return "\n".join(lines)
 
@@ -112,11 +120,11 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
         f"\nesito: {result.status}"
         + (f" (fermo alla fase {result.stopped_at})" if result.stopped_at else "")
     )
-    if result.status == "completed":
+    if (run.artifacts_dir / "report.html").is_file():
         print(f"report: {run.artifacts_dir / 'report.html'}")
-    else:
+    if result.status == "failed":
         print(f"per riprendere: python cli.py resume --run {run.root}")
-    return 0 if result.status == "completed" else 1
+    return 0 if result.status == "approved" else 1
 
 
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:

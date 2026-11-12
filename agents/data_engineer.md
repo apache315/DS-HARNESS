@@ -77,6 +77,12 @@ print(json.dumps({"rows_out": len(df), "split": {"seed": seed, "test_fraction": 
       "stratified_by": target, "n_train": len(df) - n_test, "n_test": n_test}}))
 ```
 
+Se il task contiene SEGNALAZIONI (un controllo o l'Evaluator hanno trovato un problema nel tuo lavoro precedente),
+correggile e rifai tutto: per una colonna con leakage (contiene quasi il target) toglila da `clean.parquet` con
+`df = df.drop(columns=[...])` prima dello split, e dichiaralo come trasformazione applicata
+(`description`: "Rimossa la colonna X: leakage, AUC 0.96"; `script`: `scripts/prepara.py`). Non rimuovere una
+colonna senza che sia stata segnalata.
+
 Nel rapporto: `rows_out` e `split` dall'output di questo script, `duplicates_removed` = quante righe ha tolto
 (0 se nessuna). Una trasformazione applicata ha `description` senza il prefisso "RACCOMANDATO" e `script` =
 `scripts/prepara.py`. `clean.parquet` lo scrive solo lo script, non `write_file`.

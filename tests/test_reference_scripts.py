@@ -119,10 +119,23 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
     assert metrics["baseline"]["test"] == pytest.approx(0.5) and metrics["test"]["value"] > 0.7
 
-    # Reporter: serve checks.json (copia scritta dall'orchestratore)
+    # Evaluator: lo script di verifica rifà un modello di riferimento e confronta i numeri
+    ev = json.loads(
+        execute(run, "verifica.py", python_blocks("evaluator")[0], timeout=120).splitlines()[-1]
+    )
+    assert ev["dichiarato_test"] == pytest.approx(metrics["test"]["value"])
+    assert abs(ev["dichiarato_test"] - ev["riferimento_test"]) < 0.1  # il numero è riproducibile
+    assert ev["n_test"] == 120 and ev["soglia_brief"] == 0.7 and abs(ev["gap_test_meno_cv"]) < 0.08
+    (run.artifacts_dir / "review.json").write_text(
+        json.dumps({"approved": True, "issues": [], "confidence": 0.8})
+    )
+    assert all(r.ok for r in run_checks(run, "evaluate"))
+
+    # Reporter: serve checks.json (copia scritta dall'orchestratore) e state.json (esito e storia)
     from harness.checks import write_checks
 
     write_checks(run, {"prepare": prepare_results, "model": model_results})
+    (run.root / "state.json").write_text(json.dumps({"outcome": "approved", "history": []}))
     code = python_blocks("reporter")[0].replace('risposta = "..."', 'risposta = "Sì, con riserve."')
     code = code.replace('note = ["..."]', 'note = ["Test di 120 righe: intervallo largo."]')
     execute(run, "report.py", code)
@@ -134,6 +147,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
 def test_each_prompt_has_the_reference_blocks_it_promises():
     assert len(python_blocks("data_engineer")) == 2
     assert len(python_blocks("modeler")) == 1 and len(python_blocks("reporter")) == 1
+    assert len(python_blocks("evaluator")) == 1
     assert python_blocks("planner") == []
 
 

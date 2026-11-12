@@ -125,17 +125,19 @@ def test_doctor_reports_checks_and_exit_code(monkeypatch, capsys):
 # --- pipeline: run e resume -----------------------------------------------------------------
 
 
-def fake_pipeline(monkeypatch, status="completed", stopped_at=None):
+def fake_pipeline(monkeypatch, status="approved", stopped_at=None, history=None, report=True):
     from harness.orchestrator import PipelineResult, StageRecord
 
     seen = {}
 
     def fake(run, goal, client, specs, registry, prices=None, **kw):
         seen.update(run=run, goal=goal, specs=specs)
+        if report:
+            (run.artifacts_dir / "report.html").write_text("<p>x</p>")
         rec = StageRecord("done", "completed", None, 1.5, 3, 100, 20, [])
-        failed = StageRecord("failed", "error", "agente: error", 0.5, 1, 10, 0, [])
+        failed = StageRecord("failed", "error", "agente: error", 0.5, 1, 10, 0, [], attempts=2)
         stages = {"plan": rec, **({stopped_at: failed} if stopped_at else {})}
-        return PipelineResult(status, stopped_at, stages)
+        return PipelineResult(status, stopped_at, stages, len(history or []), history or [])
 
     monkeypatch.setattr("cli.run_pipeline", fake)
     return seen
@@ -156,14 +158,14 @@ def test_run_command_creates_the_run_and_passes_goal_and_all_specs(tmp_path, mon
         client=ReplayClient([]),
     )
     assert code == 0 and seen["goal"] == "Prevedi X"
-    assert set(seen["specs"]) == {"planner", "data_engineer", "modeler", "reporter"}
+    assert set(seen["specs"]) == {"planner", "data_engineer", "modeler", "evaluator", "reporter"}
     out = capsys.readouterr().out
-    assert "esito: completed" in out and "report:" in out and "plan" in out
+    assert "esito: approved" in out and "report:" in out and "plan" in out
     assert (seen["run"].root / "run.json").is_file()
 
 
 def test_failed_pipeline_exits_1_and_tells_how_to_resume(tmp_path, monkeypatch, capsys):
-    fake_pipeline(monkeypatch, status="failed", stopped_at="model")
+    fake_pipeline(monkeypatch, status="failed", stopped_at="model", report=False)
     code = main(
         ["run", "--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)],
         client=ReplayClient([]),
@@ -181,10 +183,40 @@ def test_resume_reopens_the_run_with_its_original_goal(tmp_path, monkeypatch):
     seen = fake_pipeline(monkeypatch)
     assert main(["resume", "--run", str(run.root)], client=ReplayClient([])) == 0
     assert seen["goal"] == "obiettivo originale" and seen["run"].root == run.root
-    assert len(PIPELINE) == 4
+    assert len(PIPELINE) == 5
 
 
 def test_resume_of_something_that_is_not_a_run_is_a_usage_error(tmp_path):
     with pytest.raises(SystemExit) as e:
         main(["resume", "--run", str(tmp_path / "niente")], client=ReplayClient([]))
     assert e.value.code == 2
+
+
+def test_not_converged_run_prints_the_iterations_and_exits_1_without_a_resume_hint(
+    tmp_path, monkeypatch, capsys
+):
+    issue = {
+        "severity": "blocker",
+        "category": "leakage",
+        "evidence": "colonna repaid con AUC 0.96",
+    }
+    history = [
+        {
+            "iteration": 1,
+            "source": "checks",
+            "stage": "prepare",
+            "sent_back_to": "data_engineer",
+            "issues": [issue],
+        }
+    ]
+    fake_pipeline(monkeypatch, status="not_converged", history=history)
+    code = main(
+        ["run", "--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)],
+        client=ReplayClient([]),
+    )
+    out = capsys.readouterr().out
+    assert code == 1 and "esito: not_converged" in out and "report:" in out
+    assert (
+        "iterazione 1 (checks, fase prepare)" in out and "[blocker/leakage] colonna repaid" in out
+    )
+    assert "per riprendere" not in out
