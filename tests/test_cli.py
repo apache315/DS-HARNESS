@@ -120,3 +120,71 @@ def test_doctor_reports_checks_and_exit_code(monkeypatch, capsys):
     )
     assert run_cli(None, monkeypatch, command="doctor") == 1
     assert "[KO] server: giù" in capsys.readouterr().out
+
+
+# --- pipeline: run e resume -----------------------------------------------------------------
+
+
+def fake_pipeline(monkeypatch, status="completed", stopped_at=None):
+    from harness.orchestrator import PipelineResult, StageRecord
+
+    seen = {}
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        seen.update(run=run, goal=goal, specs=specs)
+        rec = StageRecord("done", "completed", None, 1.5, 3, 100, 20, [])
+        failed = StageRecord("failed", "error", "agente: error", 0.5, 1, 10, 0, [])
+        stages = {"plan": rec, **({stopped_at: failed} if stopped_at else {})}
+        return PipelineResult(status, stopped_at, stages)
+
+    monkeypatch.setattr("cli.run_pipeline", fake)
+    return seen
+
+
+def test_run_command_creates_the_run_and_passes_goal_and_all_specs(tmp_path, monkeypatch, capsys):
+    seen = fake_pipeline(monkeypatch)
+    code = main(
+        [
+            "run",
+            "--data",
+            str(FIXTURES / "sample.csv"),
+            "--goal",
+            "Prevedi X",
+            "--runs-dir",
+            str(tmp_path),
+        ],
+        client=ReplayClient([]),
+    )
+    assert code == 0 and seen["goal"] == "Prevedi X"
+    assert set(seen["specs"]) == {"planner", "data_engineer", "modeler", "reporter"}
+    out = capsys.readouterr().out
+    assert "esito: completed" in out and "report:" in out and "plan" in out
+    assert (seen["run"].root / "run.json").is_file()
+
+
+def test_failed_pipeline_exits_1_and_tells_how_to_resume(tmp_path, monkeypatch, capsys):
+    fake_pipeline(monkeypatch, status="failed", stopped_at="model")
+    code = main(
+        ["run", "--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)],
+        client=ReplayClient([]),
+    )
+    out = capsys.readouterr().out
+    assert code == 1 and "fermo alla fase model" in out and "cli.py resume --run" in out
+
+
+def test_resume_reopens_the_run_with_its_original_goal(tmp_path, monkeypatch):
+    from harness.orchestrator import PIPELINE
+    from harness.run import Run
+
+    run = Run.create(FIXTURES / "sample.csv", base=tmp_path, run_id="vecchio")
+    (run.root / "state.json").write_text(json.dumps({"goal": "obiettivo originale", "stages": {}}))
+    seen = fake_pipeline(monkeypatch)
+    assert main(["resume", "--run", str(run.root)], client=ReplayClient([])) == 0
+    assert seen["goal"] == "obiettivo originale" and seen["run"].root == run.root
+    assert len(PIPELINE) == 4
+
+
+def test_resume_of_something_that_is_not_a_run_is_a_usage_error(tmp_path):
+    with pytest.raises(SystemExit) as e:
+        main(["resume", "--run", str(tmp_path / "niente")], client=ReplayClient([]))
+    assert e.value.code == 2

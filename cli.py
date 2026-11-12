@@ -1,8 +1,8 @@
 """Entry point a riga di comando.
 
-Comandi: `run-agent` (esegue un agente su un CSV e stampa il riepilogo) e `doctor` (controlla
-che sandbox, server e modello siano pronti). Il comando `kdd run` della pipeline arriva in M3.
-Uso: uv run python cli.py run-agent --data dati.csv
+Comandi: `run` (pipeline completa su un CSV), `resume` (riprende un run interrotto), `run-agent`
+(un solo agente), `doctor` (controlla che sandbox, server e modello siano pronti).
+Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."
 """
 
 import argparse
@@ -14,6 +14,7 @@ from pathlib import Path
 from harness.events import load_prices, summarize
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
+from harness.orchestrator import PIPELINE, PipelineResult, resume_goal, run_pipeline
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
 from harness.run import Run
 from harness.schemas import AgentSpec, load_spec
@@ -66,6 +67,58 @@ def describe_server(model: str) -> dict | None:
         return None
 
 
+def format_pipeline(result: PipelineResult) -> str:
+    lines = [f"{'fase':<9}{'esito':<8}{'step':>5}{'token':>9}{'s':>7}  note"]
+    for name, rec in result.stages.items():
+        tokens = rec.input_tokens + rec.output_tokens
+        note = rec.reason or ""
+        lines.append(
+            f"{name:<9}{rec.status:<8}{rec.steps:>5}{tokens:>9}{rec.duration_s:>7}  {note}"
+        )
+    return "\n".join(lines)
+
+
+def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient | None) -> int:
+    if args.command == "run" and not args.data.is_file():
+        parser.error(f"file non trovato: {args.data}")
+    if args.command == "resume":
+        try:
+            run, goal = Run.open(args.run), resume_goal(args.run)
+        except FileNotFoundError as e:
+            parser.error(str(e))
+    specs = {s.agent: load_agent(s.agent, registry) for s in PIPELINE}
+    server = None
+    if client is None:
+        try:
+            client = build_client()
+        except json.JSONDecodeError as e:
+            parser.error(f"KDD_EXTRA_BODY non è JSON valido: {e}")
+        checks = [
+            c for m in sorted({s.model for s in specs.values()}) for c in run_preflight(m, client)
+        ]
+        if failed(checks):
+            print(format_checks(checks), file=sys.stderr)
+            print("ambiente non pronto: nessun run avviato", file=sys.stderr)
+            return 2
+        server = describe_server(next(iter(specs.values())).model)
+    if args.command == "run":
+        run, goal = Run.create(args.data, base=args.runs_dir), args.goal
+    describe = getattr(client, "describe", None)
+    run.update_manifest(server=server, sampling=describe() if describe else None)
+    print(f"run: {run.root}")
+    result = run_pipeline(run, goal, client, specs, registry, load_prices(ROOT / "prices.toml"))
+    print(format_pipeline(result))
+    print(
+        f"\nesito: {result.status}"
+        + (f" (fermo alla fase {result.stopped_at})" if result.stopped_at else "")
+    )
+    if result.status == "completed":
+        print(f"report: {run.artifacts_dir / 'report.html'}")
+    else:
+        print(f"per riprendere: python cli.py resume --run {run.root}")
+    return 0 if result.status == "completed" else 1
+
+
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:
     parser = argparse.ArgumentParser(prog="kdd")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -74,6 +127,14 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--task", default=DEFAULT_TASK)
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    r = sub.add_parser("run", help="esegue la pipeline completa su un CSV")
+    r.add_argument("--data", type=Path, required=True)
+    r.add_argument(
+        "--goal", required=True, help="domanda dell'utente, con metrica e soglia se le sai"
+    )
+    r.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
+    rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
     d = sub.add_parser("doctor", help="controlla che sandbox, server e modello siano pronti")
     d.add_argument("--agent", default="data_engineer")
     args = parser.parse_args(argv)
@@ -86,6 +147,9 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
             parser.error(f"KDD_EXTRA_BODY non è JSON valido: {e}")
         print(format_checks(checks))
         return 1 if failed(checks) else 0
+
+    if args.command in ("run", "resume"):
+        return _pipeline_command(args, parser, registry, client)
 
     if not args.data.is_file():
         parser.error(f"file non trovato: {args.data}")

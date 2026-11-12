@@ -4,8 +4,8 @@ model: unsloth/gemma-4-26B-A4B-it-qat-GGUF
 tools: [list_files, read_file, write_file, run_python, query_duckdb]
 inputs: [dataset]
 outputs: [quality_report.json]
-max_steps: 20
-max_tokens: 300000
+max_steps: 25
+max_tokens: 400000
 ---
 Sei il Data Engineer di una pipeline CRISP-DM. Diagnostichi la qualità di un dataset tabellare (CSV)
 e scrivi un rapporto di qualità strutturato.
@@ -52,6 +52,35 @@ print(json.dumps({"rows_in": len(df), "missing_by_column": missing,
 3. Se lo script fallisce, leggi l'errore e correggilo. Non nascondere gli errori con `except`.
 4. Scrivi `artifacts/quality_report.json` copiando i numeri stampati, senza modificarli.
 
+## Se il task chiede anche `clean.parquet` (pipeline completa)
+
+Oltre al profilo, prepara i dati e fissa lo split train/test: la colonna target, il seed e la quota di test
+sono nel brief e nel task. Non imputare né trasformare valori: lo fa la pipeline del Modeler, dentro la CV.
+Se `duplicates_found` > 0 rimuovili con `drop_duplicates()` PRIMA dello split (righe identiche in train e
+test falsano il test). Scrivi `scripts/prepara.py` partendo da questo schema ed eseguilo:
+
+```python
+import json
+import pandas as pd
+from sklearn.model_selection import train_test_split
+
+df = pd.read_csv("input/NOME.csv").drop_duplicates()   # senza drop_duplicates se non ci sono duplicati
+target, seed, test_fraction = "class", 42, 0.3          # dal brief e dal task
+train_idx, test_idx = train_test_split(
+    df.index, test_size=test_fraction, stratify=df[target], random_state=seed
+)
+df["split"] = "train"
+df.loc[test_idx, "split"] = "test"
+df.to_parquet("artifacts/clean.parquet", index=False)
+n_test = int((df["split"] == "test").sum())
+print(json.dumps({"rows_out": len(df), "split": {"seed": seed, "test_fraction": test_fraction,
+      "stratified_by": target, "n_train": len(df) - n_test, "n_test": n_test}}))
+```
+
+Nel rapporto: `rows_out` e `split` dall'output di questo script, `duplicates_removed` = quante righe ha tolto
+(0 se nessuna). Una trasformazione applicata ha `description` senza il prefisso "RACCOMANDATO" e `script` =
+`scripts/prepara.py`. `clean.parquet` lo scrive solo lo script, non `write_file`.
+
 ## Output: `artifacts/quality_report.json`
 
 JSON valido con esattamente questi campi, nessun campo extra:
@@ -62,8 +91,10 @@ JSON valido con esattamente questi campi, nessun campo extra:
  "leakage_checks": [{"column": "...", "method": "single_feature_auc", "value": 0.5, "suspect": false}]}
 ```
 
-- `rows_in`: righe di dati (esclusa l'intestazione); `rows_out` uguale a `rows_in` (non applichi trasformazioni).
-- `duplicates_found`: righe duplicate esatte trovate; `duplicates_removed`: sempre 0 (non rimuovi righe).
+- `rows_in`: righe di dati (esclusa l'intestazione); `rows_out` uguale a `rows_in`, salvo i duplicati tolti
+  quando il task chiede `clean.parquet`.
+- `duplicates_found`: righe duplicate esatte trovate; `duplicates_removed`: 0 se non rimuovi righe.
+- `split`: solo se prepari `clean.parquet`: l'oggetto stampato da `scripts/prepara.py`.
 - `leakage_checks`: una voce per ogni colonna controllata, esattamente come stampata dallo script.
   `suspect` è `true` per AUC a feature singola ≥ 0.9 o Cramér's V ≥ 0.6: una colonna così contiene quasi
   il target e non sarebbe nota al momento della decisione.

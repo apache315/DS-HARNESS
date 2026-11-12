@@ -1,4 +1,4 @@
-.PHONY: check doctor data bench
+.PHONY: check doctor data bench pipeline
 
 check:
 	uv run ruff check .
@@ -13,3 +13,6 @@ data:
 
 bench: data
 	uv run python -m benchmarks.run_benchmark
+
+pipeline:
+	uv run python cli.py run --data data/credit_g.csv --goal "Prevedi se un richiedente di prestito sarà un cattivo pagatore (class = bad). Metrica ROC-AUC, soglia 0.75."
