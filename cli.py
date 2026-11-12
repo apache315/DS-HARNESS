@@ -25,6 +25,15 @@ DEFAULT_BASE_URL = "http://127.0.0.1:8888/v1"  # Unsloth Studio
 DEFAULT_EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'
 
 
+def build_client() -> ModelClient:
+    """Client del server locale, configurato dalle variabili KDD_* (vedi .env.example)."""
+    return OpenAICompatClient(
+        os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL),
+        api_key=os.environ.get("KDD_API_KEY"),
+        extra_body=json.loads(os.environ.get("KDD_EXTRA_BODY", DEFAULT_EXTRA_BODY)),
+    )
+
+
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:
     parser = argparse.ArgumentParser(prog="kdd")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -39,14 +48,9 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         parser.error(f"file non trovato: {args.data}")
     if client is None:
         try:
-            extra_body = json.loads(os.environ.get("KDD_EXTRA_BODY", DEFAULT_EXTRA_BODY))
+            client = build_client()
         except json.JSONDecodeError as e:
             parser.error(f"KDD_EXTRA_BODY non è JSON valido: {e}")
-        client = OpenAICompatClient(
-            os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL),
-            api_key=os.environ.get("KDD_API_KEY"),
-            extra_body=extra_body,
-        )
 
     registry = default_registry()
     spec = load_spec(ROOT / "agents" / f"{args.agent}.md", registry.names())

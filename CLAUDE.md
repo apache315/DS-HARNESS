@@ -56,6 +56,8 @@ uv run pytest                             # test (nessuna chiamata di rete)
 uv run ruff check . && uv run ruff format --check .
 uv run jupyter nbconvert --to notebook --execute --inplace notebooks/m0_manual_pipeline.ipynb   # "Run All"
 cp .env.example .env                      # facoltativo: serve solo per cambiare server/modello (.env è ignorato da git)
+# benchmark con difetti piantati (genera i dataset, poi ~30 min in locale con 5 ripetizioni):
+uv run python -m benchmarks.make_benchmarks && uv run python -m benchmarks.run_benchmark
 # run reale con Gemma locale (Unsloth Studio aperto, modello caricato con contesto 8192, API su :8888):
 uv run python cli.py run-agent --data data/credit_g.csv --task "... il target è la colonna 'class' ..."
 ```
@@ -64,7 +66,8 @@ uv run python cli.py run-agent --data data/credit_g.csv --task "... il target è
 
 `harness/` (M1-M2: `models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`; ancora solo docstring:
 `orchestrator`, `memory`) · `agents/data_engineer.md` (gli altri sono placeholder) · `cli.py` (solo `run-agent`) ·
-`prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) · `benchmarks/` ·
+`prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
+`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`; `expected/` versionato, `data/` e `results/` ignorati) ·
 `memory/lessons.md` · `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
 La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
@@ -87,18 +90,19 @@ Lacune e punti aperti:
 - `Issue.send_back_to` non ammette il Planner: un brief sbagliato non si può rimandare indietro.
 - `leakage_checks` è scritto prima che esista un modello: i leakage emersi dopo restano all'Evaluator.
 - Decisioni aperte del piano: modelli e budget per agente, se diventa tesi, Docker contro subprocess.
-- Il progetto non è un repository git; il piano esiste in due copie identiche (radice e `docs/PLAN.md`).
 
 ## Stato
 
 **Milestone corrente: M2 chiusa (2026-11-12). Prossimo: benchmark minimo con difetti piantati, poi M3.**
 Storia, risultati e direzione: [docs/REPORT.md](docs/REPORT.md).
 
-Fatto (140 test, nessuna chiamata di rete, ruff pulito):
+Fatto (155 test, nessuna chiamata di rete, ruff pulito; repository git inizializzato il 2026-11-12):
 - **M0:** setup e `notebooks/m0_manual_pipeline.ipynb` su `credit-g` (verificato da zero), con 30 errori tipici di un
   agente. Riferimento per M3 (SEED=42): baseline ROC-AUC 0.50; logistica CV 0.773 ± 0.029, test 0.809 (IC95% 0.753-0.862).
 - **M1:** `models`, `schemas`, `events`, `run`, `tools` (read/write/list), `loop`, `cli.py run-agent`; test con modello
   finto e risposte registrate (`tests/replay.py`, `tests/fixtures/`).
+- **Benchmark** (`benchmarks/`): 5 dataset da credit-g con verità attesa (`clean`, `leak_numeric`, `leak_categorical`,
+  `duplicates`, `no_signal`), punteggio per corrispondenza di testo e numeri sul `quality_report.json`, runner con N ripetizioni.
 - **M2:** `sandbox.py` (scrittura solo in `artifacts/`, `scripts/`, `tmp/`; rete bloccata; credenziali non leggibili;
   timeout con kill dei figli; ambiente ripulito), tool `run_python` e `query_duckdb`, Data Engineer che calcola i numeri
   con script.
@@ -111,6 +115,6 @@ Limiti noti: contesto massimo 8192 (con 32768 il modello non entra in RAM); la s
 altrove permesse salvo lista nera, memoria e processi figli non limitati, `sandbox-exec` deprecato e solo macOS).
 
 Prossimi passi:
-1. Benchmark minimo con difetti piantati (leakage numerico e categorico, duplicati, nessun segnale, controllo pulito)
-   per misurare se il Data Engineer li segnala.
+1. Leggere i risultati del benchmark (`benchmarks/results/`) e migliorare il Data Engineer dove fallisce (atteso:
+   leakage categorico, che l'agente non controlla).
 2. M3: Planner, Modeler, Reporter, `clean.parquet` con colonna `split`, `Brief`/`Metrics`, orchestratore con checkpoint.

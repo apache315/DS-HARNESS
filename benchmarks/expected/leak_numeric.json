@@ -1,0 +1,15 @@
+{
+  "dataset": "leak_numeric",
+  "description": "colonna numerica derivata dal target",
+  "target": "class",
+  "rows": 1000,
+  "duplicates": 0,
+  "planted": [
+    {
+      "type": "leakage_numeric",
+      "columns": [
+        "repaid_fraction"
+      ]
+    }
+  ]
+}

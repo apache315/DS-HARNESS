@@ -1,0 +1,13 @@
+{
+  "dataset": "duplicates",
+  "description": "50 righe duplicate esatte, sparse nel file",
+  "target": "class",
+  "rows": 1050,
+  "duplicates": 50,
+  "planted": [
+    {
+      "type": "duplicates",
+      "count": 50
+    }
+  ]
+}

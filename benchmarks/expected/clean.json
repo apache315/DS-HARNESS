@@ -1,0 +1,8 @@
+{
+  "dataset": "clean",
+  "description": "credit-g originale: controllo senza difetti",
+  "target": "class",
+  "rows": 1000,
+  "duplicates": 0,
+  "planted": []
+}

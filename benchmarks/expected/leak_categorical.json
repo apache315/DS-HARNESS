@@ -1,0 +1,16 @@
+{
+  "dataset": "leak_categorical",
+  "description": "colonna categorica derivata dal target",
+  "target": "class",
+  "rows": 1000,
+  "duplicates": 0,
+  "planted": [
+    {
+      "type": "leakage_categorical",
+      "columns": [
+        "collection_status"
+      ]
+    }
+  ],
+  "known_gap": true
+}

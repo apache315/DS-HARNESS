@@ -1,0 +1,8 @@
+{
+  "dataset": "no_signal",
+  "description": "target permutato: nessuna relazione con le feature",
+  "target": "class",
+  "rows": 1000,
+  "duplicates": 0,
+  "planted": []
+}

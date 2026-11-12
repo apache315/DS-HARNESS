@@ -14,7 +14,7 @@ sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark
 | --- | --- | --- |
 | M0 · pipeline manuale | Fatta | Notebook su `credit-g` che gira da zero; baseline AUC 0.50, logistica 0.81 su test (IC95% 0.75-0.86) |
 | M1 · loop con un agente | Fatta | `models`, `schemas`, `events`, `run`, `tools`, `loop`; run reale con Gemma locale su 30 righe: completato, 4 step, 42 s |
-| M2 · sandbox | Fatta | `sandbox.py`, `run_python`, `query_duckdb`; 140 test; run reale con Gemma su 1000 righe: completato, 8 step, 66 s, report corretto |
+| M2 · sandbox | Fatta | `sandbox.py`, `run_python`, `query_duckdb`; 155 test; run reale con Gemma su 1000 righe: completato, 8 step, 66 s, report corretto |
 | M3-M6 | Da fare | Pipeline lineare, Evaluator e ciclo di ritorno, memoria e costi, esperimenti |
 
 ## Cosa è stato costruito
@@ -30,7 +30,9 @@ sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark
   ai file limitato a `input/` e `artifacts/`).
 - **Data Engineer** (`agents/data_engineer.md`): calcola i numeri con script e li riporta in `quality_report.json`;
   ogni trasformazione indica lo script che la giustifica.
-- **Qualità**: 146 test senza rete (modello finto con risposte registrate), ruff pulito.
+- **Benchmark con difetti piantati** (`benchmarks/`): 5 dataset da credit-g (controllo pulito, leakage numerico e
+  categorico, duplicati, nessun segnale) con verità attesa e punteggio automatico di rilevamenti e falsi allarmi.
+- **Qualità**: 155 test senza rete (modello finto con risposte registrate), ruff pulito.
 
 ## Decisioni prese e perché
 
@@ -59,13 +61,13 @@ sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark
 
 ## Direzione
 
-1. **Prima di M3, un benchmark minimo**: un solo dataset con leakage piantato, per verificare presto se il Data
-   Engineer lo nota nei suoi `leakage_checks`. Riduce il rischio principale senza aspettare M4.
+1. **Prima di M3, usare il benchmark** (costruito) per migliorare il Data Engineer dove fallisce: riduce il rischio
+   principale senza aspettare M4.
 2. **M3**: Planner, Data Engineer (con `clean.parquet` e colonna `split`), Modeler, Reporter; schemi `Brief` e
    `Metrics`; orchestratore con checkpoint; confronto con i numeri del notebook M0 (AUC attesa 0.77-0.81).
 3. **M4**: Evaluator e ciclo di ritorno (max 3 iterazioni). Criterio: trova il leakage in almeno 4 run su 5 e non
    inventa un modello sul dataset senza segnale.
-4. **M5-M6**: memoria, costi, compattazione del contesto; poi confronti con e senza Evaluator, Gemma contro Claude,
+4. **M5-M6**: memoria, costi, compattazione del contesto; poi confronti con e senza Evaluator, tra modelli locali diversi,
    AutoML come riferimento.
 
 ## Decisioni ancora aperte
