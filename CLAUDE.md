@@ -1,6 +1,7 @@
 # kdd-agents
 
-Fonte di verità: [docs/PLAN.md](docs/PLAN.md) (architettura, contratti, requisiti, milestone). Se il piano
+Fonte di verità: [docs/PLAN.md](docs/PLAN.md) (architettura, contratti, requisiti, milestone). Esiste una proposta di
+revisione, [docs/PLAN_v2.md](docs/PLAN_v2.md), in attesa di approvazione: finché non è approvata vale la v1. Se il piano
 sembra sbagliato o ambiguo, segnalarlo e chiedere: non correggerlo in silenzio.
 
 ## Obiettivo
