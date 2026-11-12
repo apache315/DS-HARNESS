@@ -41,7 +41,7 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 | M1 · loop con un agente | Fatta | `models`, `schemas`, `events`, `run`, `tools`, `loop`; run reale con Gemma locale su 30 righe: completato, 4 step, 42 s |
 | M2 · sandbox | Fatta (rinforzata in M2.1, 2026-11-12: attacchi trovati dalla revisione corretti e coperti da test) | `sandbox.py`, `run_python`, `query_duckdb`; 176 test; run reale con Gemma su 1000 righe: completato, 10 step, 46 s, report corretto |
 | M2.2 · benchmark affidabile | Fatta, con una riserva | Benchmark Gemma, 25 run in 30 min: `leak_numeric` 5/5, `duplicates` 5/5, `leak_categorical` 5/5, falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserva: manca il secondo modello; le ripetizioni non sono indipendenti |
-| M3 · pipeline lineare | Scritta, da provare | Orchestratore, Planner, Modeler, Reporter, controlli deterministici, ripresa, budget di contesto; test end-to-end con modello programmato; manca il run reale con Gemma |
+| M3 · pipeline lineare | Fatta | Run reale con Gemma su credit-g: 4 fasi in ~2,5 min, AUC test 0.790 (M0: 0.809, intervallo 0.753-0.862), 18 verifiche superate; ripresa verificata con `kill -9` |
 | M4-M6 | Da fare | Evaluator e ciclo di ritorno, memoria e costi, esperimenti |
 
 ## Cosa è stato costruito
@@ -60,6 +60,9 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
   ogni trasformazione indica lo script che la giustifica.
 - **Benchmark con difetti piantati** (`benchmarks/`): 5 dataset da credit-g (controllo pulito, leakage numerico e
   categorico, duplicati, nessun segnale) con verità attesa e punteggio automatico di rilevamenti e falsi allarmi.
+- **Pipeline completa** (`orchestrator.py`, `checks.py`): PLAN, PREPARE, MODEL, REPORT con quattro agenti (Planner, Data
+  Engineer, Modeler, Reporter). `state.json` dopo ogni fase, verifiche deterministiche dopo ognuna, ripresa dall'ultima
+  fase valida, budget di contesto. I numeri di `metrics.json` e il dataset pulito si scrivono solo da script.
 - **Qualità**: 176 test senza rete, di cui 21 di sicurezza (modello finto con risposte registrate), ruff pulito.
 
 ## Decisioni prese e perché

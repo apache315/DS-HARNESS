@@ -27,4 +27,6 @@ cambia, se ne aggiunge una nuova che la sostituisce.
 | 2026-11-12 | Budget di contesto: oltre il 60% della finestra i risultati dei tool vecchi (e gli argomenti lunghi dei vecchi `write_file`) si abbreviano; lo spazio per l'output è ciò che resta | Con 8192 token il contesto si satura in pochi step; l'abbreviazione è deterministica e l'agente può rileggere i file | Riassunto fatto da un modello (costoso, non verificabile) |
 | 2026-11-12 | Ogni agente nuovo riceve uno script di riferimento nel prompt, e un test li esegue a catena nella sandbox | Un modello piccolo li copia quasi alla lettera: uno snippet sbagliato farebbe fallire l'agente senza colpa sua | Solo istruzioni in prosa |
 | 2026-11-12 | In M3 tutti gli agenti usano lo stesso modello locale | La scelta del modello per agente è un'ottimizzazione di M5 e va misurata | Modelli diversi per agente subito |
+| 2026-11-12 | M3 chiusa: AUC test 0.790 dentro l'intervallo di M0 e ripresa dopo `kill -9` verificata con il modello vero | Sono i due criteri del piano | - |
+| 2026-11-12 | Il benchmark di M2.2 va rieseguito con il Data Engineer esteso di M3 | Il prompt è cambiato dopo la misura: serve escludere una regressione | Assumere che non cambi nulla |
 

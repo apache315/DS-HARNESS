@@ -83,8 +83,8 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M3 · Pipeline lineare (branch `m3-pipeline-lineare`).** M2.2 chiusa il 2026-11-12 con una riserva
-(tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
+**Milestone corrente: M4 · Verifica ed Evaluator (da iniziare).** M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
+riserva (tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
 Fatto prima di M2.1 (155 test, nessuna chiamata di rete, ruff pulito): M0 (notebook su `credit-g`; riferimento per M3,
@@ -110,10 +110,22 @@ dell'agente (satura il contesto dopo tre script falliti: motivo del budget di co
 sulle soglie. Limite del metodo: con temperatura 0 e seed fisso le 5 ripetizioni NON sono indipendenti (stessa
 traiettoria in 1-4 varianti su 5), quindi gli intervalli sovrastimano l'informazione. Residuo: secondo modello.
 
+M3 (238 test): orchestratore con `state.json` (nella radice del run, non scrivibile dagli agenti) e ripresa; Planner,
+Data Engineer (anche `clean.parquet` e split), Modeler, Reporter, ciascuno con uno script di riferimento nel prompt che un
+test esegue a catena nella sandbox; verifiche deterministiche in `checks.py` (schema, split, righe in comune tra train e
+test, baseline, seed, test usato una volta, script citati davvero eseguiti, numeri del report coerenti con `metrics.json`);
+`metrics.json` e `clean.parquet` scrivibili solo da script; budget di contesto (oltre il 60% della finestra i risultati
+vecchi si abbreviano). Run reale con Gemma su `credit-g`: 4 fasi in ~2,5 min, AUC test 0.790 dentro l'intervallo di M0
+[0.753, 0.862], CV 0.782 ± 0.032 (M0: 0.773 ± 0.029), baseline 0.50, 18 verifiche superate, report onesto sull'incertezza.
+Ripresa verificata con `kill -9` a metà della fase MODEL: `resume` ha saltato PLAN e PREPARE e ha completato.
+Limiti: un solo run riuscito (Gemma è quasi deterministico a temperatura 0, quindi ripeterlo dice poco: servono dataset
+diversi); `quality_report.json` è ancora scritto dal modello con `write_file` (da portare a script dopo aver rimisurato il
+benchmark); il benchmark di M2.2 non è stato rieseguito con il nuovo prompt del Data Engineer.
+
 Limiti permanenti: contesto massimo 8192 token (con 32768 il modello non entra in RAM). Sandbox: non è un container,
 memoria non limitata, `sandbox-exec` deprecato e solo macOS, letture fuori dalla home permesse, metadati dei file
 visibili ovunque, niente multiprocessing (`n_jobs > 1` con processi fallisce; i thread funzionano), il tetto di spazio
 è verificato dopo lo script e non durante.
 
-Prossimi passi: M3 (run reale con Gemma e confronto con M0); poi benchmark su un secondo modello e ripetizioni
-indipendenti (varianti dei dataset con seed diversi, o temperatura > 0); poi M4.
+Prossimi passi: rieseguire il benchmark con il Data Engineer di M3 (regressione); poi M4 (Evaluator con contesto pulito,
+`Verdict`, ciclo di ritorno, dataset con difetti per Modeler); in parallelo secondo modello e ripetizioni indipendenti.
