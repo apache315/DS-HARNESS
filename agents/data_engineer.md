@@ -81,9 +81,7 @@ Se il task contiene SEGNALAZIONI (un controllo o l'Evaluator hanno trovato un pr
 correggile e rifai tutto: per una colonna con leakage (contiene quasi il target) toglila da `clean.parquet` con
 `df = df.drop(columns=[...])` prima dello split, e dichiaralo come trasformazione applicata
 (`description`: "Rimossa la colonna X: leakage, AUC 0.96"; `script`: `scripts/prepara.py`). Non rimuovere una
-colonna senza che sia stata segnalata, con una sola eccezione: se il task contiene LEZIONI APPRESE sul leakage,
-sono correzioni a problemi già incontrati in altri run e vanno applicate subito. Togli allora le colonne con
-`suspect: true` del tuo profilo, come sopra; se nessuna è sospetta, non togliere nulla.
+colonna senza che sia stata segnalata.
 
 Nel rapporto: `rows_out` e `split` dall'output di questo script, `duplicates_removed` = quante righe ha tolto
 (0 se nessuna). Una trasformazione applicata ha `description` senza il prefisso "RACCOMANDATO" e `script` =
