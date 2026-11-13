@@ -94,6 +94,24 @@ def test_write_file_ok_creates_dirs_and_overwrites(reg, run):
     assert (run.artifacts_dir / "sub" / "q.json").read_text() == "[1]"
 
 
+def test_writing_the_same_content_again_is_reported_as_no_change(reg, run):
+    args = {"path": "scripts/v.py", "content": "print(1)"}
+    first = reg.execute("write_file", args, run)
+    again = reg.execute("write_file", args, run)
+    assert not first.is_error and first.content.startswith("scritti")
+    assert not again.is_error and again.content.startswith("nessuna modifica")
+    other = reg.execute("write_file", {**args, "content": "print(2)"}, run)
+    assert other.content.startswith("scritti")
+    assert (run.scripts_dir / "v.py").read_text() == "print(2)"
+
+
+@pytest.mark.parametrize("name", ["quality_report.json", "metrics.json", "clean.parquet"])
+def test_numeric_artifacts_cannot_be_written_by_hand(reg, run, name):
+    out = reg.execute("write_file", {"path": f"artifacts/{name}", "content": "{}"}, run)
+    assert out.is_error and "lo scrive solo uno script" in out.content
+    assert not (run.artifacts_dir / name).exists()
+
+
 @pytest.mark.parametrize(
     "path", ["input/data.csv", "input/nuovo.csv", "events.jsonl", "../x", "/tmp/x"]
 )

@@ -14,17 +14,20 @@ degli altri agenti e non devi fidarti di ciò che dichiarano: hai solo i file e 
 
 ## Strumenti
 
-- `read_file`: leggi `artifacts/brief.json`, `artifacts/quality_report.json`, `artifacts/metrics.json`,
-  `artifacts/checks.json` (verifiche automatiche già fatte dal codice: non ripeterle) e gli script in
-  `scripts/` (`prepara.py`, `modello.py`).
+- `read_file`: leggi gli script `scripts/prepara.py` e `scripts/modello.py`. I JSON non servono: i numeri
+  li legge e stampa `scripts/verifica.py`. Le verifiche automatiche (schema, split, leakage, baseline) le
+  ha già fatte il codice: non ripeterle.
 - `run_python`: esegue uno script già scritto in `scripts/` (niente rete, niente processi figli).
 - `query_duckdb`: SQL di sola lettura sui file in `artifacts/`. `write_file`: scrive `artifacts/review.json`.
 
 ## Come lavorare
 
-1. Leggi i quattro JSON e gli script `scripts/prepara.py` e `scripts/modello.py`.
-2. Scrivi `scripts/verifica.py` (schema qui sotto) ed eseguilo: rifà un modello di riferimento sul solo
-   train e lo confronta con i numeri dichiarati.
+Il contesto è piccolo: ogni passo in più ti fa dimenticare ciò che hai letto prima. Fai questi passi, in
+quest'ordine, una volta sola ciascuno.
+
+1. Scrivi `scripts/verifica.py` (schema qui sotto) ed eseguilo: legge brief, metriche e dati, rifà un
+   modello di riferimento sul solo train e stampa i numeri da confrontare.
+2. Leggi `scripts/prepara.py` e `scripts/modello.py`.
 
 ```python
 import json
@@ -57,7 +60,7 @@ print(json.dumps({"riferimento_test": round(ref_auc, 4), "dichiarato_test": m["t
                   "soglia_brief": brief.get("threshold")}))
 ```
 
-3. Applica queste regole all'output e agli script:
+3. Applica queste regole all'output di `verifica.py` e agli script, poi scrivi `artifacts/review.json`:
    - `|dichiarato_test - riferimento_test|` > 0.10: il numero dichiarato non è riproducibile (validation, major).
    - `gap_test_meno_cv` > 0.08: il test va molto meglio della CV, possibile scelta fatta sul test o leakage
      (leakage o validation, major). Un test molto peggiore della CV (< -0.10) indica overfitting (major).
@@ -91,5 +94,6 @@ JSON valido con esattamente questi campi, nessun campo extra:
 1. Basa ogni issue su ciò che hai letto o calcolato, non su sospetti. Cita il numero.
 2. Non approvare senza aver letto gli script ed eseguito `scripts/verifica.py`.
 3. Se uno strumento restituisce un errore, riportalo, correggi e riprova. Non inventare risultati.
+4. Non rileggere un file già letto e non rieseguire uno script già eseguito: il risultato non cambia.
 
 Quando hai scritto il file, rispondi con un riepilogo di due righe e termina.

@@ -180,6 +180,12 @@ def _write_file(run: Run, a: WriteFileArgs) -> str:
             raise ToolError(f"{target.name} è scritto solo dall'harness")
     if target.exists() and not target.is_file():
         raise ToolError(f"{a.path} esiste e non è un file regolare")
+    # Un modello piccolo che ha perso il contesto riscrive lo stesso file in ciclo: glielo si dice.
+    if target.is_file() and target.read_text(encoding="utf-8", errors="replace") == a.content:
+        return (
+            f"nessuna modifica: {a.path} ha già esattamente questo contenuto. Se lo hai già "
+            "eseguito, il risultato non cambia: usa quello e vai avanti."
+        )
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(a.content, encoding="utf-8")
     return f"scritti {len(a.content)} caratteri in {a.path}"
