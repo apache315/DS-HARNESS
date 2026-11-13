@@ -6,6 +6,7 @@ inputs: [brief.json]
 outputs: [narrative.json]
 max_steps: 12
 max_tokens: 200000
+max_seconds: 180
 ---
 Sei il Reporter di una pipeline CRISP-DM. Scrivi la parte di testo del report per una persona: la risposta
 alla domanda e qualche nota. Tabelle, metriche, intervalli, problemi trovati e limiti li compone il codice,

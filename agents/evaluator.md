@@ -6,6 +6,7 @@ inputs: [brief.json, quality_report.json, clean.parquet, metrics.json]
 outputs: [review.json]
 max_steps: 15
 max_tokens: 300000
+max_seconds: 400
 ---
 Sei l'Evaluator indipendente di una pipeline CRISP-DM. Il tuo compito è CERCARE ERRORI, non confermare:
 un'analisi sbagliata che sembra affidabile è peggio di una bocciata a torto. Non conosci il ragionamento

@@ -31,7 +31,9 @@ RESULT_PREVIEW_CHARS = 200
 
 
 class AgentResult(BaseModel):
-    status: Literal["completed", "max_steps", "budget_exceeded", "invalid_output", "error"]
+    status: Literal[
+        "completed", "max_steps", "budget_exceeded", "time_exceeded", "invalid_output", "error"
+    ]
     steps: int
     usage: Usage
     cost_usd: float | None
@@ -130,7 +132,9 @@ def run_agent(
     usage = Usage()
     cost: float | None = None
     steps = 0
-    status: Literal["completed", "max_steps", "budget_exceeded", "invalid_output", "error"]
+    status: Literal[
+        "completed", "max_steps", "budget_exceeded", "time_exceeded", "invalid_output", "error"
+    ]
     status = "max_steps"
     errors: list[str] = []
     final_text = ""
@@ -146,6 +150,7 @@ def run_agent(
         outputs=expected_outputs,
         max_steps=spec.max_steps,
         max_tokens=spec.max_tokens,
+        max_seconds=spec.max_seconds,
     )
 
     run.update_manifest(
@@ -156,6 +161,7 @@ def run_agent(
                 "tools": spec.tools,
                 "max_steps": spec.max_steps,
                 "max_tokens": spec.max_tokens,
+                "max_seconds": spec.max_seconds,
             }
         }
     )
@@ -174,6 +180,10 @@ def run_agent(
         remaining = spec.max_tokens - usage.total
         if remaining <= 0:
             status = "budget_exceeded"
+            break
+        if time.monotonic() - started > spec.max_seconds:
+            status = "time_exceeded"
+            errors = [f"tempo massimo superato ({spec.max_seconds} s)"]
             break
 
         if last_input_tokens > COMPACT_AT * spec.max_context:

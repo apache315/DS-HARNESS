@@ -241,8 +241,9 @@ def test_a_dataset_without_signal_ends_not_converged_and_the_report_says_so(
     run = Run.create(data, base=tmp_path / "runs", run_id="nosignal")
     client = PolicyClient()
     result = run_pipeline(run, "obiettivo", client, specs(), default_registry())
-    assert result.status == "not_converged" and result.iterations == 3
-    assert "evaluator" not in client.calls  # il codice blocca il Modeler prima di ogni giudizio
+    # Il Modeler riprova una volta, il controllo fallisce di nuovo: ci si ferma senza la terza.
+    assert result.status == "not_converged" and result.iterations == 2
+    assert client.calls.count("modeler") >= 2 and "evaluator" not in client.calls
     assert all(h["issues"][0]["category"] == "metric" for h in result.history)
     metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
     assert metrics["test"]["ci_low"] < 0.6  # nessun segnale: l'intervallo include la baseline

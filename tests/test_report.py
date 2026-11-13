@@ -62,6 +62,7 @@ def test_not_converged_run_has_a_banner_the_issue_history_and_no_metrics(run):
     )
     page = render_report(run).read_text()
     assert "Esito: non convergente" in page and "non va usato come modello utile" in page
+    assert "dopo le iterazioni consentite" in page  # senza stop_reason: il tetto di iterazioni
     assert (
         "colonna repaid (AUC 0.96)" in page and "numeri non validi" not in page
     )  # le issue del report no
@@ -86,3 +87,15 @@ def test_rendering_without_a_valid_narrative_is_an_error(run):
     put(run, "narrative.json", {"risposta": "corta"})
     with pytest.raises(ValueError, match="narrative.json"):
         render_report(run)
+
+
+def test_report_says_when_the_same_problem_came_back(run):
+    put(run, "brief.json", BRIEF)
+    put(run, "narrative.json", NARRATIVE)
+    (run.root / "state.json").write_text(
+        json.dumps(
+            {"outcome": "not_converged", "stop_reason": "same_blocker_repeated", "history": []}
+        )
+    )
+    page = render_report(run).read_text()
+    assert "si è ripetuto dopo un tentativo di correzione" in page

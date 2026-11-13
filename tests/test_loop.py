@@ -349,3 +349,25 @@ def test_loop_never_compacts_when_there_is_room(run):
     assert not [
         e for e in read_events(run.root / "events.jsonl") if e["kind"] == "context_compacted"
     ]
+
+
+def test_an_agent_over_its_time_limit_stops_before_the_next_model_call(run, monkeypatch):
+    clock = iter(range(0, 10_000, 100))  # ogni lettura dell'orologio: 100 secondi dopo
+    monkeypatch.setattr("harness.loop.time.monotonic", lambda: next(clock))
+    ls = tool_call("list_files", "l", path="input")
+    client = ReplayClient([reply(calls=(ls,))] * 10)
+    result = go(run, client, max_seconds=250)
+    assert result.status == "time_exceeded" and "250 s" in result.errors[0]
+    assert 0 < len(client.calls) < 10  # fermato prima di esaurire passi o risposte
+    end = read_events(run.root / "events.jsonl")[-1]
+    assert end["kind"] == "agent_end" and end["status"] == "time_exceeded"
+
+
+def test_every_agent_declares_a_time_limit():
+    from harness.schemas import load_spec
+
+    for path in sorted((Path(__file__).parent.parent / "agents").glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        assert "\nmax_seconds:" in text.split("---")[1], path.name
+        spec = load_spec(path, default_registry().names())
+        assert 0 < spec.max_seconds <= 900

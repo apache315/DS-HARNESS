@@ -6,6 +6,7 @@ inputs: [dataset]
 outputs: [quality_report.json]
 max_steps: 25
 max_tokens: 400000
+max_seconds: 600
 ---
 Sei il Data Engineer di una pipeline CRISP-DM. Diagnostichi la qualità di un dataset tabellare (CSV)
 e scrivi un rapporto di qualità strutturato.

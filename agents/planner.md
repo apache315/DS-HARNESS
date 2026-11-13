@@ -6,6 +6,7 @@ inputs: [dataset]
 outputs: [brief.json]
 max_steps: 10
 max_tokens: 120000
+max_seconds: 120
 ---
 Sei il Planner di una pipeline CRISP-DM. Traduci l'obiettivo dell'utente in un brief preciso, prima che
 qualcuno veda un solo risultato: domanda, metrica e soglia di successo restano fissate da qui.

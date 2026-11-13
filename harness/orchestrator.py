@@ -3,7 +3,8 @@
 L'orchestratore è codice, non un modello. Dopo ogni fase girano le verifiche di `checks.py`: un
 blocker correggibile, oppure un verdetto non approvato dell'Evaluator, rimanda il lavoro all'agente
 indicato dall'issue più grave, con le segnalazioni nel task. Dopo MAX_ITERATIONS rimandi senza
-approvazione il run termina come "non convergente" e il Reporter lo dichiara. Dopo ogni fase si
+approvazione, o appena la stessa verifica del codice fallisce di nuovo dopo un rimando, il run
+termina come "non convergente" e il Reporter lo dichiara. Dopo ogni fase si
 scrive `state.json` (nella radice del run, dove gli agenti non possono scrivere): `resume` salta le
 fasi già valide e rifà tutto dalla prima non valida in poi. Un run concluso non si rilancia.
 
@@ -113,8 +114,8 @@ def _evaluate_task(goal: str, ctx: dict[str, Any]) -> str:
 def _report_task(goal: str, ctx: dict[str, Any]) -> str:
     outcome = ctx.get("outcome")
     extra = (
-        "\n\nESITO: NON CONVERGENTE. Dopo le iterazioni consentite il risultato non è stato "
-        "approvato. "
+        "\n\nESITO: NON CONVERGENTE. Il risultato non è stato approvato (lo stesso problema si "
+        "è ripetuto dopo un rimando, oppure le iterazioni sono finite). "
         "Dichiaralo chiaramente: non c'è un modello utile da usare. Spiega perché con le issue in "
         "state.json. Alcuni artefatti possono mancare."
         if outcome == "not_converged"
@@ -191,6 +192,19 @@ def _most_severe(issues: list[Issue]) -> Issue:
 def _feedback_text(issues: list[Issue], target_agent: str) -> str:
     mine = [i for i in issues if i.send_back_to == target_agent] or issues
     return "\n".join(f"- [{i.severity}/{i.category}] {i.evidence} (file: {i.file})" for i in mine)
+
+
+def _signature(issues: list[dict[str, Any]]) -> frozenset[tuple[str, str, str]]:
+    """Quale verifica è fallita, senza i numeri: `evidence` delle verifiche è "nome: dettaglio"."""
+    return frozenset(
+        (i["category"], i.get("send_back_to") or "", i["evidence"].split(":")[0]) for i in issues
+    )
+
+
+def _same_blocker_again(history: list[dict[str, Any]]) -> bool:
+    """Stessa verifica fallita di nuovo dopo il rimando, l'agente non la sa correggere."""
+    mine = [h for h in history if h["source"] == "checks" and h["stage"] == history[-1]["stage"]]
+    return len(mine) >= 2 and _signature(mine[-1]["issues"]) == _signature(mine[-2]["issues"])
 
 
 def _result(state: dict[str, Any]) -> PipelineResult:
@@ -340,9 +354,11 @@ def run_pipeline(
                     "sent_back_to": target.send_back_to,
                 }
             )  # fmt: skip
-            if state["iteration"] >= MAX_ITERATIONS:
+            stalled = not verdict_issues and _same_blocker_again(state["history"])
+            if stalled or state["iteration"] >= MAX_ITERATIONS:
                 state["outcome"] = "not_converged"
-                run.log("not_converged", iteration=state["iteration"])
+                state["stop_reason"] = "same_blocker_repeated" if stalled else "max_iterations"
+                run.log("not_converged", iteration=state["iteration"], reason=state["stop_reason"])
                 idx = names.index("report") if "report" in names else len(stages)
             else:
                 dest = AGENT_STAGE[target.send_back_to]

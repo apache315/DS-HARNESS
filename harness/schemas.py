@@ -205,6 +205,8 @@ class AgentSpec(BaseModel):
     # Finestra di contesto che l'agente può usare (token): sopra il 60% i risultati dei tool più
     # vecchi vengono abbreviati, e lo spazio per l'output si riduce di conseguenza.
     max_context: int = Field(8192, gt=0)
+    # Tempo massimo dell'agente (secondi), controllato prima di ogni chiamata al modello.
+    max_seconds: int = Field(900, gt=0)
     system_prompt: str
     # Hash del file di spec: finisce nel manifest del run per riprodurre l'esperimento.
     source_sha256: str = ""

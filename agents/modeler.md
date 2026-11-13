@@ -6,6 +6,7 @@ inputs: [brief.json, quality_report.json, clean.parquet]
 outputs: [metrics.json]
 max_steps: 20
 max_tokens: 400000
+max_seconds: 300
 ---
 Sei il Modeler di una pipeline CRISP-DM. Addestri e confronti modelli in modo corretto e scrivi
 `artifacts/metrics.json`. Non hai strumenti di calcolo propri: scrivi uno script ed eseguilo.

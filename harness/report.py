@@ -110,9 +110,14 @@ def render_report(run: Run) -> Path:
     ]
     banner = ""
     if state.get("outcome") == "not_converged":
+        why = (
+            "lo stesso problema si è ripetuto dopo un tentativo di correzione"
+            if state.get("stop_reason") == "same_blocker_repeated"
+            else "dopo le iterazioni consentite"
+        )
         banner = (
-            "<p class='banner'>Esito: non convergente. Dopo le iterazioni consentite il risultato "
-            "non è stato approvato: non va usato come modello utile.</p>"
+            f"<p class='banner'>Esito: non convergente ({why}). Il risultato non è stato "
+            "approvato: non va usato come modello utile.</p>"
         )
     parts = [
         f"<h1>{_e(brief.question if brief else 'Report')}</h1>",

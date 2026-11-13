@@ -254,7 +254,9 @@ def test_a_model_without_signal_never_reaches_the_evaluator_and_ends_not_converg
         h["issues"][0]["category"] == "metric" and h["sent_back_to"] == "modeler"
         for h in result.history
     )
-    assert stub.calls.count("modeler") == 3 and stub.calls[-1] == "reporter"
+    # Lo stesso blocker dopo il rimando: ci si ferma subito, senza arrivare al tetto di iterazioni.
+    assert stub.calls.count("modeler") == 2 and stub.calls[-1] == "reporter"
+    assert result.iterations == 2 and load_state(run)["stop_reason"] == "same_blocker_repeated"
     assert "senza segnale" in result.history[0]["issues"][0]["evidence"]
 
 
@@ -262,8 +264,25 @@ def test_not_converged_before_the_model_stage_still_produces_a_report(run):
     stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True)] * 5})
     result = go(run, stub)
     assert result.status == "not_converged" and "modeler" not in stub.calls
-    assert stub.calls == ["planner", "data_engineer", "data_engineer", "data_engineer", "reporter"]
+    assert stub.calls == ["planner", "data_engineer", "data_engineer", "reporter"]
     assert (run.artifacts_dir / "report.html").is_file()
+
+
+def test_different_blockers_each_time_still_get_all_the_iterations(run):
+    leaky = lambda r: write_prepare(r, leaky=True)  # noqa: E731
+    duplicated = lambda r: write_prepare(r, duplicate_rows=True)  # noqa: E731
+    stub = Stub({"data_engineer": [leaky, duplicated, leaky, duplicated]})
+    result = go(run, stub)
+    assert result.status == "not_converged" and result.iterations == MAX_ITERATIONS
+    assert stub.calls.count("data_engineer") == MAX_ITERATIONS
+    assert load_state(run)["stop_reason"] == "max_iterations"
+
+
+def test_a_blocker_fixed_after_one_send_back_is_not_a_stall(run):
+    stub = Stub({"modeler": [lambda r: write_model(r, weak=True), write_model]})
+    result = go(run, stub)
+    assert result.status == "approved" and result.iterations == 1
+    assert "stop_reason" not in load_state(run)
 
 
 # --- fallimenti non correggibili ------------------------------------------------------------
