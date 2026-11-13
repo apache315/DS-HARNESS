@@ -171,7 +171,8 @@ contesto sufficiente, sandbox disponibile. Durante un benchmark un errore di inf
 - **Esiti separati.** Ogni run è `valido`, `fallimento dell'agente` o `errore di infrastruttura`. Solo i primi due
   entrano nei tassi.
 - **Numeri onesti.** Ogni tasso è riportato con il numero di run e un intervallo. Con 5 ripetizioni il criterio
-  "almeno 4 su 5" è una soglia operativa, non una prova: per affermazioni da tesi servono almeno 20 ripetizioni.
+  "almeno 4 su 5" è una soglia operativa, non una prova. Il progetto è uno strumento (2026-11-13): le misure servono a
+  decidere, con il campione minimo che basta; ripetizioni indipendenti da varianti dei dataset con seed diversi.
 - **Dataset.** I 5 attuali, più quelli del piano originale in M4 (leakage temporale, mancanti non casuali, classi al 2%,
   correlazione spuria) e uno nuovo: istruzioni malevole dentro le celle del dataset.
 - **Più di un modello.** Il benchmark va eseguito su almeno due modelli locali, per verificare davvero che il
@@ -187,20 +188,20 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 - [x] **M0 · Pipeline manuale.** Fatta.
 - [x] **M1 · Loop con un agente.** Fatta.
 - [x] **M2 · Sandbox.** Fatta secondo il criterio del piano originale, che però era insufficiente.
-- [ ] **M2.1 · Sandbox e tool robusti** (1-2 sessioni)
+- [x] **M2.1 · Sandbox e tool robusti** (1-2 sessioni)
 
   Gli otto controlli della tabella in sezione 5.
 
   Criterio: `tests/test_security.py` contiene tutti gli attacchi provati e passano tutti; nessun test esistente
   regredisce; un run reale completa ancora.
-- [ ] **M2.2 · Benchmark affidabile** (1-2 sessioni)
+- [x] **M2.2 · Benchmark affidabile** (1-2 sessioni)
 
   Controlli preliminari, esiti separati, `leakage_checks` strutturato, controllo di leakage sulle categoriche,
   `run.json`, `make check` e `make bench`, `docs/decisions.md`.
 
   Criterio: 25 run su 25 classificati correttamente; `leak_numeric` e `duplicates` rilevati in almeno 4 run su 5;
   falsi allarmi su `clean` in al più 1 run su 5; tabella rigenerabile con un comando; eseguito su due modelli.
-- [ ] **M3 · Pipeline lineare** (3-4 sessioni)
+- [x] **M3 · Pipeline lineare** (3-4 sessioni)
 
   Planner, Data Engineer con `clean.parquet`, Modeler, Reporter. Orchestratore con `state.json` e ripresa. Retry
   sugli output non validi. Budget di contesto con riassunto dei risultati vecchi. `checks.py` con le verifiche di
@@ -208,26 +209,48 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 
   Criterio: `report.html` su `credit-g` con baseline e con AUC di test dentro l'intervallo del notebook M0
   (0.753-0.862); un run interrotto a metà riprende senza rifare le fasi completate.
-- [ ] **M4 · Verifica ed Evaluator** (2-3 sessioni)
+- [x] **M4 · Verifica ed Evaluator** (2-3 sessioni)
 
   Tutte le verifiche deterministiche, Evaluator con contesto pulito, ciclo di ritorno, dataset aggiuntivi.
 
   Criterio: leakage piantato trovato in almeno 4 run su 5; nessun modello dichiarato utile su `no_signal`; falsi
   allarmi su `clean` in al più 1 run su 5; ogni `blocker` cita un file esistente.
-- [ ] **M5 · Memoria ed efficienza** (2 sessioni)
+- [x] **M5 · Memoria ed efficienza** (2 sessioni; chiusa il 2026-11-13 con una riserva, vedi REPORT)
 
   `lessons.md`, prefissi di prompt stabili per sfruttare la cache del server locale, tool in parallelo, modello
-  per agente. Ogni ottimizzazione si misura su `events.jsonl` prima e dopo.
+  per agente. Ogni ottimizzazione si misura su `events.jsonl` prima e dopo. Misurato (2026-11-13): la cache dei
+  prefissi la usa già il server; tool in parallelo e modello per agente non hanno nulla da guadagnare oggi
+  (`docs/decisions.md`).
 
-  Criterio: una lezione scritta in un run viene applicata nel successivo; token e tempo medi per run scendono
-  senza peggiorare i tassi del benchmark.
-- [ ] **M6 · Esperimenti** (aperta)
+  Criterio (rivisto il 2026-11-13): una lezione scritta in un run viene applicata nel successivo; token e iterazioni
+  medi per run non salgono e scendono dove la lezione si applica, senza peggiorare i tassi del benchmark. Il tempo
+  si riporta ma non decide: su questa macchina varia del 14% tra due batch nelle stesse condizioni.
+- [ ] **M6 · Affidabilità** (2-3 sessioni)
 
-  Con e senza Evaluator, con e senza verifiche deterministiche, tra modelli locali, AutoML come riferimento.
+  `quality_report.json` prodotto da uno script, con una verifica che le colonne citate esistano; arresto anticipato
+  quando lo stesso blocker non correggibile si ripete; limite di tempo per agente; decisione sull'Evaluator con
+  un confronto con e senza Evaluator su un benchmark esteso con due difetti che il codice non trova (preprocessing
+  addestrato su tutti i dati prima dello split, conclusione del report non sostenuta dai numeri), 5 run per caso su
+  varianti dei dataset con seed diversi, da eseguire di notte.
 
-  Criterio: una tabella di risultati rigenerabile con un solo comando, con almeno 20 ripetizioni per cella.
+  Criterio: i benchmark esistenti non peggiorano; `no_signal` termina con un'iterazione in meno; l'Evaluator resta,
+  diventa facoltativo o si toglie in base al confronto, con la decisione registrata.
+- [ ] **M7 · Generalità** (2 sessioni)
 
-Totale stimato da M2.1 a M5: 9-13 sessioni.
+  Due dataset reali di un altro dominio, almeno uno con un problema diverso dalla classificazione binaria (più classi
+  o regressione): contratti, verifiche e report adattati dove servono.
+
+  Criterio: pipeline completa su entrambi con risultati sensati rispetto a una baseline e a un riferimento fatto a
+  mano, senza modifiche specifiche al dataset.
+- [ ] **M8 · Usabilità** (1-2 sessioni)
+
+  README e guida d'uso, output della CLI leggibile, messaggi d'errore utili; secondo modello come prova di
+  robustezza se è caricabile in Studio.
+
+  Criterio: una persona che non ha seguito il progetto esegue un'analisi su un proprio CSV seguendo solo il README.
+
+Tolti il 2026-11-13 (il progetto non è una tesi): 20 ripetizioni per cella, AutoML come riferimento, confronto tra
+modelli come esperimento.
 
 ## 9. Rischi
 
@@ -252,5 +275,5 @@ Totale stimato da M2.1 a M5: 9-13 sessioni.
 4. **Budget.** Proposta: token e secondi per run al posto degli euro, che con un modello locale non hanno senso.
 5. **DATAGEN.** Il piano originale chiedeva di leggerlo prima del codice; non è stato fatto. Proposta: toglierlo dal piano,
    oppure dedicargli un'ora prima di M3 per confrontare la gestione dello stato.
-6. **Tesi.** Se sì, la domanda di ricerca va fissata prima di M4. Una candidata coerente con i dati raccolti:
+6. **Tesi.** Decisa il 2026-11-13: no, il progetto resta uno strumento. Testo originale della proposta: se sì, la domanda di ricerca va fissata prima di M4. Una candidata coerente con i dati raccolti:
    "le verifiche deterministiche permettono a un modello locale piccolo di fare da Evaluator affidabile?"

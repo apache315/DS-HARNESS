@@ -68,6 +68,26 @@ def test_leakage_found_and_removed(tmp_path):
     assert s.declared_useful and not s.false_alarm and s.iterations == 1
 
 
+def write_input(tmp_path, columns):
+    (tmp_path / "input").mkdir(exist_ok=True)
+    (tmp_path / "input" / "data.csv").write_text(
+        ",".join(columns) + "\n" + ",".join("1" * len(columns))
+    )
+
+
+def test_only_columns_that_were_not_planted_count_as_dropped_by_mistake(tmp_path):
+    write_input(tmp_path, ["age", "duration", "repaid_fraction", "class"])
+    write_clean(tmp_path, ["age", "class", "split"])
+    s = score_pipeline(tmp_path, LEAK_EXPECTED, result())
+    assert s.dropped_unplanted == ["duration"] and s.leakage_remaining == []
+
+
+def test_nothing_dropped_when_every_input_column_is_kept(tmp_path):
+    write_input(tmp_path, ["age", "class"])
+    write_clean(tmp_path, ["age", "class", "split"])
+    assert score_pipeline(tmp_path, CLEAN_EXPECTED, result()).dropped_unplanted == []
+
+
 def test_leakage_flagged_but_still_present_is_not_removed(tmp_path):
     write_clean(tmp_path, ["age", "repaid_fraction"])
     s = score_pipeline(

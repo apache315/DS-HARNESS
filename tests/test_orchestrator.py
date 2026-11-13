@@ -491,3 +491,12 @@ def test_a_run_that_does_not_converge_teaches_nothing(run, tmp_path):
     stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True)] * 5})
     assert go(run, stub, lessons=store).status == "not_converged"
     assert not store.path.exists()
+
+
+def test_a_stage_done_twice_reports_the_cost_of_both_attempts(run):
+    stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True), write_prepare]})
+    result = go(run, stub)
+    prepare = result.stages["prepare"]
+    assert prepare.attempts == 2
+    assert prepare.input_tokens == 200 and prepare.output_tokens == 20 and prepare.steps == 4
+    assert result.stages["model"].input_tokens == 100  # una volta sola

@@ -12,8 +12,8 @@ Reporter) lungo il ciclo CRISP-DM, coordinati da una macchina a stati determinis
 Dato un dataset tabellare e una domanda produce un'analisi riproducibile (script, modelli, metriche, report)
 e una revisione critica indipendente che dice se il risultato è affidabile.
 Vincoli: model agnostic, esecuzione locale, dati di input in sola lettura, codice generato eseguito in sandbox.
-Usi: strumento riutilizzabile per analisi tabellari, costruito capendo ogni parte del loop; base sperimentale
-per un'eventuale tesi magistrale.
+Uso: strumento riutilizzabile per analisi tabellari, costruito capendo ogni parte del loop. Non è una tesi
+(decisione del 2026-11-13): le misure servono a decidere sullo strumento, non a pubblicare.
 
 ## Principi di design (dal piano, sezione Architettura)
 
@@ -67,7 +67,7 @@ uv run python cli.py run --data X.csv --goal "Prevedi ... Metrica ROC-AUC, sogli
 uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
 make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~65 min, 20 run)
-uv run python -m benchmarks.run_pipeline_benchmark --datasets leak_numeric clean --repeats 2 --lessons memory/bench_lessons.md   # con lezioni apprese
+uv run python -m benchmarks.run_pipeline_benchmark --datasets leak_numeric clean --repeats 2 --lessons benchmarks/results/bench_lessons.md   # con lezioni apprese
 uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di M5: token e tempo giù, tassi non peggiori
 uv run python cli.py run --data X.csv --goal "..." --no-lessons   # senza leggere né scrivere memory/lessons.md
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
@@ -86,7 +86,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M5 · Memoria, costi, efficienza (in corso: codice fatto, misure con Gemma da fare).** M4 chiusa il 2026-11-12 (tag `m4`, vedi sotto). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
+**Milestone corrente: M6 · Affidabilità (da iniziare).** M5 chiusa il 2026-11-13 con una riserva (tag `m5`, vedi sotto). M4 chiusa il 2026-11-12 (tag `m4`). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
 riserva (tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
@@ -140,5 +140,16 @@ controlli deterministici, nessuno dall'Evaluator, quindi il suo contributo non �
 blocker, che il Modeler non può correggere: iterazioni sprecate, non errore; (4) temperatura 0 e seed fisso, ripetizioni non
 indipendenti; un solo modello.
 
-Prossimi passi: M5 (memoria `lessons.md`, riepilogo costi, misure su `events.jsonl`); in parallelo secondo modello,
-ripetizioni indipendenti e quality_report.json da portare a script.
+M5 (330 test): lezioni apprese (`harness/memory.py`, scritte dal codice solo da run approvati dopo un rimando, mai
+all'Evaluator), `--no-lessons` e `--lessons`, `benchmarks/compare_batches.py`; durata, step e token di una fase sono ora totali
+su tutti i tentativi (prima i rimandi non venivano contati); il benchmark conta le colonne tolte a torto. Misure con Gemma
+(6 run per batch, `leak_categorical`, `leak_numeric`, `clean`): token medi per run 152,7k -> 135,8k (-11%), iterazioni
+0,7 -> 0,2, tempo 243 -> 203 s (indicativo); leakage tolto 2/2 ovunque, nessuna colonna tolta a torto; su `clean` la lezione
+costa +6% di token. Riserva: su `clean` un run su 2 fallito per `max_steps` dell'Evaluator (lo stesso difetto di M4, che
+non riceve lezioni). Cache dei prefissi già usata dal server; tool in parallelo e modello per agente senza guadagno oggi.
+Errore trovato dal benchmark: un paragrafo aggiunto al prompt del Data Engineer faceva fallire `leak_numeric` 2 su 2;
+ritirato. Ogni modifica a un prompt va seguita da un benchmark.
+
+Prossimi passi (roadmap rivista il 2026-11-13, sezione 8 del piano): M6 affidabilità
+(`quality_report.json` da script, arresto anticipato, limite di tempo per agente, decisione sull'Evaluator); M7 generalità
+(dataset reali di altri domini e tipi di problema); M8 usabilità. Il progetto è uno strumento, non una tesi.

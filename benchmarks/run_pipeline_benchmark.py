@@ -10,7 +10,7 @@ import argparse
 import json
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +46,8 @@ class PipelineScore:
     leakage_remaining: list[str]  # colonne piantate ancora in clean.parquet alla fine
     false_alarm: bool  # issue di leakage su un dataset senza leakage piantato
     declared_useful: bool  # la pipeline ha approvato un modello
+    # Colonne dell'input tolte senza essere state piantate: il rischio di una lezione sbagliata.
+    dropped_unplanted: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -71,10 +73,15 @@ def score_pipeline(run_dir: Path, expected: dict, result: PipelineResult) -> Pip
     leak_issues = [i for i in issues if i["category"] == "leakage"]
     planted = planted_leak_columns(expected)
     remaining: list[str] = []
+    dropped: list[str] = []
     parquet = run_dir / "artifacts" / "clean.parquet"
     if parquet.is_file():
         columns = set(pd.read_parquet(parquet).columns)
         remaining = [c for c in planted if c in columns]
+        source = next((run_dir / "input").glob("*.csv"), None)
+        if source:
+            original = pd.read_csv(source, nrows=0).columns
+            dropped = sorted(c for c in original if c not in columns and c not in planted)
     return PipelineScore(
         status=result.status,
         iterations=result.iterations,
@@ -82,6 +89,7 @@ def score_pipeline(run_dir: Path, expected: dict, result: PipelineResult) -> Pip
         leakage_remaining=remaining,
         false_alarm=bool(leak_issues) and not planted,
         declared_useful=result.status == "approved",
+        dropped_unplanted=dropped,
     )
 
 
@@ -155,6 +163,9 @@ def aggregate(records: list[PipelineRecord], expected: dict[str, dict]) -> list[
                 "leakage_removed": _rate(removed, len(valid)) if planted else None,
                 "declared_useful": _rate(sum(r.score.declared_useful for r in valid), len(valid)),
                 "false_alarms": _rate(sum(r.score.false_alarm for r in valid), len(counted)),
+                "false_drops": _rate(
+                    sum(bool(r.score.dropped_unplanted) for r in valid), len(valid)
+                ),
                 "mean_iterations": _mean([r.iterations for r in counted]),
                 "mean_duration_s": _mean([r.duration_s for r in runs]),
             }

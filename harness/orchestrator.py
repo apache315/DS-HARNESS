@@ -286,13 +286,16 @@ def run_pipeline(
             )
         else:
             status, reason = "done", None
-        attempts = (record["attempts"] + 1) if record else 1
+        # Durata, step e token sono totali su tutti i tentativi: un rimando costa e deve risultare.
+        prev = record or {}
         state["stages"][stage.name] = asdict(
             StageRecord(
                 status=status, agent_status=result.status, reason=reason,
-                duration_s=round(time.monotonic() - started, 1), steps=result.steps,
-                input_tokens=result.usage.input_tokens, output_tokens=result.usage.output_tokens,
-                checks=[asdict(c) for c in checks], attempts=attempts,
+                duration_s=round(prev.get("duration_s", 0.0) + time.monotonic() - started, 1),
+                steps=prev.get("steps", 0) + result.steps,
+                input_tokens=prev.get("input_tokens", 0) + result.usage.input_tokens,
+                output_tokens=prev.get("output_tokens", 0) + result.usage.output_tokens,
+                checks=[asdict(c) for c in checks], attempts=prev.get("attempts", 0) + 1,
             )
         )  # fmt: skip
         run.log("stage_end", stage=stage.name, status=status, reason=reason)

@@ -44,7 +44,8 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 | M2.2 · benchmark affidabile | Fatta, con una riserva | Benchmark Gemma, 25 run in 30 min: `leak_numeric` 5/5, `duplicates` 5/5, `leak_categorical` 5/5, falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserva: manca il secondo modello; le ripetizioni non sono indipendenti |
 | M3 · pipeline lineare | Fatta | Run reale con Gemma su credit-g: 4 fasi in ~2,5 min, AUC test 0.790 (M0: 0.809, intervallo 0.753-0.862), 18 verifiche superate; ripresa verificata con `kill -9` |
 | M4 · verifica ed Evaluator | Fatta, con riserve | Benchmark della pipeline con Gemma, 20 run in 64 min: leakage trovato `leak_numeric` 4/5 e `leak_categorical` 5/5, `no_signal` mai approvato (5/5 `not_converged`), falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserve: tutti i blocker vengono dai controlli deterministici, nessuno dall'Evaluator; 1 run su 5 su `clean` fallito per `max_steps` dell'Evaluator |
-| M5-M6 | Da fare | Memoria e costi, esperimenti |
+| M5 · memoria ed efficienza | Fatta, con una riserva | Lezioni apprese: token per run -11% (152,7k -> 135,8k), iterazioni 0,7 -> 0,2, leakage sempre tolto, nessuna colonna tolta a torto; +6% di token su `clean`. Riserva: un fallimento dell'Evaluator su `clean` (`max_steps`, già visto in M4). Cache dei prefissi già attiva sul server |
+| M6-M8 | Da fare | Affidabilità, generalità, usabilità |
 
 ## Cosa è stato costruito
 
@@ -105,18 +106,19 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 
 ## Direzione
 
-1. **Fatto: benchmark affidabile** (M2.2). Da fare: secondo modello e ripetizioni indipendenti (varianti dei dataset).
-2. **M3**: Planner, Data Engineer (con `clean.parquet` e colonna `split`), Modeler, Reporter; schemi `Brief` e
-   `Metrics`; orchestratore con checkpoint; confronto con i numeri del notebook M0 (AUC attesa 0.77-0.81).
-3. **M4**: Evaluator e ciclo di ritorno (max 3 iterazioni). Criterio: trova il leakage in almeno 4 run su 5 e non
-   inventa un modello sul dataset senza segnale.
-4. **M5-M6**: memoria, costi, compattazione del contesto; poi confronti con e senza Evaluator, tra modelli locali diversi,
-   AutoML come riferimento.
+Il progetto è uno strumento, non una tesi (2026-11-13). Roadmap rivista e approvata lo stesso giorno (sezione 8 del
+piano):
+
+1. **M5 · Memoria ed efficienza**: fatta il 2026-11-13, con una riserva sull'Evaluator.
+2. **M6 · Affidabilità**: `quality_report.json` da script, arresto anticipato sui blocker che si ripetono, limite di tempo
+   per agente, decisione sull'Evaluator con difetti che il codice non trova.
+3. **M7 · Generalità**: due dataset reali di un altro dominio, almeno uno non di classificazione binaria.
+4. **M8 · Usabilità**: README e guida, output leggibile; secondo modello come prova di robustezza.
 
 ## Decisioni ancora aperte
 
 - Modelli per agente e budget massimo per run in euro.
-- Se il progetto diventa tesi (la domanda di ricerca va fissata prima di M4).
+- ~~Se il progetto diventa tesi~~: deciso il 2026-11-13, resta uno strumento. La roadmap dopo M5 va rivista di conseguenza.
 - Se l'Evaluator può essere un modello locale piccolo o richiede un modello più forte: in M4 non si è potuto dire, perché
   nel benchmark i difetti li hanno trovati i controlli nel codice e l'Evaluator non ha sollevato issue proprie; lo
   stabilisce l'esperimento con e senza Evaluator di M6.
