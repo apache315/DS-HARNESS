@@ -96,41 +96,9 @@ class PolicyClient:
 
     def data_engineer(self, step, messages, blocks, csv):
         drop = self.columns_to_drop(messages)
-        if step == 4:
-            profile, prep = last_json(messages, 0), last_json(messages, 1)
-            transformations = [
-                {
-                    "description": "Split stratificato",
-                    "reason": "test indipendente",
-                    "script": "scripts/prepara.py",
-                }
-            ] + [
-                {
-                    "description": f"Rimossa la colonna {c}: leakage",
-                    "reason": "contiene quasi il target",
-                    "script": "scripts/prepara.py",
-                }
-                for c in drop
-            ]
-            report = {
-                "schema_version": 1,
-                "rows_in": profile["rows_in"],
-                "rows_out": prep["rows_out"],
-                "missing_by_column": profile["missing_by_column"],
-                "duplicates_found": profile["duplicates_found"],
-                "duplicates_removed": 0,
-                "transformations": transformations,
-                "leakage_checks": profile["leakage_checks"],
-                "split": prep["split"],
-            }
-            return call(
-                "write_file", 4, path="artifacts/quality_report.json", content=json.dumps(report)
-            )
         prepara = csv(blocks[1])
-        if drop:  # il lavoro rifatto dopo una segnalazione: toglie le colonne indicate
-            prepara = prepara.replace(
-                ".drop_duplicates()", f".drop_duplicates().drop(columns={drop!r})"
-            )
+        if drop:  # il lavoro rifatto dopo una segnalazione: le colonne indicate vanno in `drop`
+            prepara = prepara.replace("drop = []", f"drop = {drop!r}")
         actions = [
             call("write_file", 0, path="scripts/profilo.py", content=csv(blocks[0])),
             call("run_python", 1, path="scripts/profilo.py"),

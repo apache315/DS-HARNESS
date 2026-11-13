@@ -24,7 +24,7 @@ MAX_READ_FILE_BYTES = 50 * 1024 * 1024  # oltre, read_file rifiuta: servono quer
 MAX_WRITE_CHARS = 1_000_000
 MAX_QUERY_CHARS = 10_000
 # Artefatti numerici o binari: li produce uno script eseguito, mai il modello con write_file.
-SCRIPT_ONLY_ARTIFACTS = {"metrics.json", "clean.parquet"}
+SCRIPT_ONLY_ARTIFACTS = {"metrics.json", "clean.parquet", "quality_report.json"}
 # Scritto solo dall'harness: decide se una fase è superata.
 HARNESS_ARTIFACTS = {"checks.json"}
 QUERY_TIMEOUT_S = 20.0

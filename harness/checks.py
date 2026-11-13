@@ -118,6 +118,46 @@ def check_scripts(run: Run) -> list[CheckResult]:
     return out
 
 
+def check_report_columns(run: Run) -> list[CheckResult]:
+    """Le colonne citate nel rapporto esistono nell'input; ogni colonna tolta è dichiarata."""
+    report = _load(run, "quality_report.json", QualityReport)
+    source = next(iter(sorted(run.input_dir.glob("*.csv"))), None)
+    if report is None or source is None:
+        return []
+    f = "quality_report.json"
+    header = list(pd.read_csv(source, nrows=0).columns)
+    unknown = sorted({c.column for c in report.leakage_checks} - set(header))
+    out = [
+        CheckResult(
+            "colonne del rapporto presenti nell'input",
+            "blocker",
+            not unknown,
+            f"colonne che non esistono nel dataset: {', '.join(unknown)}" if unknown else "ok",
+            f,
+        )
+    ]
+    parquet = run.artifacts_dir / "clean.parquet"
+    if parquet.is_file():
+        try:
+            kept = set(pd.read_parquet(parquet).columns)
+        except (OSError, ValueError):
+            return out  # lo segnala check_split
+        removed = [c for c in header if c not in kept]
+        undeclared = [
+            c for c in removed if not any(c in t.description for t in report.transformations)
+        ]
+        out.append(
+            CheckResult(
+                "colonne tolte dichiarate nel rapporto",
+                "blocker",
+                not undeclared,
+                f"tolte senza dichiararlo: {', '.join(undeclared)}" if undeclared else "ok",
+                f,
+            )
+        )
+    return out
+
+
 def check_split(run: Run) -> list[CheckResult]:
     path = run.artifacts_dir / "clean.parquet"
     report = _load(run, "quality_report.json", QualityReport)
@@ -477,7 +517,7 @@ def check_review(run: Run) -> list[CheckResult]:
 
 STAGE_CHECKS = {
     "plan": [check_brief],
-    "prepare": [check_scripts, check_split, check_leakage_screen],
+    "prepare": [check_scripts, check_report_columns, check_split, check_leakage_screen],
     "model": [check_metrics, check_usefulness],
     "evaluate": [check_review],
     "report": [check_narrative, check_report],

@@ -242,10 +242,14 @@ def test_criteria_follow_the_m22_thresholds(variants):
 
 
 def canned_agent(rep: QualityReport):
-    write = tool_call(
-        "write_file", path="artifacts/quality_report.json", content=rep.model_dump_json()
+    """Un agente registrato che fa scrivere il rapporto a uno script, come il Data Engineer vero."""
+    script = (
+        "from pathlib import Path\n"
+        f"Path('artifacts/quality_report.json').write_text({rep.model_dump_json()!r})\n"
     )
-    return ReplayClient([reply(calls=(write,)), reply("fatto")])
+    write = tool_call("write_file", path="scripts/profilo.py", content=script)
+    run = tool_call("run_python", path="scripts/profilo.py")
+    return ReplayClient([reply(calls=(write,)), reply(calls=(run,)), reply("fatto")])
 
 
 def bench_args(tmp_path, *extra):

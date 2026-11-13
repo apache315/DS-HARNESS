@@ -1,79 +1,79 @@
 [
- {
-  "message": {
-   "role": "assistant",
-   "text": "",
-   "tool_calls": [
-    {
-     "id": "toolu_1",
-     "name": "list_files",
-     "args": {
-      "path": "input"
-     }
-    }
-   ]
+  {
+    "message": {
+      "role": "assistant",
+      "text": "",
+      "tool_calls": [
+        {
+          "id": "toolu_1",
+          "name": "list_files",
+          "args": {
+            "path": "input"
+          }
+        }
+      ]
+    },
+    "usage": {
+      "input_tokens": 200,
+      "output_tokens": 40
+    },
+    "stop_reason": "tool_use",
+    "model": "recorded-model-1"
   },
-  "usage": {
-   "input_tokens": 200,
-   "output_tokens": 40
+  {
+    "message": {
+      "role": "assistant",
+      "text": "",
+      "tool_calls": [
+        {
+          "id": "toolu_2",
+          "name": "write_file",
+          "args": {
+            "path": "scripts/profilo.py",
+            "content": "import json\nimport pandas as pd\n\ndf = pd.read_csv(\"input/sample.csv\")\nreport = {\"schema_version\": 1, \"rows_in\": len(df), \"rows_out\": len(df),\n          \"missing_by_column\": {c: int(n) for c, n in df.isna().sum().items() if n},\n          \"duplicates_found\": int(df.duplicated().sum()), \"duplicates_removed\": 0,\n          \"transformations\": [], \"leakage_checks\": []}\njson.dump(report, open(\"artifacts/quality_report.json\", \"w\"))\nprint(json.dumps(report))\n"
+          }
+        }
+      ]
+    },
+    "usage": {
+      "input_tokens": 320,
+      "output_tokens": 40
+    },
+    "stop_reason": "tool_use",
+    "model": "recorded-model-1"
   },
-  "stop_reason": "tool_use",
-  "model": "recorded-model-1"
- },
- {
-  "message": {
-   "role": "assistant",
-   "text": "",
-   "tool_calls": [
-    {
-     "id": "toolu_2",
-     "name": "read_file",
-     "args": {
-      "path": "input/sample.csv"
-     }
-    }
-   ]
+  {
+    "message": {
+      "role": "assistant",
+      "text": "",
+      "tool_calls": [
+        {
+          "id": "toolu_3",
+          "name": "run_python",
+          "args": {
+            "path": "scripts/profilo.py"
+          }
+        }
+      ]
+    },
+    "usage": {
+      "input_tokens": 900,
+      "output_tokens": 150
+    },
+    "stop_reason": "tool_use",
+    "model": "recorded-model-1"
   },
-  "usage": {
-   "input_tokens": 320,
-   "output_tokens": 40
-  },
-  "stop_reason": "tool_use",
-  "model": "recorded-model-1"
- },
- {
-  "message": {
-   "role": "assistant",
-   "text": "",
-   "tool_calls": [
-    {
-     "id": "toolu_3",
-     "name": "write_file",
-     "args": {
-      "path": "artifacts/quality_report.json",
-      "content": "{\"rows_in\": 8, \"rows_out\": 8, \"missing_by_column\": {\"income\": 2}, \"duplicates_removed\": 0, \"transformations\": [{\"description\": \"nessuna trasformazione applicata\", \"reason\": \"dataset piccolo, solo diagnosi in M1\", \"script\": \"scripts/profilo.py\"}], \"leakage_checks\": [{\"column\": \"age\", \"method\": \"single_feature_auc\", \"value\": 0.55, \"suspect\": false}], \"duplicates_found\": 0}"
-     }
-    }
-   ]
-  },
-  "usage": {
-   "input_tokens": 900,
-   "output_tokens": 150
-  },
-  "stop_reason": "tool_use",
-  "model": "recorded-model-1"
- },
- {
-  "message": {
-   "role": "assistant",
-   "text": "Rapporto qualità scritto in artifacts/quality_report.json.",
-   "tool_calls": []
-  },
-  "usage": {
-   "input_tokens": 1100,
-   "output_tokens": 20
-  },
-  "stop_reason": "end_turn",
-  "model": "recorded-model-1"
- }
+  {
+    "message": {
+      "role": "assistant",
+      "text": "Rapporto qualità scritto da scripts/profilo.py.",
+      "tool_calls": []
+    },
+    "usage": {
+      "input_tokens": 1100,
+      "output_tokens": 20
+    },
+    "stop_reason": "end_turn",
+    "model": "recorded-model-1"
+  }
 ]

@@ -12,6 +12,7 @@ from harness.checks import (
     check_metrics,
     check_narrative,
     check_report,
+    check_report_columns,
     check_review,
     check_scripts,
     check_split,
@@ -95,8 +96,16 @@ def frame(n=200, pos=0.3, test_share=0.3):
     return pd.DataFrame({"x": rng.normal(size=n), "y": y, "split": split})
 
 
-def put_parquet(run, df):
+def put_parquet(run, df, keep_input=False):
     df.to_parquet(run.artifacts_dir / "clean.parquet")
+    if not keep_input:  # dati sintetici: l'input diventa coerente con ciò che è stato preparato
+        put_input(run, df.drop(columns="split", errors="ignore"))
+
+
+def put_input(run, df):
+    source = next(run.input_dir.glob("*.csv"))
+    source.chmod(0o644)
+    df.to_csv(source, index=False)
 
 
 # --- brief ----------------------------------------------------------------------------------
@@ -438,3 +447,52 @@ def test_narrative_numbers_quoted_by_the_harness_in_state_json_are_accepted(run)
     assert not narrative_check(run, "Un valore di 0.777 che nessuno ha calcolato, scritto qui.").ok
     # Un numero respinto nella fase report non diventa ammesso per essere stato citato lì.
     assert not narrative_check(run, "Il valore 0.999 è stato già respinto una volta, riprovo.").ok
+
+
+# --- colonne del rapporto ---------------------------------------------------------------------
+
+
+def test_report_columns_must_exist_in_the_input(run):
+    put_input(run, frame().drop(columns="split"))
+    report = quality()
+    report["leakage_checks"] = [
+        {"column": "x", "method": "single_feature_auc", "value": 0.5, "suspect": False},
+        {"column": "loan_duration", "method": "single_feature_auc", "value": 0.97, "suspect": True},
+    ]
+    put(run, "quality_report.json", report)
+    (r,) = check_report_columns(run)
+    assert not r.ok and r.severity == "blocker" and "loan_duration" in r.detail
+    assert "x," not in r.detail
+
+
+def test_a_column_dropped_without_saying_so_is_a_blocker(run):
+    put_input(run, leaky_frame("numeric").drop(columns="split"))
+    put_parquet(run, frame(), keep_input=True)
+    put(run, "quality_report.json", quality())
+    results = by_name(check_report_columns(run))
+    dropped = results["colonne tolte dichiarate nel rapporto"]
+    assert not dropped.ok and "repaid" in dropped.detail
+
+
+def test_a_declared_drop_passes(run):
+    put_input(run, leaky_frame("numeric").drop(columns="split"))
+    put_parquet(run, frame(), keep_input=True)
+    report = quality()
+    report["transformations"] = [
+        {"description": "Rimossa la colonna repaid: leakage (0.99)", "reason": "r", "script": "s"}
+    ]
+    put(run, "quality_report.json", report)
+    assert all(r.ok for r in check_report_columns(run))
+
+
+def test_report_columns_check_runs_in_the_prepare_stage(run):
+    put_input(run, frame().drop(columns="split"))
+    report = quality()
+    report["leakage_checks"] = [
+        {"column": "fantasma", "method": "cramers_v", "value": 0.1, "suspect": False}
+    ]
+    put(run, "quality_report.json", report)
+    put_parquet(run, frame(), keep_input=True)
+    names = {r.name: r for r in run_checks(run, "prepare")}
+    assert not names["colonne del rapporto presenti nell'input"].ok
+    assert names["colonne del rapporto presenti nell'input"].send_back_to == "data_engineer"

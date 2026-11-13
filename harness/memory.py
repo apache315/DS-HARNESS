@@ -34,9 +34,8 @@ GUIDANCE: dict[str, tuple[str, str]] = {
     "leakage": (
         "data_engineer",
         "In un run precedente il controllo ha rimandato indietro il lavoro perché clean.parquet "
-        "conteneva una colonna con quasi il target. Applica subito la correzione: togli da "
-        "clean.parquet le colonne con `suspect: true` nel tuo profilo e descrivile in "
-        "`transformations`.",
+        "conteneva una colonna con quasi il target. Applica subito la correzione: metti nella "
+        "lista `drop` di scripts/prepara.py le colonne con `suspect: true` nel tuo profilo.",
     ),
 }
 
