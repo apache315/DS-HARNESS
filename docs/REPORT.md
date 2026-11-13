@@ -21,6 +21,7 @@ Il piano attuale è [PLAN.md](PLAN.md); l'originale è in [PLAN_v1.md](PLAN_v1.m
 | Contesto | Compattazione in M5 come ottimizzazione | Budget di contesto per agente da M3, come requisito | Un run è fallito per 5021 token di ragionamento in 8192 di contesto |
 | Contratti | Campi di testo libero | Campi strutturati, `schema_version`, provenienza dei numeri | Il punteggio del benchmark oggi è per corrispondenza di stringhe |
 | Affidabilità | Non trattata | Errori di infrastruttura distinti da errori dell'agente, controlli preliminari | 22 run su 25 del benchmark falliti perché il server ha scaricato il modello |
+| Lezioni apprese (M5) | Le scrive l'Evaluator in `lessons.md` | Le scrive il codice, solo da problemi trovati dai controlli e risolti in un run approvato, con testo fisso per categoria | Gemma come Evaluator non ha sollevato issue proprie nel benchmark di M4; un file che entra nei prompt successivi non deve portare testo libero di un modello |
 | Processo | Milestone con un criterio | Definition of Done, branch per milestone, registro delle decisioni, manifest del run | Decisioni oggi sparse tra CLAUDE.md e chat; git introdotto solo dopo M2 |
 
 Restano invariati: i cinque agenti, l'orchestratore deterministico, la comunicazione tramite artefatti su

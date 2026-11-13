@@ -20,6 +20,7 @@ import pandas as pd
 from benchmarks.run_benchmark import _fmt, _rate
 from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import load_prices
+from harness.memory import LessonStore
 from harness.models import ModelClient
 from harness.orchestrator import PIPELINE, PipelineResult, run_pipeline
 from harness.preflight import Check, failed, format_checks
@@ -97,6 +98,7 @@ def run_one(
     server: dict | None,
     infra_down: Callable[[], bool],
     pipeline_runner: Callable[..., PipelineResult] = run_pipeline,
+    lessons: LessonStore | None = None,
 ) -> PipelineRecord:
     run = Run.create(csv, base=runs_dir, run_id=f"{batch_id}-{dataset}-{repeat}")
     describe = getattr(client, "describe", None)
@@ -107,7 +109,8 @@ def run_one(
     )
     started = time.monotonic()
     prices = load_prices(Path("prices.toml"))
-    result = pipeline_runner(run, GOAL, client, specs, default_registry(), prices)
+    extra = {"lessons": lessons} if lessons else {}
+    result = pipeline_runner(run, GOAL, client, specs, default_registry(), prices, **extra)
     stages = result.stages.values()
     score = score_pipeline(run.root, expected, result) if result.status != "failed" else None
     outcome = "valid" if score else ("infra_error" if infra_down() else "agent_failure")
@@ -216,6 +219,11 @@ def main(
     p.add_argument("--expected-dir", type=Path, default=ROOT / "expected")
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     p.add_argument("--out-dir", type=Path, default=ROOT / "results")
+    p.add_argument(
+        "--lessons",
+        type=Path,
+        help="file di lezioni letto e aggiornato durante il batch (default: spento)",
+    )
     args = p.parse_args(argv)
 
     available = {
@@ -241,6 +249,7 @@ def main(
 
     server = describe_server(models[0])
     batch_id = f"pbench-{datetime.now():%Y%m%d-%H%M%S}"
+    lessons = LessonStore(args.lessons) if args.lessons else None
     records: list[PipelineRecord] = []
     aborted: str | None = None
     started = time.monotonic()
@@ -262,6 +271,7 @@ def main(
                 server=server,
                 infra_down=infra_down,
                 pipeline_runner=pipeline_runner,
+                lessons=lessons,
             )
             records.append(rec)
             print(
@@ -293,6 +303,7 @@ def main(
         "models": models,
         "server": server,
         "repeats": args.repeats,
+        "lessons": str(args.lessons) if args.lessons else None,
         "total_s": round(time.monotonic() - started, 1),
         "aborted": aborted,
         "summary": rows,

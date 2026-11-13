@@ -411,3 +411,83 @@ def test_real_loop_wiring_for_the_plan_stage(run):
     assert result.stages["plan"].status == "done"
     text = client.calls[0].messages[0].text
     assert "brief.json" in text and "obiettivo" in text
+
+
+# --- lezioni apprese (M5) ------------------------------------------------------------------
+
+
+def seeded(tmp_path, *lessons):
+    from harness.memory import Lesson, LessonStore
+
+    store = LessonStore(tmp_path / "lessons.md")
+    store.record([Lesson(a, t) for a, t in lessons])
+    return store
+
+
+def test_lessons_reach_the_agents_that_work_but_never_the_evaluator(run, tmp_path):
+    store = seeded(
+        tmp_path,
+        ("planner", "lezione per il planner"),
+        ("data_engineer", "lezione per il data engineer"),
+        ("modeler", "lezione per il modeler"),
+        ("evaluator", "lezione per l'evaluator"),
+    )
+    stub = Stub()
+    assert go(run, stub, lessons=store).status == "approved"
+    for name, expected in [
+        ("planner", "lezione per il planner"),
+        ("data_engineer", "lezione per il data engineer"),
+        ("modeler", "lezione per il modeler"),
+    ]:
+        (task,) = stub.tasks[name]
+        assert "LEZIONI APPRESE" in task and expected in task
+    (evaluator_task,) = stub.tasks["evaluator"]
+    assert "LEZIONI APPRESE" not in evaluator_task and "lezione" not in evaluator_task
+    started = {e["stage"]: e["lessons"] for e in events(run) if e["kind"] == "stage_start"}
+    assert started == {"plan": 1, "prepare": 1, "model": 1, "evaluate": 0, "report": 0}
+
+
+def test_a_lesson_only_goes_to_the_agent_it_is_addressed_to(run, tmp_path):
+    store = seeded(tmp_path, ("data_engineer", "solo per il data engineer"))
+    stub = Stub()
+    go(run, stub, lessons=store)
+    assert "solo per il data engineer" in stub.tasks["data_engineer"][0]
+    for other in ("planner", "modeler", "evaluator", "reporter"):
+        assert "LEZIONI APPRESE" not in stub.tasks[other][0]
+
+
+def test_without_a_store_there_are_no_lessons_and_nothing_is_written(run, tmp_path):
+    stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True), write_prepare]})
+    go(run, stub)
+    assert all("LEZIONI APPRESE" not in t for ts in stub.tasks.values() for t in ts)
+    assert not any(e["kind"] == "lessons_written" for e in events(run))
+    assert list(tmp_path.glob("*.md")) == []
+
+
+def test_an_approved_run_after_a_send_back_writes_its_lesson(run, tmp_path):
+    from harness.memory import GUIDANCE, LessonStore
+
+    store = LessonStore(tmp_path / "lessons.md")
+    stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True), write_prepare]})
+    assert go(run, stub, lessons=store).status == "approved"
+    assert store.for_agent("data_engineer") == [GUIDANCE["leakage"][1]]
+    (written,) = [e for e in events(run) if e["kind"] == "lessons_written"]
+    assert written["added"] == 1
+
+
+def test_a_clean_run_writes_nothing(run, tmp_path):
+    store = seeded(tmp_path, ("modeler", "già nota"))
+    before = store.path.read_text(encoding="utf-8")
+    go(run, Stub(), lessons=store)
+    assert store.path.read_text(encoding="utf-8") == before
+    (written,) = [e for e in events(run) if e["kind"] == "lessons_written"]
+    assert written["added"] == 0
+
+
+def test_a_run_that_does_not_converge_teaches_nothing(run, tmp_path):
+    from harness.memory import LessonStore
+
+    store = LessonStore(tmp_path / "lessons.md")
+    stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True)] * 5})
+    assert go(run, stub, lessons=store).status == "not_converged"
+    assert not store.path.exists()

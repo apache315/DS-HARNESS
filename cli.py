@@ -13,6 +13,7 @@ from pathlib import Path
 
 from harness.events import load_prices, summarize
 from harness.loop import run_agent
+from harness.memory import LessonStore
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import PIPELINE, PipelineResult, resume_goal, run_pipeline
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
@@ -114,7 +115,9 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     describe = getattr(client, "describe", None)
     run.update_manifest(server=server, sampling=describe() if describe else None)
     print(f"run: {run.root}")
-    result = run_pipeline(run, goal, client, specs, registry, load_prices(ROOT / "prices.toml"))
+    store = None if args.no_lessons else LessonStore(ROOT / "memory" / "lessons.md")
+    prices = load_prices(ROOT / "prices.toml")
+    result = run_pipeline(run, goal, client, specs, registry, prices, lessons=store)
     print(format_pipeline(result))
     print(
         f"\nesito: {result.status}"
@@ -141,8 +144,12 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         "--goal", required=True, help="domanda dell'utente, con metrica e soglia se le sai"
     )
     r.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    r.add_argument(
+        "--no-lessons", action="store_true", help="non legge né scrive memory/lessons.md"
+    )
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
+    rs.add_argument("--no-lessons", action="store_true", help="non legge né scrive le lezioni")
     d = sub.add_parser("doctor", help="controlla che sandbox, server e modello siano pronti")
     d.add_argument("--agent", default="data_engineer")
     args = parser.parse_args(argv)

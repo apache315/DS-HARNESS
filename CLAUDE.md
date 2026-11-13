@@ -66,16 +66,19 @@ make pipeline                             # pipeline completa su credit-g (~3 mi
 uv run python cli.py run --data X.csv --goal "Prevedi ... Metrica ROC-AUC, soglia 0.75."
 uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
-make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~90 min, 20 run)
+make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~65 min, 20 run)
+uv run python -m benchmarks.run_pipeline_benchmark --datasets leak_numeric clean --repeats 2 --lessons memory/bench_lessons.md   # con lezioni apprese
+uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di M5: token e tempo giù, tassi non peggiori
+uv run python cli.py run --data X.csv --goal "..." --no-lessons   # senza leggere né scrivere memory/lessons.md
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`,
-`report`; ancora solo docstring: `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
+`report`, `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `compare_m0`; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `compare_m0`, `compare_batches`; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `memory/lessons.md` · `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
@@ -83,7 +86,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M5 · Memoria, costi, efficienza (da iniziare).** M4 chiusa il 2026-11-12 (tag `m4`, vedi sotto). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
+**Milestone corrente: M5 · Memoria, costi, efficienza (in corso: codice fatto, misure con Gemma da fare).** M4 chiusa il 2026-11-12 (tag `m4`, vedi sotto). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
 riserva (tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 

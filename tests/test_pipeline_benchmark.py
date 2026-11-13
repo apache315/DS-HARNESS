@@ -193,6 +193,34 @@ def test_runner_end_to_end_with_a_fake_pipeline(source, tmp_path, capsys, monkey
     assert len(manifests) == 4 and all(m["benchmark"]["kind"] == "pipeline" for m in manifests)
 
 
+def test_lessons_off_by_default_shared_when_asked(source, tmp_path, monkeypatch):  # noqa: F811
+    write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
+    monkeypatch.setattr("benchmarks.run_pipeline_benchmark.describe_server", lambda m: None)
+    seen = []
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        seen.append(kw.get("lessons"))
+        write_clean(run.root, ["age"])
+        return result()
+
+    base = bench_args(tmp_path, "--datasets", "clean")
+    main(base, client_factory=lambda: None, preflight=ready, pipeline_runner=fake)
+    assert seen == [None, None]
+    (first,) = (tmp_path / "res").glob("pbench-*.json")
+    assert json.loads(first.read_text())["lessons"] is None
+
+    seen.clear()
+    path = tmp_path / "memory" / "l.md"
+    other = ["--runs-dir", str(tmp_path / "runs2"), "--out-dir", str(tmp_path / "res2")]
+    main(
+        [*base, *other, "--lessons", str(path)],
+        client_factory=lambda: None, preflight=ready, pipeline_runner=fake,
+    )  # fmt: skip
+    assert len(seen) == 2 and seen[0] is seen[1] and seen[0].path == path
+    (second,) = (tmp_path / "res2").glob("pbench-*.json")
+    assert json.loads(second.read_text())["lessons"] == str(path)
+
+
 def test_runner_stops_on_infrastructure_error(source, tmp_path, capsys, monkeypatch):  # noqa: F811
     write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
     monkeypatch.setattr("benchmarks.run_pipeline_benchmark.describe_server", lambda m: None)
