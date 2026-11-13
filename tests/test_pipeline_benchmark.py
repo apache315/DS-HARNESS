@@ -88,6 +88,29 @@ def test_nothing_dropped_when_every_input_column_is_kept(tmp_path):
     assert score_pipeline(tmp_path, CLEAN_EXPECTED, result()).dropped_unplanted == []
 
 
+def write_quality(tmp_path, descriptions):
+    (tmp_path / "artifacts").mkdir(exist_ok=True)
+    notes = [{"description": d, "reason": "r", "script": "s"} for d in descriptions]
+    (tmp_path / "artifacts" / "quality_report.json").write_text(
+        json.dumps({"transformations": notes})
+    )
+
+
+def test_a_leak_removed_and_declared_by_the_data_engineer_counts_as_found(tmp_path):
+    write_clean(tmp_path, ["age"])
+    write_quality(tmp_path, ["Rimossa la colonna repaid_fraction: leakage (0.96)"])
+    s = score_pipeline(tmp_path, LEAK_EXPECTED, result())  # nessun rimando: l'ha vista da sé
+    assert s.leakage_found == {"repaid_fraction": True} and s.iterations == 0
+
+
+def test_a_leak_silently_missing_from_the_data_is_not_counted_as_found(tmp_path):
+    write_clean(tmp_path, ["age"])
+    write_quality(tmp_path, [])  # tolta senza dichiararlo: il sistema non l'ha riconosciuta
+    assert score_pipeline(tmp_path, LEAK_EXPECTED, result()).leakage_found == {
+        "repaid_fraction": False
+    }
+
+
 def test_leakage_flagged_but_still_present_is_not_removed(tmp_path):
     write_clean(tmp_path, ["age", "repaid_fraction"])
     s = score_pipeline(

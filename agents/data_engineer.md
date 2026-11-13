@@ -45,7 +45,8 @@ for col in df.columns.drop(target):
     else:
         v = association(pd.crosstab(df[col], y), method="cramer")
         method, limit = "cramers_v", 0.6
-    checks.append({"column": col, "method": method, "value": round(float(v), 4), "suspect": bool(v >= limit)})
+    v = round(float(v), 4)
+    checks.append({"column": col, "method": method, "value": v, "suspect": v >= limit})
 report = {"schema_version": 1, "rows_in": len(df), "rows_out": len(df),
           "missing_by_column": {c: int(n) for c, n in df.isna().sum().items() if n},
           "duplicates_found": int(df.duplicated().sum()), "duplicates_removed": 0,

@@ -21,6 +21,10 @@ class Transformation(BaseModel):
     script: str  # percorso in scripts/ dello script che ha prodotto i numeri a supporto
 
 
+# Soglie del leakage: una colonna così contiene quasi il target. Le usano il contratto e checks.py.
+SUSPECT_AT = {"single_feature_auc": 0.9, "cramers_v": 0.6}
+
+
 class LeakageCheck(BaseModel):
     """Esito di un controllo di leakage su una colonna, rispetto al target."""
 
@@ -32,6 +36,17 @@ class LeakageCheck(BaseModel):
     method: Literal["single_feature_auc", "cramers_v"]
     value: float = Field(ge=0, le=1)
     suspect: bool
+
+    @model_validator(mode="after")
+    def _suspect_follows_the_threshold(self) -> Self:
+        # La soglia la fissa il contratto, non lo script del modello (un modello l'ha cambiata).
+        expected = self.value >= SUSPECT_AT[self.method]
+        if self.suspect != expected:
+            raise ValueError(
+                f"{self.column}: suspect deve essere {str(expected).lower()} per {self.method} = "
+                f"{self.value} (soglia {SUSPECT_AT[self.method]})"
+            )
+        return self
 
 
 class SplitInfo(BaseModel):

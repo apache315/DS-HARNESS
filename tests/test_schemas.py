@@ -72,3 +72,18 @@ def test_quality_report_validation():
     no_script = [{"description": "d", "reason": "r"}]
     with pytest.raises(ValidationError, match="script"):
         QualityReport(**{**ok, "transformations": no_script})
+
+
+def test_suspect_follows_the_threshold_of_its_method():
+    from harness.schemas import SUSPECT_AT, LeakageCheck
+
+    def check(method, value, suspect):
+        return LeakageCheck(column="c", method=method, value=value, suspect=suspect)
+
+    assert check("single_feature_auc", SUSPECT_AT["single_feature_auc"], True).suspect
+    assert not check("single_feature_auc", 0.63, False).suspect
+    assert check("cramers_v", 0.63, True).suspect  # stessa cifra, metodo diverso: sospetta
+    with pytest.raises(ValidationError, match="soglia 0.9"):
+        check("single_feature_auc", 0.63, True)  # la soglia di 0.6 applicata all'AUC: rifiutata
+    with pytest.raises(ValidationError, match="suspect deve essere true"):
+        check("cramers_v", 0.74, False)

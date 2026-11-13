@@ -115,6 +115,26 @@ piano):
 3. **M7 · Generalità**: due dataset reali di un altro dominio, almeno uno non di classificazione binaria.
 4. **M8 · Usabilità**: README e guida, output leggibile; secondo modello come prova di robustezza.
 
+## Idee per dopo (non ancora approvate)
+
+- **Giro di riferimento con un modello cloud (annotato il 2026-11-13).** Finita la costruzione con Gemma, che resta il
+  modello di lavoro (gratis, locale), si rifanno i benchmark dove serve con un modello via API compatibile OpenAI, ad
+  esempio Gemini, con la chiave messa dall'utente in `.env`. Serve a verificare davvero che l'harness sia model
+  agnostic e a capire se un difetto dipende dal ruolo o dal modello (in particolare per l'Evaluator).
+  - Consumo misurato: un run della pipeline ~132k token in ingresso e ~5k in uscita; un run del solo Data Engineer
+    ~22k e ~1k. Benchmark della pipeline (20 run) + esperimento sull'Evaluator (25) + benchmark del Data Engineer (25)
+    = ~6,5M token in ingresso e ~0,26M in uscita.
+  - Costo stimato con i listini di novembre 2026 (da riverificare: cambiano spesso): Gemini 3.8 Flash ~6 $ (~12 $ dal
+    2027), Gemini 3.1 Pro ~16 $, Gemini 4 Argon ~15-30 $; con un margine ×2-3 per ripetizioni, sotto 50-60 $.
+  - Tempo stimato: mezza giornata di adattamento (controlli di `make doctor` specifici di Unsloth Studio, parametri
+    extra della richiesta) e ~2 ore di esecuzione (1-2 min a run contro 3-4 con Gemma: stima, non misurata).
+  - Condizione di sicurezza: con un'API i dati escono dal Mac. Solo dataset pubblici (credit-g e benchmark), mai CSV
+    privati senza una decisione esplicita.
+- **Mascheramento dei dati sensibili (annotato il 2026-11-13).** Prima di analizzare dati reali, e soprattutto prima di
+  mandarli a un modello cloud, mascherare le informazioni personali con uno strumento dedicato: l'utente ha indicato
+  Rizzo PII o strumenti simili (da valutare quando servirà: non ancora provato). Il punto naturale è un passo prima
+  della copia in `input/`, così nessun agente vede i dati in chiaro.
+
 ## Decisioni ancora aperte
 
 - Modelli per agente e budget massimo per run in euro.

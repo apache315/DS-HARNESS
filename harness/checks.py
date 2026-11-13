@@ -19,14 +19,22 @@ from sklearn.metrics import roc_auc_score
 
 from harness.events import read_events
 from harness.run import Run
-from harness.schemas import Brief, Issue, Metrics, Narrative, QualityReport, Verdict
+from harness.schemas import (
+    SUSPECT_AT,
+    Brief,
+    Issue,
+    Metrics,
+    Narrative,
+    QualityReport,
+    Verdict,
+)
 
 Severity = Literal["blocker", "major", "minor"]
 TEST_FRACTION_RANGE = (0.1, 0.5)
 MAX_TARGET_RATE_GAP = 0.1  # differenza ammessa tra train e test nella quota della classe positiva
 # Soglie dello screening di leakage (come nel prompt del Data Engineer, ma ricalcolate dal codice).
-AUC_SUSPECT = 0.9
-CRAMERS_V_SUSPECT = 0.6
+AUC_SUSPECT = SUSPECT_AT["single_feature_auc"]
+CRAMERS_V_SUSPECT = SUSPECT_AT["cramers_v"]
 MAX_UNIQUE_SHARE = (
     0.5  # una categorica quasi tutta di valori distinti è un identificatore, non un segnale
 )

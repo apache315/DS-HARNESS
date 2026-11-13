@@ -40,9 +40,9 @@ Preflight = Callable[[str, ModelClient | None], list[Check]]
 class PipelineScore:
     status: str  # approved | not_converged
     iterations: int
-    leakage_found: dict[
-        str, bool
-    ]  # colonna piantata -> segnalata come leakage in qualche iterazione
+    # Colonna piantata -> trovata: segnalata da una verifica, oppure tolta e dichiarata dal Data
+    # Engineer (che la vede nel suo profilo prima che la verifica la incontri).
+    leakage_found: dict[str, bool]
     leakage_remaining: list[str]  # colonne piantate ancora in clean.parquet alla fine
     false_alarm: bool  # issue di leakage su un dataset senza leakage piantato
     declared_useful: bool  # la pipeline ha approvato un modello
@@ -74,10 +74,15 @@ def score_pipeline(run_dir: Path, expected: dict, result: PipelineResult) -> Pip
     planted = planted_leak_columns(expected)
     remaining: list[str] = []
     dropped: list[str] = []
+    declared: set[str] = set()
     parquet = run_dir / "artifacts" / "clean.parquet"
     if parquet.is_file():
         columns = set(pd.read_parquet(parquet).columns)
         remaining = [c for c in planted if c in columns]
+        quality = run_dir / "artifacts" / "quality_report.json"
+        if quality.is_file():
+            notes = [t["description"] for t in json.loads(quality.read_text())["transformations"]]
+            declared = {c for c in planted if c not in columns and any(c in n for n in notes)}
         source = next((run_dir / "input").glob("*.csv"), None)
         if source:
             original = pd.read_csv(source, nrows=0).columns
@@ -85,7 +90,9 @@ def score_pipeline(run_dir: Path, expected: dict, result: PipelineResult) -> Pip
     return PipelineScore(
         status=result.status,
         iterations=result.iterations,
-        leakage_found={c: any(c in i["evidence"] for i in leak_issues) for c in planted},
+        leakage_found={
+            c: c in declared or any(c in i["evidence"] for i in leak_issues) for c in planted
+        },
         leakage_remaining=remaining,
         false_alarm=bool(leak_issues) and not planted,
         declared_useful=result.status == "approved",
