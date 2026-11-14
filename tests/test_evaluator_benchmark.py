@@ -8,15 +8,19 @@ from benchmarks.run_benchmark import _rate
 from benchmarks.run_evaluator_benchmark import (
     CELLS,
     FAULTS,
+    ScriptedModeler,
     decide,
-    faulty_spec,
     main,
+    modeler_script,
     planted,
 )
+from harness.events import read_events
 from harness.orchestrator import PipelineResult, StageRecord
 from harness.preflight import Check
+from harness.run import Run
 from harness.schemas import load_spec
 from harness.tools import default_registry
+from tests.test_checks import metrics
 
 AGENTS = Path(__file__).parent.parent / "agents"
 
@@ -25,18 +29,61 @@ def modeler_spec():
     return load_spec(AGENTS / "modeler.md", default_registry().names())
 
 
-def test_every_fault_replaces_exactly_one_line_of_the_real_reference_script():
+def test_every_fault_changes_exactly_one_line_of_the_real_reference_script():
     spec = modeler_spec()
+    clean = modeler_script(spec, None)
+    assert "test_evaluations" in clean and clean in spec.system_prompt
     for fault, (old, new) in FAULTS.items():
-        changed = faulty_spec(spec, fault).system_prompt
+        changed = modeler_script(spec, fault)
         assert old not in changed and new in changed
-        assert changed.replace(new, old) == spec.system_prompt
+        assert changed.replace(new, old) == clean
 
 
 def test_a_changed_reference_script_is_refused_instead_of_silently_running_without_fault():
-    spec = modeler_spec().model_copy(update={"system_prompt": "script diverso"})
+    spec = modeler_spec()
+    other = spec.model_copy(
+        update={"system_prompt": spec.system_prompt.replace(FAULTS["select_on_test"][0], "x")}
+    )
     with pytest.raises(ValueError, match="select_on_test"):
-        faulty_spec(spec, "select_on_test")
+        modeler_script(other, "select_on_test")
+    with pytest.raises(ValueError, match="script di riferimento"):
+        modeler_script(spec.model_copy(update={"system_prompt": "niente codice"}), None)
+
+
+@pytest.fixture
+def run(tmp_path):
+    return Run.create(Path(__file__).parent / "fixtures" / "sample.csv", base=tmp_path, run_id="r")
+
+
+def test_the_scripted_modeler_runs_its_script_in_the_sandbox(run):
+    script = (
+        f"import json\njson.dump({metrics()!r}, open('artifacts/metrics.json', 'w'))\nprint('ok')\n"
+    )
+    result = ScriptedModeler(script)(
+        modeler_spec(), "TASK", run, None, default_registry(), outputs=["metrics.json"]
+    )
+    assert result.status == "completed" and result.errors == []
+    assert (run.scripts_dir / "modello.py").read_text() == script
+    kinds = [e["kind"] for e in read_events(run.root / "events.jsonl")]
+    assert "script_run" in kinds and kinds[-1] == "agent_end"
+
+
+def test_a_failing_script_makes_the_scripted_modeler_fail(run):
+    result = ScriptedModeler("raise SystemExit(3)\n")(
+        modeler_spec(), "TASK", run, None, default_registry(), outputs=["metrics.json"]
+    )
+    assert result.status == "error" and result.errors
+
+
+def test_other_agents_still_go_to_the_model(run, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        "benchmarks.run_evaluator_benchmark.run_agent",
+        lambda spec, *a, **kw: seen.append(spec.name),
+    )
+    evaluator = modeler_spec().model_copy(update={"name": "evaluator"})
+    ScriptedModeler("print(1)")(evaluator, "TASK", run, None, default_registry())
+    assert seen == ["evaluator"] and not (run.scripts_dir / "modello.py").exists()
 
 
 def test_planted_looks_at_the_script_that_ran_ignoring_spaces(tmp_path):
@@ -82,10 +129,9 @@ def test_runner_end_to_end_with_a_fake_pipeline(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("benchmarks.run_evaluator_benchmark.describe_server", lambda m: None)
     seen = []
 
-    def fake(run, goal, client, specs, registry, stages=None, **kw):
+    def fake(run, goal, client, specs, registry, stages=None, agent_runner=None, **kw):
         with_evaluator = stages is None
-        prompt = specs["modeler"].system_prompt
-        fault = next((f for f, (_, new) in FAULTS.items() if new in prompt), None)
+        fault = next((f for f, (_, new) in FAULTS.items() if new in agent_runner.script), None)
         seen.append((fault, with_evaluator))
         (run.scripts_dir / "modello.py").write_text(FAULTS[fault][1] if fault else "ok")
         history = []

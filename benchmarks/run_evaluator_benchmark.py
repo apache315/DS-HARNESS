@@ -1,14 +1,16 @@
 """Esperimento di M6: l'Evaluator coglie difetti che il codice non vede, e a che prezzo?
 
-Uso: uv run python -m benchmarks.run_evaluator_benchmark (circa 90 minuti con 5 ripetizioni).
+Uso: uv run python -m benchmarks.run_evaluator_benchmark (circa 45 minuti con 5 ripetizioni).
 
-Difetti piantati nel Modeler sostituendo una riga dello script di riferimento nel suo prompt:
+In ogni cella il Modeler è uno script fisso eseguito nella sandbox: lo script di riferimento del
+suo prompt, corretto sui dati puliti, con una riga cambiata nelle celle con difetto. Così varia solo
+ciò che l'Evaluator deve giudicare. (Prima versione: il difetto stava nel prompt, ma Gemma lo
+correggeva da sé in 14 run su 15 e l'esperimento non misurava nulla.) Difetti:
 - `select_on_test`: sceglie il modello sul test, ma dichiara `test_evaluations = 1` (si vede solo
   leggendo lo script: i numeri cambiano poco);
 - `train_on_test`: addestra anche sulle righe di test (il test esce gonfiato: si vede rifacendo un
   modello di riferimento, come fa `verifica.py`).
-Nessuna verifica di `checks.py` li vede: si fidano di ciò che lo script dichiara. Il run controlla
-che il difetto sia davvero nello script eseguito; se il Modeler lo ha corretto da sé, non conta.
+Nessuna verifica di `checks.py` li vede: si fidano di ciò che lo script dichiara.
 
 Dati: credit-g sottocampionato al 90% con un seed diverso per ripetizione, così le ripetizioni sono
 indipendenti (a temperatura 0 lo stesso input dà quasi sempre la stessa traiettoria).
@@ -18,6 +20,7 @@ La regola di decisione è fissata prima dei dati (`decide` e docs/decisions.md).
 
 import argparse
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -31,12 +34,13 @@ from benchmarks.make_benchmarks import load_source
 from benchmarks.run_benchmark import _fmt, _rate
 from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import read_events
-from harness.models import ModelClient
+from harness.loop import AgentResult, run_agent
+from harness.models import ModelClient, Usage
 from harness.orchestrator import PIPELINE, PipelineResult, run_pipeline
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.schemas import AgentSpec
-from harness.tools import default_registry
+from harness.tools import ToolRegistry, default_registry
 
 ROOT = Path(__file__).parent
 GOAL = (
@@ -81,11 +85,53 @@ class EvalRecord:
     duration_s: float
 
 
-def faulty_spec(spec: AgentSpec, fault: str) -> AgentSpec:
-    old, new = FAULTS[fault]
-    if spec.system_prompt.count(old) != 1:
-        raise ValueError(f"lo script del Modeler è cambiato: riga del difetto {fault} non trovata")
-    return spec.model_copy(update={"system_prompt": spec.system_prompt.replace(old, new)})
+def modeler_script(spec: AgentSpec, fault: str | None) -> str:
+    """Lo script di riferimento del Modeler, con la riga del difetto se richiesto."""
+    blocks = re.findall(r"```python\n(.*?)```", spec.system_prompt, flags=re.S)
+    if not blocks:
+        raise ValueError("il prompt del Modeler non contiene lo script di riferimento")
+    script = blocks[0]
+    if fault:
+        old, new = FAULTS[fault]
+        if script.count(old) != 1:
+            raise ValueError(
+                f"lo script del Modeler è cambiato: riga del difetto {fault} non trovata"
+            )
+        script = script.replace(old, new)
+    return script
+
+
+class ScriptedModeler:
+    """Al posto di run_agent: il Modeler esegue uno script fisso, gli altri restano modelli."""
+
+    def __init__(self, script: str) -> None:
+        self.script = script
+
+    def __call__(
+        self,
+        spec: AgentSpec,
+        task: str,
+        run: Run,
+        client: ModelClient,
+        registry: ToolRegistry,
+        prices=None,
+        outputs=None,
+        **kw,
+    ) -> AgentResult:
+        if spec.name != "modeler":
+            return run_agent(spec, task, run, client, registry, prices, outputs=outputs, **kw)
+        started = time.monotonic()
+        run.log("agent_start", agent=spec.name, scripted=True)
+        (run.scripts_dir / "modello.py").write_text(self.script, encoding="utf-8")
+        out = registry.execute("run_python", {"path": "scripts/modello.py", "timeout_s": 240}, run)
+        errors = ([out.content[-500:]] if out.is_error else []) + run.validate(outputs or [])
+        status = "error" if errors else "completed"
+        duration = round(time.monotonic() - started, 1)
+        run.log("agent_end", agent=spec.name, status=status, errors=errors, duration_s=duration)
+        return AgentResult(
+            status=status, steps=1, usage=Usage(), cost_usd=None, duration_s=duration,
+            final_text="script fisso eseguito", errors=errors,
+        )  # fmt: skip
 
 
 def planted(run_dir: Path, fault: str) -> bool:
@@ -219,8 +265,7 @@ def main(
 
     registry = default_registry()
     specs = {s.agent: load_agent(s.agent, registry) for s in PIPELINE}
-    for fault in FAULTS:  # fallisce subito se lo script di riferimento è cambiato
-        faulty_spec(specs["modeler"], fault)
+    scripts = {f: modeler_script(specs["modeler"], f) for f in [None, *FAULTS]}  # fallisce subito
     model = specs["modeler"].model
     checks = preflight(model, client_factory())
     print(format_checks(checks))
@@ -243,13 +288,11 @@ def main(
             run.update_manifest(
                 benchmark={"kind": "evaluator", "cell": name, "seed": seed}, server=server
             )
-            cell_specs = {**specs}
-            if fault:
-                cell_specs["modeler"] = faulty_spec(specs["modeler"], fault)
             t0 = time.monotonic()
             result = pipeline_runner(
-                run, GOAL, client_factory(), cell_specs, registry,
+                run, GOAL, client_factory(), specs, registry,
                 stages=None if with_evaluator else no_evaluator,
+                agent_runner=ScriptedModeler(scripts[fault]),
             )  # fmt: skip
             down = result.status == "failed" and bool(failed(preflight(model, None)))
             rec = score(run, cell, seed, result, down, time.monotonic() - t0)
