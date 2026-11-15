@@ -34,12 +34,13 @@ from harness.memory import LessonStore, lessons_from_state
 from harness.models import ModelClient
 from harness.report import render_report
 from harness.run import Run
-from harness.schemas import AgentSpec, Issue, Verdict
+from harness.schemas import AgentSpec, Brief, Issue, Verdict, problem_kind
 from harness.tools import ToolRegistry
 
 SEED = 42
 TEST_FRACTION = 0.3
 MAX_ITERATIONS = 3
+REFERENCE_DIR = Path(__file__).parent.parent / "agents" / "reference"  # script del Modeler per tipo
 STATE_FILE = "state.json"
 SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2}
 REPORT_RETRIES = 2  # rifacimenti del solo report, a parte il budget del ciclo di valutazione
@@ -87,19 +88,39 @@ def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
         _intro(goal) + "Il brief è in artifacts/brief.json (target e classe positiva). "
         "Produci artifacts/quality_report.json e artifacts/clean.parquet con uno script. "
         f"Lo split train/test va fissato qui: seed {SEED}, test {TEST_FRACTION:.0%}, "
-        "stratificato sul target, colonna `split` con valori `train` e `test`, "
+        "stratificato sul target se è una classificazione, colonna `split` con valori `train` e "
+        "`test`, "
         "e descritto nel campo `split` del rapporto." + _lessons(ctx) + _feedback(ctx)
     )
 
 
 def _model_task(goal: str, ctx: dict[str, Any]) -> str:
+    kind, script = ctx.get("reference") or (None, None)
+    reference = (
+        f"\n\nScript di riferimento per questo problema ({kind}):\n```python\n{script}```"
+        if script
+        else ""
+    )
     return (
         _intro(goal)
         + "Leggi artifacts/brief.json, artifacts/quality_report.json e artifacts/clean.parquet. "
         "Con uno script addestra una baseline e almeno due modelli (CV sul solo train, "
         f"seed {SEED}), scegli il migliore, valutalo UNA volta sul test e scrivi "
-        "artifacts/metrics.json dallo script." + _lessons(ctx) + _feedback(ctx)
+        "artifacts/metrics.json dallo script." + reference + _lessons(ctx) + _feedback(ctx)
     )
+
+
+def _problem(run: Run) -> str | None:
+    path = run.artifacts_dir / "brief.json"
+    if not path.is_file():
+        return None
+    return problem_kind(Brief.model_validate_json(path.read_text(encoding="utf-8")))
+
+
+def _reference(run: Run) -> tuple[str, str] | None:
+    kind = _problem(run)
+    path = REFERENCE_DIR / f"modello_{kind}.py"
+    return (kind, path.read_text(encoding="utf-8")) if kind and path.is_file() else None
 
 
 def _evaluate_task(goal: str, ctx: dict[str, Any]) -> str:
@@ -258,6 +279,11 @@ def run_pipeline(
             idx += 1
             continue
         rerun_rest = True
+        if stage.name == "evaluate" and _problem(run) != "binary":
+            # verifica.py dell'Evaluator rifà un modello binario: per gli altri problemi si salta.
+            run.log("stage_skipped", stage=stage.name, reason="Evaluator solo per il binario")
+            idx += 1
+            continue
 
         # L'Evaluator non riceve lezioni: deve restare indipendente dal lavoro degli altri.
         known = lessons.for_agent(stage.agent) if lessons and stage.name != "evaluate" else []
@@ -265,6 +291,7 @@ def run_pipeline(
             "feedback": state["pending_feedback"].pop(stage.name, ""),
             "outcome": state["outcome"],
             "lessons": known,
+            "reference": _reference(run) if stage.name == "model" else None,
         }
         run.log(
             "stage_start", stage=stage.name, agent=stage.agent, feedback=bool(ctx["feedback"]),

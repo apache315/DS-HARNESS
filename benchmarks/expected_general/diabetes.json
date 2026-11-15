@@ -1,0 +1,33 @@
+{
+  "dataset": "diabetes",
+  "goal": "Prevedi la progressione della malattia a un anno (colonna progression). Metrica R2, soglia 0.4.",
+  "task_type": "regression",
+  "target": "progression",
+  "metric": "r2",
+  "rows": 442,
+  "columns": [
+    "age",
+    "sex",
+    "bmi",
+    "bp",
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6",
+    "progression"
+  ],
+  "seed": 42,
+  "test_fraction": 0.3,
+  "reference": {
+    "model": "Ridge()",
+    "cv_mean": 0.4709,
+    "cv_std": 0.0332,
+    "test": 0.4776,
+    "ci_low": 0.3505,
+    "ci_high": 0.5806,
+    "baseline_test": -0.0064,
+    "n_test": 133
+  }
+}

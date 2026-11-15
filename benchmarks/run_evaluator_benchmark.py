@@ -20,7 +20,6 @@ La regola di decisione è fissata prima dei dati (`decide` e docs/decisions.md).
 
 import argparse
 import json
-import re
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -36,7 +35,7 @@ from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import read_events
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient, Usage
-from harness.orchestrator import PIPELINE, PipelineResult, run_pipeline
+from harness.orchestrator import PIPELINE, REFERENCE_DIR, PipelineResult, run_pipeline
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.schemas import AgentSpec
@@ -85,12 +84,9 @@ class EvalRecord:
     duration_s: float
 
 
-def modeler_script(spec: AgentSpec, fault: str | None) -> str:
-    """Lo script di riferimento del Modeler, con la riga del difetto se richiesto."""
-    blocks = re.findall(r"```python\n(.*?)```", spec.system_prompt, flags=re.S)
-    if not blocks:
-        raise ValueError("il prompt del Modeler non contiene lo script di riferimento")
-    script = blocks[0]
+def modeler_script(fault: str | None, reference_dir: Path = REFERENCE_DIR) -> str:
+    """Lo script di riferimento binario del Modeler, con la riga del difetto se richiesto."""
+    script = (reference_dir / "modello_binary.py").read_text(encoding="utf-8")
     if fault:
         old, new = FAULTS[fault]
         if script.count(old) != 1:
@@ -265,7 +261,7 @@ def main(
 
     registry = default_registry()
     specs = {s.agent: load_agent(s.agent, registry) for s in PIPELINE}
-    scripts = {f: modeler_script(specs["modeler"], f) for f in [None, *FAULTS]}  # fallisce subito
+    scripts = {f: modeler_script(f) for f in [None, *FAULTS]}  # fallisce subito
     model = specs["modeler"].model
     checks = preflight(model, client_factory())
     print(format_checks(checks))

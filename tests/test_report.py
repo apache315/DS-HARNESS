@@ -111,8 +111,10 @@ def test_without_the_evaluator_the_report_says_who_checked_the_result(run):
     assert "Solo le verifiche automatiche del codice" in page and "Evaluator non era" in page
 
 
-def test_with_the_evaluator_planned_the_checks_only_note_is_absent(run):
+def test_with_a_verdict_of_the_evaluator_the_checks_only_note_is_absent(run):
     put(run, "brief.json", BRIEF)
     put(run, "narrative.json", NARRATIVE)
-    (run.root / "state.json").write_text(json.dumps({"history": []}))  # run di prima di M6
-    assert "Solo le verifiche automatiche" not in render_report(run).read_text()
+    put(run, "review.json", {"approved": True, "issues": [], "confidence": 0.8})
+    (run.root / "state.json").write_text(json.dumps({"history": []}))
+    page = render_report(run).read_text()
+    assert "Solo le verifiche automatiche" not in page and "Evaluator: approvato" in page

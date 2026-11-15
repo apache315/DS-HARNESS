@@ -21,7 +21,13 @@ from harness.tools import default_registry
 
 pytestmark = pytest.mark.skipif(not sandbox_available(), reason="sandbox-exec non disponibile")
 AGENTS = Path(__file__).parent.parent / "agents"
+REFERENCE = AGENTS / "reference"  # script del Modeler per tipo di problema, messi nel task
 CSV_NAME = "dati.csv"
+PROFILE_LINE = 'target, positive, task = "class", "bad", "classification"'
+
+
+def reference(kind: str) -> str:
+    return (REFERENCE / f"modello_{kind}.py").read_text(encoding="utf-8")
 
 
 def python_blocks(agent: str) -> list[str]:
@@ -112,7 +118,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     )  # nessun leakage nel dataset sintetico
 
     # Modeler
-    execute(run, "modello.py", python_blocks("modeler")[0], timeout=240)
+    execute(run, "modello.py", reference("binary"), timeout=240)
     Metrics.model_validate_json((run.artifacts_dir / "metrics.json").read_text())
     model_results = run_checks(run, "model")
     assert all(r.ok for r in model_results), [r for r in model_results if not r.ok]
@@ -150,8 +156,18 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
 
 
 def test_each_prompt_has_the_reference_blocks_it_promises():
-    assert len(python_blocks("data_engineer")) == 2
-    assert len(python_blocks("modeler")) == 1 and python_blocks("reporter") == []
+    assert (
+        len(python_blocks("data_engineer")) == 2
+        and PROFILE_LINE in python_blocks("data_engineer")[0]
+    )
+    assert (
+        python_blocks("modeler") == [] and python_blocks("reporter") == []
+    )  # il Modeler: nel task
+    assert {p.name for p in REFERENCE.glob("modello_*.py")} == {
+        "modello_binary.py",
+        "modello_multiclass.py",
+        "modello_regression.py",
+    }
     assert len(python_blocks("evaluator")) == 1
     assert python_blocks("planner") == []
 
@@ -163,3 +179,69 @@ def test_all_pipeline_agent_specs_load_and_declare_known_outputs():
         spec = load_spec(AGENTS / f"{stage.agent}.md", default_registry().names())
         assert spec.name == stage.agent
         assert set(stage.outputs) >= set(spec.outputs)  # la fase può chiederne di più della spec
+
+
+def other_problem(kind: str, path: Path) -> dict:
+    """Dataset sintetico di regressione o a tre classi, con mancanti e una categorica."""
+    rng = np.random.default_rng(5)
+    n = 300
+    x1, x2 = rng.normal(size=n), rng.normal(size=n)
+    df = pd.DataFrame(
+        {
+            "x1": x1.round(3), "x2": x2.round(3), "noise": rng.normal(size=n).round(3),
+            "group": rng.choice(["a", "b", "c"], n),
+        }
+    )  # fmt: skip
+    df.loc[rng.choice(n, 10, replace=False), "noise"] = np.nan
+    if kind == "regression":
+        df["y"] = (3 * x1 - 2 * x2 + rng.normal(scale=1.0, size=n)).round(3)
+        brief = {"task_type": "regression", "positive_class": None, "success_metric": "r2"}
+    else:
+        score = x1 + 0.5 * x2 + rng.normal(scale=0.6, size=n)
+        df["y"] = np.select([score < -0.5, score < 0.5], ["low", "mid"], "high")
+        brief = {
+            "task_type": "classification",
+            "positive_class": None,
+            "success_metric": "f1_macro",
+        }
+    df.to_csv(path, index=False)
+    return {"question": "Prevedi y", "target": "y", "threshold": 0.5, **brief}
+
+
+@pytest.mark.parametrize("kind", ["regression", "multiclass"])
+def test_reference_scripts_for_other_problems_pass_the_pipeline_checks(kind, tmp_path):
+    data = tmp_path / CSV_NAME
+    brief = other_problem(kind, data)
+    run = Run.create(data, base=tmp_path / "runs", run_id=kind)
+    (run.artifacts_dir / "brief.json").write_text(
+        json.dumps(Brief.model_validate(brief).model_dump())
+    )
+    assert all(r.ok for r in run_checks(run, "plan")), run_checks(run, "plan")
+
+    task = "regression" if kind == "regression" else "classification"
+    profile_code = python_blocks("data_engineer")[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
+    profile_code = profile_code.replace(
+        PROFILE_LINE, f'target, positive, task = "y", None, "{task}"'
+    )
+    profile = json.loads(execute(run, "profilo.py", profile_code).splitlines()[-1])
+    methods = {c["method"] for c in profile["leakage_checks"]}
+    expected = (
+        {"abs_spearman", "correlation_ratio"}
+        if kind == "regression"
+        else {"single_feature_auc", "cramers_v"}
+    )
+    assert methods == expected and not any(c["suspect"] for c in profile["leakage_checks"])
+    prep_code = python_blocks("data_engineer")[1].replace("input/NOME.csv", f"input/{CSV_NAME}")
+    execute(run, "prepara.py", prep_code)
+    quality = QualityReport.model_validate_json(
+        (run.artifacts_dir / "quality_report.json").read_text()
+    )
+    assert quality.split.stratified_by == (None if kind == "regression" else "y")
+    prepare = run_checks(run, "prepare")
+    assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
+
+    execute(run, "modello.py", reference(kind), timeout=240)
+    metrics = Metrics.model_validate_json((run.artifacts_dir / "metrics.json").read_text())
+    assert metrics.metric == brief["success_metric"] and metrics.test.value > metrics.baseline.test
+    model = run_checks(run, "model")
+    assert all(r.ok for r in model), [r for r in model if not r.ok]

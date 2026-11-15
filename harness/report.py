@@ -83,9 +83,8 @@ def _verdict(v: Verdict) -> str:
     return f"<h2>Verifica indipendente</h2><ul>{_items(lines)}</ul>"
 
 
-def _checks_only(state: dict) -> str:
-    if "evaluate" in state.get("stage_names", ["evaluate"]):
-        return ""
+def _checks_only() -> str:
+    # Senza giudizio dell'Evaluator (spento, saltato, mai arrivato) verificano solo i controlli.
     return (
         "<h2>Verifica</h2><ul><li>Solo le verifiche automatiche del codice (schema, split, "
         "leakage, baseline, scelta del modello, coerenza tra test e CV): l'Evaluator non era "
@@ -135,7 +134,7 @@ def render_report(run: Run) -> Path:
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
         _data(quality) if quality else "",
-        _verdict(review) if review else _checks_only(state),
+        _verdict(review) if review else _checks_only(),
         f"<h2>Problemi trovati durante il lavoro</h2><ul>{_items(history)}</ul>",
         f"<h2>Limiti</h2><ul>{_items(failed_checks + narrative.note)}</ul>",
     ]

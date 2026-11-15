@@ -21,8 +21,39 @@ class Transformation(BaseModel):
     script: str  # percorso in scripts/ dello script che ha prodotto i numeri a supporto
 
 
-# Soglie del leakage: una colonna così contiene quasi il target. Le usano il contratto e checks.py.
-SUSPECT_AT = {"single_feature_auc": 0.9, "cramers_v": 0.6}
+# Soglie del leakage per metodo. Una colonna così contiene quasi il target, ma la soglia non basta:
+# su un problema facile anche le colonne legittime la superano (wine: 6 colonne con AUC tra 0.93 e
+# 0.985, misurato in M7). Una colonna con leakage spicca sulle altre: oltre la soglia deve superare
+# di STAND_OUT_BY la forza tipica delle colonne (mediana), oppure determinare quasi da sola il
+# target. Le usano il contratto e checks.py.
+SUSPECT_AT = {
+    "single_feature_auc": 0.9,  # numerica, classificazione (max sulle classi di max(auc, 1-auc))
+    "cramers_v": 0.6,  # categorica, classificazione
+    "abs_spearman": 0.9,  # numerica, regressione
+    "correlation_ratio": 0.9,  # categorica, regressione
+}
+STAND_OUT_BY = 0.25
+NEARLY_DETERMINES = 0.98
+
+
+def strength(method: str, value: float) -> float:
+    """Forza dell'associazione da 0 a 1, confrontabile tra metodi (l'AUC parte da 0.5)."""
+    return 2 * value - 1 if method == "single_feature_auc" else value
+
+
+def expected_suspects(checks: list[tuple[str, str, float]]) -> set[str]:
+    """Colonne sospette tra (colonna, metodo, valore): sopra soglia e fuori scala sulle altre."""
+    if not checks:
+        return set()
+    forces = sorted(strength(m, v) for _, m, v in checks)
+    mid = len(forces) // 2
+    median = forces[mid] if len(forces) % 2 else (forces[mid - 1] + forces[mid]) / 2
+    return {
+        c
+        for c, m, v in checks
+        if (v >= SUSPECT_AT[m] and strength(m, v) >= median + STAND_OUT_BY)
+        or strength(m, v) >= NEARLY_DETERMINES
+    }
 
 
 class LeakageCheck(BaseModel):
@@ -31,22 +62,9 @@ class LeakageCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     column: str
-    # single_feature_auc: max(auc, 1-auc) di una colonna numerica; cramers_v: associazione di una
-    # colonna categorica con il target.
-    method: Literal["single_feature_auc", "cramers_v"]
+    method: Literal["single_feature_auc", "cramers_v", "abs_spearman", "correlation_ratio"]
     value: float = Field(ge=0, le=1)
     suspect: bool
-
-    @model_validator(mode="after")
-    def _suspect_follows_the_threshold(self) -> Self:
-        # La soglia la fissa il contratto, non lo script del modello (un modello l'ha cambiata).
-        expected = self.value >= SUSPECT_AT[self.method]
-        if self.suspect != expected:
-            raise ValueError(
-                f"{self.column}: suspect deve essere {str(expected).lower()} per {self.method} = "
-                f"{self.value} (soglia {SUSPECT_AT[self.method]})"
-            )
-        return self
 
 
 class SplitInfo(BaseModel):
@@ -56,7 +74,7 @@ class SplitInfo(BaseModel):
 
     seed: int
     test_fraction: float = Field(gt=0, lt=1)
-    stratified_by: str | None
+    stratified_by: str | None  # None per la regressione: lo split non si stratifica
     n_train: int = Field(gt=0)
     n_test: int = Field(gt=0)
 
@@ -75,6 +93,19 @@ class QualityReport(BaseModel):
     # Presente quando il Data Engineer produce anche clean.parquet (pipeline completa).
     split: SplitInfo | None = None
 
+    @model_validator(mode="after")
+    def _suspects_follow_the_rule(self) -> Self:
+        # La regola la fissa il contratto, non lo script del modello (che ha già cambiato soglia).
+        expected = expected_suspects([(c.column, c.method, c.value) for c in self.leakage_checks])
+        declared = {c.column for c in self.leakage_checks if c.suspect}
+        if declared != expected:
+            raise ValueError(
+                f"suspect deve essere true esattamente per {sorted(expected) or 'nessuna colonna'}"
+                f" (dichiarate: {sorted(declared) or 'nessuna'}): soglia del metodo e colonna che "
+                f"spicca sulle altre di almeno {STAND_OUT_BY}"
+            )
+        return self
+
 
 class Brief(BaseModel):
     """Domanda, metrica e soglia di successo, fissate dal Planner prima di vedere i risultati."""
@@ -90,6 +121,20 @@ class Brief(BaseModel):
     threshold: float | None = None
     constraints: list[str] = []
     costs: dict[str, float] | None = None
+
+
+# Tipi di problema supportati e la loro metrica: sempre "più alto è meglio", così le verifiche su
+# baseline, utilità e coerenza tra test e CV valgono per tutti.
+METRIC_FOR = {"binary": "roc_auc", "multiclass": "f1_macro", "regression": "r2"}
+
+
+def problem_kind(brief: Brief) -> str | None:
+    """binary (c'è una classe positiva), multiclass, regression; None se non supportato."""
+    if brief.task_type == "regression":
+        return "regression"
+    if brief.task_type == "classification":
+        return "binary" if brief.positive_class is not None else "multiclass"
+    return None
 
 
 class Baseline(BaseModel):

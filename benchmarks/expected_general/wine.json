@@ -1,0 +1,36 @@
+{
+  "dataset": "wine",
+  "goal": "Prevedi la varietà del vino (colonna cultivar, tre classi). Metrica F1 macro, soglia 0.9.",
+  "task_type": "classification",
+  "target": "cultivar",
+  "metric": "f1_macro",
+  "rows": 178,
+  "columns": [
+    "alcohol",
+    "malic_acid",
+    "ash",
+    "alcalinity_of_ash",
+    "magnesium",
+    "total_phenols",
+    "flavanoids",
+    "nonflavanoid_phenols",
+    "proanthocyanins",
+    "color_intensity",
+    "hue",
+    "od280/od315_of_diluted_wines",
+    "proline",
+    "cultivar"
+  ],
+  "seed": 42,
+  "test_fraction": 0.3,
+  "reference": {
+    "model": "LogisticRegression(max_iter=1000)",
+    "cv_mean": 0.9834,
+    "cv_std": 0.0203,
+    "test": 0.9829,
+    "ci_low": 0.9442,
+    "ci_high": 1.0,
+    "baseline_test": 0.1867,
+    "n_test": 54
+  }
+}

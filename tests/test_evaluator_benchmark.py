@@ -30,24 +30,19 @@ def modeler_spec():
 
 
 def test_every_fault_changes_exactly_one_line_of_the_real_reference_script():
-    spec = modeler_spec()
-    clean = modeler_script(spec, None)
-    assert "test_evaluations" in clean and clean in spec.system_prompt
+    clean = modeler_script(None)
+    assert "test_evaluations" in clean
     for fault, (old, new) in FAULTS.items():
-        changed = modeler_script(spec, fault)
+        changed = modeler_script(fault)
         assert old not in changed and new in changed
         assert changed.replace(new, old) == clean
 
 
-def test_a_changed_reference_script_is_refused_instead_of_silently_running_without_fault():
-    spec = modeler_spec()
-    other = spec.model_copy(
-        update={"system_prompt": spec.system_prompt.replace(FAULTS["select_on_test"][0], "x")}
-    )
+def test_a_changed_reference_script_is_refused_instead_of_silently_running_without_fault(tmp_path):
+    original = modeler_script(None)
+    (tmp_path / "modello_binary.py").write_text(original.replace(FAULTS["select_on_test"][0], "x"))
     with pytest.raises(ValueError, match="select_on_test"):
-        modeler_script(other, "select_on_test")
-    with pytest.raises(ValueError, match="script di riferimento"):
-        modeler_script(spec.model_copy(update={"system_prompt": "niente codice"}), None)
+        modeler_script("select_on_test", reference_dir=tmp_path)
 
 
 @pytest.fixture

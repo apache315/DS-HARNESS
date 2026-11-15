@@ -108,8 +108,10 @@ class PolicyClient:
         return actions[step] if step < 4 else done()
 
     def modeler(self, step, messages, blocks, csv):
+        # Lo script di riferimento arriva nel task, scelto dall'orchestratore per tipo di problema.
+        script = re.search(r"```python\n(.*?)```", messages[0].text, flags=re.S).group(1)
         actions = [
-            call("write_file", 0, path="scripts/modello.py", content=blocks[0]),
+            call("write_file", 0, path="scripts/modello.py", content=script),
             call("run_python", 1, path="scripts/modello.py", timeout_s=240),
         ]
         return actions[step] if step < 2 else done()
@@ -324,3 +326,54 @@ def test_a_lesson_does_not_remove_columns_from_a_dataset_without_suspects(
     plain = pd.read_csv(data)
     clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
     assert set(clean.columns) == set(plain.columns) | {"split"}  # nessuna colonna tolta
+
+
+class OtherProblemClient(PolicyClient):
+    """Come PolicyClient, ma per regressione o più classi: brief e profilo adattati al problema."""
+
+    def __init__(self, brief, task):
+        super().__init__()
+        self.brief, self.task = brief, task
+        self.model_tasks: list[str] = []
+
+    def planner(self, step, messages, blocks, csv):
+        write = call("write_file", 0, path="artifacts/brief.json", content=json.dumps(self.brief))
+        return [write, done()][step]
+
+    def data_engineer(self, step, messages, blocks, csv):
+        from tests.test_reference_scripts import PROFILE_LINE
+
+        line = f'target, positive, task = "y", None, "{self.task}"'
+        return super().data_engineer(
+            step, messages, [blocks[0].replace(PROFILE_LINE, line), blocks[1]], csv
+        )
+
+    def modeler(self, step, messages, blocks, csv):
+        self.model_tasks.append(messages[0].text)
+        return super().modeler(step, messages, blocks, csv)
+
+
+@pytest.mark.parametrize("kind", ["regression", "multiclass"])
+def test_regression_and_multiclass_run_end_to_end_without_the_binary_only_evaluator(kind, tmp_path):
+    from tests.test_reference_scripts import other_problem
+
+    data = tmp_path / CSV_NAME
+    brief = {"schema_version": 1, **other_problem(kind, data)}
+    client = OtherProblemClient(brief, "regression" if kind == "regression" else "classification")
+    run = Run.create(data, base=tmp_path / "runs", run_id=kind)
+    result = run_pipeline(
+        run, "obiettivo", client, specs(), default_registry()
+    )  # Evaluator incluso
+    assert result.status == "approved", result.stages
+    assert "evaluator" not in client.calls  # saltato: verifica.py è solo binario
+    (task,) = set(client.model_tasks)
+    assert f"Script di riferimento per questo problema ({kind})" in task
+    metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
+    assert metrics["metric"] == brief["success_metric"]
+    assert metrics["test"]["value"] > metrics["baseline"]["test"] + 0.2
+    quality = json.loads((run.artifacts_dir / "quality_report.json").read_text())
+    assert quality["split"]["stratified_by"] == (None if kind == "regression" else "y")
+    page = (run.artifacts_dir / "report.html").read_text()
+    assert f"{metrics['test']['value']:.3f}" in page
+    skipped = [json.loads(line) for line in (run.root / "events.jsonl").read_text().splitlines()]
+    assert any(e["kind"] == "stage_skipped" and e.get("stage") == "evaluate" for e in skipped)

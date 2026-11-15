@@ -538,3 +538,86 @@ def test_a_lucky_test_whose_interval_still_includes_the_cv_is_not_stopped(run):
 def test_a_small_gap_passes_even_with_a_narrow_interval(run):
     put(run, "metrics.json", two_models(test=0.831, ci_low=0.79))  # il caso s4: +0.05
     assert by_name(check_metrics(run))["test coerente con la CV"].ok
+
+
+# --- tipi di problema (M7) -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("brief", "ok"),
+    [
+        ({**BRIEF}, True),  # binaria: roc_auc
+        ({**BRIEF, "positive_class": None, "success_metric": "f1_macro"}, True),  # più classi
+        (
+            {**BRIEF, "task_type": "regression", "positive_class": None, "success_metric": "r2"},
+            True,
+        ),
+        ({**BRIEF, "positive_class": None}, False),  # più classi con roc_auc
+        (
+            {**BRIEF, "task_type": "regression", "positive_class": None, "success_metric": "rmse"},
+            False,
+        ),
+        ({**BRIEF, "success_metric": "accuracy"}, False),
+    ],
+)
+def test_the_metric_must_fit_the_kind_of_problem(run, brief, ok):
+    put(run, "brief.json", brief)
+    metric = by_name(check_brief(run))["brief: metrica adatta al problema"]
+    assert metric.ok is ok and metric.severity == "blocker"
+
+
+def test_an_unsupported_kind_of_problem_is_a_blocker_for_the_planner(run):
+    put(run, "brief.json", {**BRIEF, "task_type": "clustering", "positive_class": None})
+    results = by_name(check_brief(run))
+    assert not results["brief: tipo di problema supportato"].ok
+    assert "brief: metrica adatta al problema" not in results  # non ha senso controllarla
+    tagged = {r.name: r for r in run_checks(run, "plan")}
+    assert tagged["brief: tipo di problema supportato"].send_back_to == "planner"
+
+
+def test_a_regression_also_needs_a_target(run):
+    regression = {**BRIEF, "task_type": "regression", "positive_class": None, "target": None}
+    put(run, "brief.json", {**regression, "success_metric": "r2"})
+    assert not by_name(check_brief(run))["brief: target dichiarato"].ok
+
+
+def regression_frame(seed=7, n=200):
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=n)
+    df = pd.DataFrame({"x": x, "z": rng.normal(size=n), "y": x + rng.normal(size=n)})  # rho ~0.7
+    df["split"] = np.where(np.arange(n) < 140, "train", "test")
+    return df, rng
+
+
+REGRESSION_BRIEF = {
+    **BRIEF, "task_type": "regression", "target": "y", "positive_class": None,
+    "success_metric": "r2",
+}  # fmt: skip
+
+
+def test_the_regression_leakage_screen_passes_a_strong_real_column(run):
+    df, _ = regression_frame()
+    put(run, "brief.json", REGRESSION_BRIEF)
+    put_parquet(run, df)
+    (r,) = check_leakage_screen(run)
+    assert r.ok
+
+
+def test_the_regression_leakage_screen_stops_a_near_copy_of_the_target(run):
+    df, rng = regression_frame()
+    df["leak"] = df["y"] + rng.normal(scale=0.01, size=len(df))
+    put(run, "brief.json", REGRESSION_BRIEF)
+    put_parquet(run, df)
+    (r,) = check_leakage_screen(run)
+    assert not r.ok and "leak (|Spearman| 1.000)" in r.detail and "x (" not in r.detail
+
+
+def test_a_single_dominant_column_among_noise_is_flagged_even_if_real(run):
+    # Limite dichiarato: una colonna vera che da sola spiega quasi tutto il target, tra colonne di
+    # rumore, ha il profilo di un leakage. La regola la segnala: la verifica spetta al dominio.
+    df, rng = regression_frame()
+    df["y"] = 3 * df["x"] + rng.normal(size=len(df))
+    put(run, "brief.json", REGRESSION_BRIEF)
+    put_parquet(run, df)
+    (r,) = check_leakage_screen(run)
+    assert not r.ok and "x (|Spearman|" in r.detail

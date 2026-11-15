@@ -112,6 +112,12 @@ def report(rows_in=N, suspects=(), checked=(), duplicates_found=0):
         {"column": c, "method": "single_feature_auc", "value": 0.55, "suspect": False}
         for c in checked
     ]
+    # Colonne ordinarie di sfondo, come in un dataset vero: una colonna sospetta deve spiccare su di
+    # esse (regola del contratto).
+    checks += [
+        {"column": f"_bg{i}", "method": "single_feature_auc", "value": 0.55, "suspect": False}
+        for i in range(4)
+    ]
     return QualityReport(
         rows_in=rows_in,
         rows_out=rows_in,

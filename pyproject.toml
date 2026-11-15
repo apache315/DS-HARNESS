@@ -31,8 +31,9 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# Il piano è markdown con blocchi Python; runs/ contiene script generati dagli agenti: ruff li ignora.
-extend-exclude = ["*.md", "runs", "data"]
+# Il piano è markdown con blocchi Python; runs/ contiene script generati dagli agenti; gli script di
+# riferimento in agents/reference sono testo del prompt (cambiarli cambia ciò che vede il modello).
+extend-exclude = ["*.md", "runs", "data", "agents/reference"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

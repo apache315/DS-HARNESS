@@ -74,16 +74,44 @@ def test_quality_report_validation():
         QualityReport(**{**ok, "transformations": no_script})
 
 
-def test_suspect_follows_the_threshold_of_its_method():
-    from harness.schemas import SUSPECT_AT, LeakageCheck
+def leakage_report(values, suspects=()):
+    checks = [
+        {"column": c, "method": m, "value": v, "suspect": c in suspects} for c, m, v in values
+    ]
+    return {
+        "rows_in": 10, "rows_out": 10, "missing_by_column": {}, "duplicates_found": 0,
+        "duplicates_removed": 0, "transformations": [], "leakage_checks": checks,
+    }  # fmt: skip
 
-    def check(method, value, suspect):
-        return LeakageCheck(column="c", method=method, value=value, suspect=suspect)
 
-    assert check("single_feature_auc", SUSPECT_AT["single_feature_auc"], True).suspect
-    assert not check("single_feature_auc", 0.63, False).suspect
-    assert check("cramers_v", 0.63, True).suspect  # stessa cifra, metodo diverso: sospetta
-    with pytest.raises(ValidationError, match="soglia 0.9"):
-        check("single_feature_auc", 0.63, True)  # la soglia di 0.6 applicata all'AUC: rifiutata
-    with pytest.raises(ValidationError, match="suspect deve essere true"):
-        check("cramers_v", 0.74, False)
+HARD = [(f"c{i}", "single_feature_auc", 0.6) for i in range(8)]  # come credit-g
+
+
+def test_a_column_over_the_threshold_that_stands_out_is_suspect():
+    values = HARD + [("leak", "single_feature_auc", 0.96)]
+    assert QualityReport.model_validate(leakage_report(values, {"leak"}))
+    with pytest.raises(ValidationError, match="leak"):
+        QualityReport.model_validate(leakage_report(values))  # non dichiararla: rifiutato
+
+
+def test_on_an_easy_problem_strong_columns_are_not_leakage():
+    easy = [(f"c{i}", "single_feature_auc", 0.95) for i in range(6)] + HARD[:3]  # come wine
+    assert QualityReport.model_validate(leakage_report(easy))
+    with pytest.raises(ValidationError, match="nessuna colonna"):
+        QualityReport.model_validate(
+            leakage_report(easy, {"c0"})
+        )  # la soglia 0.6 sull'AUC di Gemma
+
+
+def test_a_column_that_nearly_determines_the_target_is_always_suspect():
+    easy = [(f"c{i}", "single_feature_auc", 0.95) for i in range(6)]
+    values = easy + [("copy", "cramers_v", 0.99)]
+    assert QualityReport.model_validate(leakage_report(values, {"copy"}))
+
+
+def test_regression_methods_follow_the_same_rule():
+    values = [(f"c{i}", "abs_spearman", 0.4) for i in range(6)] + [
+        ("leak", "abs_spearman", 0.97),
+        ("group", "correlation_ratio", 0.3),
+    ]
+    assert QualityReport.model_validate(leakage_report(values, {"leak"}))

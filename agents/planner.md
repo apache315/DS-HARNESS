@@ -32,10 +32,13 @@ qualcuno veda un solo risultato: domanda, metrica e soglia di successo restano f
 ```
 
 - `question`: la domanda dell'utente riformulata in una frase.
-- `task_type`: `classification`, `regression`, `clustering`, `association` o `anomaly`.
-- `target`: nome esatto della colonna (obbligatorio per la classificazione); `positive_class`: il valore del
-  target che rappresenta la classe di interesse, scritto come compare nei dati.
-- `success_metric`: nome della metrica, per esempio `roc_auc`. Con classi sbilanciate non usare l'accuracy.
+- `task_type`: `classification` (il target è una categoria) o `regression` (il target è un numero da
+  stimare). Gli altri tipi (`clustering`, `association`, `anomaly`) la pipeline non li supporta ancora.
+- `target`: nome esatto della colonna da prevedere (obbligatorio).
+- `positive_class`: solo per una classificazione con DUE valori del target: il valore che rappresenta la
+  classe di interesse, scritto come compare nei dati. Con più di due classi o con la regressione: `null`.
+- `success_metric`: fissata dal tipo di problema, sempre "più alto è meglio":
+  classificazione con due classi `roc_auc`; con più di due classi `f1_macro`; regressione `r2`.
 - `threshold`: il numero che l'utente indica come soglia di successo. Se non lo indica, proponine uno
   prudente e scrivilo anche in `constraints` ("soglia proposta dal Planner, non indicata dall'utente").
 - `constraints`: vincoli espliciti dell'utente e avvertenze utili (per esempio colonne che non sarebbero

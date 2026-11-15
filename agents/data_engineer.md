@@ -24,29 +24,48 @@ e scrivi un rapporto di qualità strutturato.
 ## Come lavorare
 
 1. `list_files` e prime righe del CSV.
-2. Scrivi `scripts/profilo.py` partendo da questo schema (adatta nome del file, colonna target e
-   classe di interesse a ciò che dice il task) ed eseguilo. Lo script scrive `artifacts/quality_report.json`:
+2. Scrivi `scripts/profilo.py` partendo da questo schema (adatta nome del file, colonna target, classe
+   di interesse e tipo di problema a ciò che dice il task: `task` è `classification` o `regression`,
+   `positive` è `None` con più di due classi o con la regressione) ed eseguilo. Lo script scrive `artifacts/quality_report.json`:
    tu non lo scrivi a mano.
 
 ```python
 import json
+import numpy as np
 import pandas as pd
+from scipy.stats import spearmanr
 from scipy.stats.contingency import association
 from sklearn.metrics import roc_auc_score
 
 df = pd.read_csv("input/NOME.csv")
-target, positive = "class", "bad"          # dal task
-y = (df[target] == positive).astype(int)
+target, positive, task = "class", "bad", "classification"   # dal task; positive = None se più classi
+limits = {"single_feature_auc": 0.9, "cramers_v": 0.6, "abs_spearman": 0.9, "correlation_ratio": 0.9}
+y = df[target] if task == "regression" else df[target].astype(str)
+classes = [positive] if positive is not None else sorted(y.unique())
 checks = []
 for col in df.columns.drop(target):
-    if pd.api.types.is_numeric_dtype(df[col]):
-        auc = roc_auc_score(y, df[col].fillna(df[col].median()))
-        v, method, limit = max(auc, 1 - auc), "single_feature_auc", 0.9
+    x = df[col]
+    if pd.api.types.is_numeric_dtype(x):
+        if x.nunique() < 2:
+            continue
+        x = x.fillna(x.median())
+        if task == "regression":
+            method, v = "abs_spearman", abs(spearmanr(x, y).statistic)
+        else:
+            method, v = "single_feature_auc", max(max(a, 1 - a) for a in (roc_auc_score(y == k, x) for k in classes))
+    elif x.nunique() <= len(x) / 2:
+        if task == "regression":
+            g = y.groupby(x.astype(str))
+            method, v = "correlation_ratio", ((g.count() * (g.mean() - y.mean()) ** 2).sum() / ((y - y.mean()) ** 2).sum()) ** 0.5
+        else:
+            method, v = "cramers_v", association(pd.crosstab(x, y), method="cramer")
     else:
-        v = association(pd.crosstab(df[col], y), method="cramer")
-        method, limit = "cramers_v", 0.6
-    v = round(float(v), 4)
-    checks.append({"column": col, "method": method, "value": v, "suspect": bool(v >= limit)})
+        continue
+    checks.append({"column": col, "method": method, "value": round(float(v), 4)})
+force = [2 * c["value"] - 1 if c["method"] == "single_feature_auc" else c["value"] for c in checks]
+middle = float(np.median(force))
+for c, f in zip(checks, force):   # sospetta: oltre la soglia e fuori scala rispetto alle altre colonne
+    c["suspect"] = bool((c["value"] >= limits[c["method"]] and f >= middle + 0.25) or f >= 0.98)
 report = {"schema_version": 1, "rows_in": len(df), "rows_out": len(df),
           "missing_by_column": {c: int(n) for c, n in df.isna().sum().items() if n},
           "duplicates_found": int(df.duplicated().sum()), "duplicates_removed": 0,
@@ -70,14 +89,15 @@ import json
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-report = json.load(open("artifacts/quality_report.json"))
-target, seed, test_fraction = "class", 42, 0.3          # dal brief e dal task
-drop = []                                               # colonne da togliere: solo quelle segnalate
+report, brief = json.load(open("artifacts/quality_report.json")), json.load(open("artifacts/brief.json"))
+target, seed, test_fraction = brief["target"], 42, 0.3        # seed e quota dal task
+strata = None if brief["task_type"] == "regression" else target  # si stratifica solo una classificazione
+drop = []                                                     # colonne da togliere: solo quelle segnalate
 df = pd.read_csv("input/NOME.csv")
 rows_in = len(df)
 df = df.drop_duplicates().drop(columns=drop)
 train_idx, test_idx = train_test_split(
-    df.index, test_size=test_fraction, stratify=df[target], random_state=seed
+    df.index, test_size=test_fraction, stratify=df[strata] if strata else None, random_state=seed
 )
 df["split"] = "train"
 df.loc[test_idx, "split"] = "test"
@@ -89,7 +109,7 @@ report["duplicates_removed"] = rows_in - len(df)
 report["transformations"] = [{"description": f"Rimossa la colonna {c}: leakage ({values.get(c)})",
                               "reason": "contiene quasi il target", "script": "scripts/prepara.py"}
                              for c in drop]
-report["split"] = {"seed": seed, "test_fraction": test_fraction, "stratified_by": target,
+report["split"] = {"seed": seed, "test_fraction": test_fraction, "stratified_by": strata,
                    "n_train": len(df) - n_test, "n_test": n_test}
 json.dump(report, open("artifacts/quality_report.json", "w"), indent=1)
 print(json.dumps({k: report[k] for k in ("rows_out", "duplicates_removed", "transformations", "split")}))
@@ -105,8 +125,9 @@ correggile e rifai tutto: per una colonna con leakage (contiene quasi il target)
 
 - `rows_in`: righe di dati; `rows_out`: righe di `clean.parquet` (uguale a `rows_in` senza pipeline).
 - `duplicates_found`: righe duplicate esatte; `duplicates_removed`: quante ne ha tolte `prepara.py`.
-- `leakage_checks`: una voce per ogni colonna. `suspect` è `true` per AUC a feature singola ≥ 0.9 o Cramér's V
-  ≥ 0.6: una colonna così contiene quasi il target e non sarebbe nota al momento della decisione.
+- `leakage_checks`: una voce per ogni colonna. `suspect` è `true` per una colonna oltre la soglia del suo
+  metodo che spicca sulle altre: contiene quasi il target e non sarebbe nota al momento della decisione.
+  Lo calcola lo script; il contratto rifiuta un rapporto con la regola cambiata.
 - `transformations` e `split`: li scrive `prepara.py`.
 
 ## Regole di onestà

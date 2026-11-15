@@ -14,27 +14,27 @@ from typing import Literal
 
 import pandas as pd
 from pydantic import ValidationError
+from scipy.stats import spearmanr
 from scipy.stats.contingency import association
 from sklearn.metrics import roc_auc_score
 
 from harness.events import read_events
 from harness.run import Run
 from harness.schemas import (
-    SUSPECT_AT,
+    METRIC_FOR,
     Brief,
     Issue,
     Metrics,
     Narrative,
     QualityReport,
     Verdict,
+    expected_suspects,
+    problem_kind,
 )
 
 Severity = Literal["blocker", "major", "minor"]
 TEST_FRACTION_RANGE = (0.1, 0.5)
 MAX_TARGET_RATE_GAP = 0.1  # differenza ammessa tra train e test nella quota della classe positiva
-# Soglie dello screening di leakage (come nel prompt del Data Engineer, ma ricalcolate dal codice).
-AUC_SUSPECT = SUSPECT_AT["single_feature_auc"]
-CRAMERS_V_SUSPECT = SUSPECT_AT["cramers_v"]
 MAX_UNIQUE_SHARE = (
     0.5  # una categorica quasi tutta di valori distinti è un identificatore, non un segnale
 )
@@ -77,16 +77,38 @@ def check_brief(run: Run) -> list[CheckResult]:
             )
         ]
     out = [CheckResult("brief valido", "blocker", True, "schema rispettato", "brief.json")]
-    if brief.task_type == "classification":
-        out.append(
-            CheckResult(
-                "brief: target dichiarato",
-                "blocker",
-                bool(brief.target),
-                "la classificazione richiede `target`" if not brief.target else brief.target,
-                "brief.json",
-            )
+    kind = problem_kind(brief)
+    out.append(
+        CheckResult(
+            "brief: tipo di problema supportato",
+            "blocker",
+            kind is not None,
+            f"{brief.task_type}: supportati classificazione (binaria o a più classi) e regressione"
+            if kind is None
+            else kind,
+            "brief.json",
         )
+    )
+    if kind is None:
+        return out
+    out.append(
+        CheckResult(
+            "brief: target dichiarato",
+            "blocker",
+            bool(brief.target),
+            "serve `target`, la colonna da prevedere" if not brief.target else brief.target,
+            "brief.json",
+        )
+    )
+    out.append(
+        CheckResult(
+            "brief: metrica adatta al problema",
+            "blocker",
+            brief.success_metric == METRIC_FOR[kind],
+            f"{brief.success_metric}; per {kind} la metrica è {METRIC_FOR[kind]}",
+            "brief.json",
+        )
+    )
     out.append(
         CheckResult(
             "brief: soglia di successo fissata",
@@ -247,20 +269,22 @@ def check_split(run: Run) -> list[CheckResult]:
             )
         )
     if brief is not None and brief.target and brief.target in data.columns:
-        positive = brief.positive_class
-        column = data[brief.target]
-        flag = (column.astype(str) == positive) if positive is not None else column
-        train_rate = float(flag[df["split"] == "train"].mean())
-        test_rate = float(flag[df["split"] == "test"].mean())
-        out.append(
-            CheckResult(
-                "split stratificato sul target",
-                "major",
-                abs(train_rate - test_rate) <= MAX_TARGET_RATE_GAP,
-                f"quota positiva: train {train_rate:.3f}, test {test_rate:.3f}",
-                f,
+        if problem_kind(brief) != "regression":  # la regressione non si stratifica
+            column = data[brief.target].astype(str)
+            train_share = column[df["split"] == "train"].value_counts(normalize=True)
+            test_share = column[df["split"] == "test"].value_counts(normalize=True)
+            gaps = train_share.subtract(test_share, fill_value=0).abs()
+            worst = str(gaps.idxmax())
+            out.append(
+                CheckResult(
+                    "split stratificato sul target",
+                    "major",
+                    float(gaps.max()) <= MAX_TARGET_RATE_GAP,
+                    f"classe {worst}: train {train_share.get(worst, 0):.3f}, "
+                    f"test {test_share.get(worst, 0):.3f}",
+                    f,
+                )
             )
-        )
     elif brief is not None and brief.target:
         out.append(
             CheckResult(
@@ -456,11 +480,56 @@ def check_narrative(run: Run) -> list[CheckResult]:
     ]  # fmt: skip
 
 
+LEAKAGE_LABEL = {
+    "single_feature_auc": "AUC",
+    "cramers_v": "Cramér's V",
+    "abs_spearman": "|Spearman|",
+    "correlation_ratio": "eta",
+}
+
+
+def _correlation_ratio(categories: pd.Series, y: pd.Series) -> float:
+    groups = y.groupby(categories.astype(str))
+    total = float(((y - y.mean()) ** 2).sum())
+    between = float((groups.count() * (groups.mean() - y.mean()) ** 2).sum())
+    return (between / total) ** 0.5 if total else 0.0
+
+
+def leakage_values(
+    df: pd.DataFrame, target: str, regression: bool, positive: str | None
+) -> list[tuple[str, str, float]]:
+    """(colonna, metodo, valore) per ogni colonna: la misura di quanto contiene il target."""
+    y = df[target] if regression else df[target].astype(str)
+    classes = [positive] if positive is not None else sorted(y.unique())
+    out = []
+    for col in df.columns.drop(target):
+        x = df[col]
+        if pd.api.types.is_numeric_dtype(x):
+            if x.nunique() < 2:
+                continue
+            x = x.fillna(x.median())
+            if regression:
+                rho = spearmanr(x, y).statistic
+                out.append((col, "abs_spearman", round(abs(float(rho)), 4)))
+            else:
+                aucs = [roc_auc_score(y == k, x) for k in classes if 0 < (y == k).sum() < len(y)]
+                if aucs:
+                    best = max(max(a, 1 - a) for a in aucs)
+                    out.append((col, "single_feature_auc", round(float(best), 4)))
+        elif x.nunique() <= MAX_UNIQUE_SHARE * len(x):
+            if regression:
+                out.append((col, "correlation_ratio", round(_correlation_ratio(x, y), 4)))
+            else:
+                v = float(association(pd.crosstab(x, y), method="cramer"))
+                out.append((col, "cramers_v", round(v, 4)))
+    return out
+
+
 def check_leakage_screen(run: Run) -> list[CheckResult]:
     """Ricalcola nel codice, sulle sole righe di train, quali colonne contengono quasi il target.
 
-    Non dipende da ciò che l'agente ha dichiarato: AUC a feature singola per le numeriche e
-    Cramér's V per le categoriche.
+    Non dipende da ciò che l'agente ha dichiarato. Stessa regola del contratto: oltre la soglia del
+    metodo, e fuori scala rispetto alle altre colonne (`expected_suspects`).
     """
     brief = _load(run, "brief.json", Brief)
     path = run.artifacts_dir / "clean.parquet"
@@ -470,30 +539,13 @@ def check_leakage_screen(run: Run) -> list[CheckResult]:
     df = pd.read_parquet(path)
     if "split" not in df.columns or brief.target not in df.columns:
         return []
-    train = df[df["split"] == "train"]
-    positive = brief.positive_class
-    y = (
-        (train[brief.target].astype(str) == positive)
-        if positive is not None
-        else train[brief.target]
-    )
-    y = y.astype(int)
-    if y.nunique() < 2:
+    train = df[df["split"] == "train"].drop(columns="split")
+    regression = brief.task_type == "regression"
+    if train[brief.target].nunique() < 2:
         return []
-    suspects = []
-    for col in train.columns.drop([brief.target, "split"]):
-        values = train[col]
-        if pd.api.types.is_numeric_dtype(values):
-            if values.nunique() < 2:
-                continue
-            auc = roc_auc_score(y, values.fillna(values.median()))
-            score = max(auc, 1 - auc)
-            if score >= AUC_SUSPECT:
-                suspects.append(f"{col} (AUC {score:.3f})")
-        elif values.nunique() <= MAX_UNIQUE_SHARE * len(values):
-            v = float(association(pd.crosstab(values, y), method="cramer"))
-            if v >= CRAMERS_V_SUSPECT:
-                suspects.append(f"{col} (Cramér's V {v:.3f})")
+    values = leakage_values(train, brief.target, regression, brief.positive_class)
+    flagged = expected_suspects(values)
+    suspects = [f"{c} ({LEAKAGE_LABEL[m]} {v:.3f})" for c, m, v in values if c in flagged]
     return [
         CheckResult(
             "nessuna colonna con leakage evidente",
