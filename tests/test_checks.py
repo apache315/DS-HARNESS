@@ -212,14 +212,15 @@ def test_metrics_checks_pass_for_a_sound_result(run):
     put(run, "quality_report.json", quality())
     put(run, "metrics.json", metrics())
     results = check_metrics(run)
-    assert all(r.ok for r in results) and len(results) == 5
+    assert all(r.ok for r in results) and len(results) == 7
 
 
 @pytest.mark.parametrize(
     ("override", "failing", "severity"),
     [
         ({"evals": 2}, "test set usato una sola volta", "blocker"),
-        ({"best_cv": 0.45}, "il modello scelto batte la baseline in CV", "major"),
+        # test vicino alla CV: qui deve fallire solo il confronto con la baseline
+        ({"best_cv": 0.45, "test": 0.46}, "il modello scelto batte la baseline in CV", "major"),
         ({"metric": "accuracy"}, "metrica uguale a quella del brief", "major"),
         ({"seed": 7}, "seed coerente con lo split", "major"),
     ],
@@ -496,3 +497,44 @@ def test_report_columns_check_runs_in_the_prepare_stage(run):
     names = {r.name: r for r in run_checks(run, "prepare")}
     assert not names["colonne del rapporto presenti nell'input"].ok
     assert names["colonne del rapporto presenti nell'input"].send_back_to == "data_engineer"
+
+
+# --- il test non deve aver guidato la scelta né l'addestramento --------------------------------
+
+
+def two_models(chosen="random_forest", logistic_cv=0.77, forest_cv=0.78, test=0.79, ci_low=0.73):
+    m = metrics(best_cv=logistic_cv, test=test)
+    m["models"].append(
+        {"name": "random_forest", "hyperparameters": {}, "cv_mean": forest_cv, "cv_std": 0.02}
+    )
+    m["best_model"] = chosen
+    m["test"] = {"model": chosen, "value": test, "ci_low": ci_low, "ci_high": 0.85}
+    return m
+
+
+def test_the_model_with_the_best_cv_passes(run):
+    put(run, "metrics.json", two_models())
+    r = by_name(check_metrics(run))
+    assert r["modello scelto in CV, non sul test"].ok and r["test coerente con la CV"].ok
+
+
+def test_choosing_a_model_with_worse_cv_means_it_was_chosen_on_the_test(run):
+    put(run, "metrics.json", two_models(chosen="logistic"))  # CV 0.77 contro 0.78
+    r = by_name(check_metrics(run))["modello scelto in CV, non sul test"]
+    assert not r.ok and r.severity == "blocker" and "0.780" in r.detail
+
+
+def test_a_test_far_above_the_cv_with_the_whole_interval_above_it_is_stopped(run):
+    put(run, "metrics.json", two_models(test=0.954, ci_low=0.927))  # train_on_test, misurato
+    r = by_name(check_metrics(run))["test coerente con la CV"]
+    assert not r.ok and r.severity == "blocker"
+
+
+def test_a_lucky_test_whose_interval_still_includes_the_cv_is_not_stopped(run):
+    put(run, "metrics.json", two_models(test=0.87, ci_low=0.77))  # salto ampio ma rumoroso
+    assert by_name(check_metrics(run))["test coerente con la CV"].ok
+
+
+def test_a_small_gap_passes_even_with_a_narrow_interval(run):
+    put(run, "metrics.json", two_models(test=0.831, ci_low=0.79))  # il caso s4: +0.05
+    assert by_name(check_metrics(run))["test coerente con la CV"].ok

@@ -38,6 +38,9 @@ CRAMERS_V_SUSPECT = SUSPECT_AT["cramers_v"]
 MAX_UNIQUE_SHARE = (
     0.5  # una categorica quasi tutta di valori distinti è un identificatore, non un segnale
 )
+# Un test oltre la CV di più di così, con l'intervallo tutto sopra la CV, non è caso: il test è
+# entrato nell'addestramento o nella scelta. Stessa soglia della regola dell'Evaluator.
+MAX_TEST_OVER_CV = 0.08
 MIN_GAIN_OVER_BASELINE = (
     0.02  # l'estremo inferiore dell'IC deve superare la baseline di almeno questo
 )
@@ -295,6 +298,28 @@ def check_metrics(run: Run) -> list[CheckResult]:
             "major",
             best.cv_mean > metrics.baseline.cv_mean,
             f"{best.name}: {best.cv_mean:.3f} contro baseline {metrics.baseline.cv_mean:.3f}",
+            f,
+        )
+    )
+    # Le verifiche seguenti assumono una metrica in cui più alto è meglio (vedi check_usefulness).
+    top = max(m.cv_mean for m in metrics.models)
+    out.append(
+        CheckResult(
+            "modello scelto in CV, non sul test",
+            "blocker",
+            best.cv_mean >= top - 1e-9,
+            f"scelto {best.name} (CV {best.cv_mean:.3f}), migliore in CV {top:.3f}",
+            f,
+        )
+    )
+    gap = metrics.test.value - best.cv_mean
+    low = metrics.test.ci_low if metrics.test.ci_low is not None else metrics.test.value
+    out.append(
+        CheckResult(
+            "test coerente con la CV",
+            "blocker",
+            not (gap > MAX_TEST_OVER_CV and low > best.cv_mean),
+            f"test {metrics.test.value:.3f} (IC da {low:.3f}) contro CV {best.cv_mean:.3f}",
             f,
         )
     )
