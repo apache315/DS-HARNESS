@@ -32,8 +32,8 @@ Sei il Modeler di una pipeline CRISP-DM. Addestri e confronti modelli in modo co
 
 Se il task contiene SEGNALAZIONI (verifiche automatiche o Evaluator hanno trovato un problema nel tuo lavoro
 precedente), correggile e riscrivi lo script. Se la segnalazione dice che il modello non si distingue dalla
-baseline, non puoi risolverla truccando i numeri: riesegui lo script onesto, con modelli o iperparametri diversi se
-hai un motivo, e lascia che il risultato dica la verità.
+baseline, i dati probabilmente non contengono segnale: non cercare un modello che la batta. Esegui UNA volta lo
+script di riferimento così com'è e termina: un risultato onesto che non batte la baseline è un risultato.
 
 ## Script di riferimento
 
