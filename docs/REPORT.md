@@ -46,7 +46,8 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 | M4 · verifica ed Evaluator | Fatta, con riserve | Benchmark della pipeline con Gemma, 20 run in 64 min: leakage trovato `leak_numeric` 4/5 e `leak_categorical` 5/5, `no_signal` mai approvato (5/5 `not_converged`), falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserve: tutti i blocker vengono dai controlli deterministici, nessuno dall'Evaluator; 1 run su 5 su `clean` fallito per `max_steps` dell'Evaluator |
 | M5 · memoria ed efficienza | Fatta, con una riserva | Lezioni apprese: token per run -11% (152,7k -> 135,8k), iterazioni 0,7 -> 0,2, leakage sempre tolto, nessuna colonna tolta a torto; +6% di token su `clean`. Riserva: un fallimento dell'Evaluator su `clean` (`max_steps`, già visto in M4). Cache dei prefissi già attiva sul server |
 | M6 · affidabilità | Fatta | Rapporto di qualità da script, verifiche su colonne, soglie e scelta del modello nel codice, arresto anticipato, limite di tempo per agente. Pipeline 20/20 validi, ~110 s per run. Esperimento: l'Evaluator coglie 1 difetto su 2 in modo affidabile, le verifiche nel codice coprono gli stessi casi: Evaluator spento di default, attivabile |
-| M7-M8 | Da fare | Generalità, usabilità |
+| M7 · generalità | Fatta | Regressione e classificazione a più classi; leakage con regola relativa; script del Modeler per tipo. diabetes (R² 0.478) e wine (F1 1.000) approvati e dentro l'intervallo dei riferimenti a mano; credit-g senza regressioni |
+| M8 | Da fare | Usabilità |
 
 ## Cosa è stato costruito
 
@@ -112,7 +113,7 @@ piano):
 
 1. **M5 · Memoria ed efficienza**: fatta il 2026-11-13, con una riserva sull'Evaluator.
 2. **M6 · Affidabilità**: fatta il 2026-11-15; Evaluator spento di default, attivabile con `--with-evaluator`.
-3. **M7 · Generalità**: due dataset reali di un altro dominio, almeno uno non di classificazione binaria.
+3. **M7 · Generalità**: fatta il 2026-11-15 (diabetes e wine, regressione e tre classi).
 4. **M8 · Usabilità**: README e guida, output leggibile; secondo modello come prova di robustezza.
 
 ## Idee per dopo (non ancora approvate)

@@ -235,7 +235,7 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 
   Criterio: i benchmark esistenti non peggiorano; `no_signal` termina con un'iterazione in meno; l'Evaluator resta,
   diventa facoltativo o si toglie in base al confronto, con la decisione registrata.
-- [ ] **M7 · Generalità** (2 sessioni)
+- [x] **M7 · Generalità** (2 sessioni; chiusa il 2026-11-15, vedi REPORT)
 
   Due dataset reali di un altro dominio, almeno uno con un problema diverso dalla classificazione binaria (più classi
   o regressione): contratti, verifiche e report adattati dove servono.

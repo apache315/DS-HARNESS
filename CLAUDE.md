@@ -72,15 +72,16 @@ uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di
 uv run python cli.py run --data X.csv --goal "..." --no-lessons   # senza leggere né scrivere memory/lessons.md
 uv run python cli.py run --data X.csv --goal "..." --with-evaluator   # aggiunge l'Evaluator (spento di default)
 make bench-evaluator                      # esperimento con difetti nel Modeler, con e senza Evaluator (~45 min)
+make bench-general                        # criterio di M7: diabetes (regressione) e wine (3 classi) contro riferimenti a mano (~6 min)
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`,
-`report`, `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
+`report`, `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `compare_m0`, `compare_batches`; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `make_general`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/` versionato; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `memory/lessons.md` · `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
@@ -88,7 +89,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M7 · Generalità (da iniziare).** M6 chiusa il 2026-11-15 (tag `m6`, vedi sotto). M5 chiusa il 2026-11-13 con una riserva (tag `m5`). M4 chiusa il 2026-11-12 (tag `m4`). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
+**Milestone corrente: M8 · Usabilità (da iniziare).** M7 chiusa il 2026-11-15 (tag `m7`, vedi sotto). M6 chiusa il 2026-11-15 (tag `m6`). M5 chiusa il 2026-11-13 con una riserva (tag `m5`). M4 chiusa il 2026-11-12 (tag `m4`). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
 riserva (tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
@@ -165,7 +166,20 @@ Limite: un addestramento sul test che gonfia poco (+0.04) non lo vede né il cod
 corretti strada facendo: soglia 0.6 usata da Gemma anche per l'AUC; `bool()` tolto dallo script di profilo; link
 simbolico `data` rotto in git (dati ripristinati).
 
-Prossimi passi (roadmap rivista il 2026-11-13, sezione 8 del piano): M7 generalità (dataset reali di altri domini, almeno
-uno non di classificazione binaria: oggi script, verifiche e benchmark presuppongono due classi e ROC-AUC); M8 usabilità.
-Rinviata: la prova dell'Evaluator con un modello NVIDIA (chiave in `.env` come `NVIDIA_API_KEY`). Il progetto è uno
-strumento, non una tesi.
+M7 (391 test): tre tipi di problema dal brief (`problem_kind`): binario (`roc_auc`), più classi (`f1_macro`), regressione
+(`r2`), metrica sempre "più alto è meglio" (`METRIC_FOR`) e verificata in `check_brief`. Leakage per tipo (AUC uno contro
+gli altri, Cramér's V, |Spearman|, rapporto di correlazione) con una regola relativa nel contratto (`expected_suspects`):
+oltre la soglia del metodo e fuori scala sulle altre colonne (+0.25 sulla mediana della forza), o quasi deterministica;
+motivo: su wine 6 colonne legittime superavano 0.9. Split stratificato solo per la classificazione. Script del Modeler in
+`agents/reference/modello_{binary,multiclass,regression}.py`, messo nel task dall'orchestratore; Evaluator saltato fuori
+dal binario. Dataset reali `diabetes` e `wine` (inclusi in scikit-learn) con riferimenti a mano in
+`benchmarks/expected_general/`. Misure con Gemma: diabetes R² 0.478 e wine F1 1.000, 4/4 approvati e dentro l'intervallo
+del riferimento; credit-g senza regressioni (pulito 5/5, leakage 10/10, `no_signal` 5/5 non convergente dopo la correzione
+della regola del Modeler, 66-93 s per run). Limiti: un leakage debole su un problema facile non si distingue dalle colonne
+vere; una colonna legittima che da sola spiega quasi tutto il target viene segnalata; su wine l'IC bootstrap di un test
+perfetto si riduce a [1, 1]. Incidente: `data/credit_g.csv` di nuovo perso (il vecchio link `data` ricreato da un checkout
+di `main`), ripristinato: non può ripetersi.
+
+Prossimi passi (roadmap rivista il 2026-11-13, sezione 8 del piano): M8 usabilità (README e guida d'uso, output della CLI
+leggibile, messaggi d'errore utili; secondo modello come prova di robustezza). Rinviata: la prova dell'Evaluator con un
+modello NVIDIA (chiave in `.env` come `NVIDIA_API_KEY`). Il progetto è uno strumento, non una tesi.
