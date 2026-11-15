@@ -115,3 +115,18 @@ def test_regression_methods_follow_the_same_rule():
         ("group", "correlation_ratio", 0.3),
     ]
     assert QualityReport.model_validate(leakage_report(values, {"leak"}))
+
+
+def test_a_group_of_strong_real_columns_is_not_leakage():
+    # tumori al seno: 5 misure del tumore molto predittive, tra colonne più deboli (misurato in M8)
+    group = [(f"misura{i}", "single_feature_auc", 0.97) for i in range(5)]
+    weaker = [(f"c{i}", "single_feature_auc", 0.75) for i in range(10)]
+    assert QualityReport.model_validate(leakage_report(group + weaker))
+
+
+def test_two_leaks_are_still_found_and_a_near_copy_always_is():
+    two = HARD + [("leak_a", "single_feature_auc", 0.96), ("leak_b", "single_feature_auc", 0.95)]
+    assert QualityReport.model_validate(leakage_report(two, {"leak_a", "leak_b"}))
+    group = [(f"misura{i}", "single_feature_auc", 0.97) for i in range(5)] + HARD
+    copy = group + [("copia", "single_feature_auc", 0.995)]
+    assert QualityReport.model_validate(leakage_report(copy, {"copia"}))

@@ -64,8 +64,10 @@ for col in df.columns.drop(target):
     checks.append({"column": col, "method": method, "value": round(float(v), 4)})
 force = [2 * c["value"] - 1 if c["method"] == "single_feature_auc" else c["value"] for c in checks]
 middle = float(np.median(force))
-for c, f in zip(checks, force):   # sospetta: oltre la soglia e fuori scala rispetto alle altre colonne
-    c["suspect"] = bool((c["value"] >= limits[c["method"]] and f >= middle + 0.25) or f >= 0.98)
+strong = [c["value"] >= limits[c["method"]] and f >= middle + 0.25 for c, f in zip(checks, force)]
+few = sum(strong) <= 2   # il leakage è raro: tante colonne forti sono un problema facile, non un trucco
+for c, f, s in zip(checks, force, strong):
+    c["suspect"] = bool((s and few) or f >= 0.98)
 report = {"schema_version": 1, "rows_in": len(df), "rows_out": len(df),
           "missing_by_column": {c: int(n) for c, n in df.isna().sum().items() if n},
           "duplicates_found": int(df.duplicated().sum()), "duplicates_removed": 0,
@@ -125,8 +127,9 @@ correggile e rifai tutto: per una colonna con leakage (contiene quasi il target)
 
 - `rows_in`: righe di dati; `rows_out`: righe di `clean.parquet` (uguale a `rows_in` senza pipeline).
 - `duplicates_found`: righe duplicate esatte; `duplicates_removed`: quante ne ha tolte `prepara.py`.
-- `leakage_checks`: una voce per ogni colonna. `suspect` è `true` per una colonna oltre la soglia del suo
-  metodo che spicca sulle altre: contiene quasi il target e non sarebbe nota al momento della decisione.
+- `leakage_checks`: una voce per ogni colonna. `suspect` è `true` per una o due colonne oltre la soglia del
+  loro metodo che spiccano sulle altre: contengono quasi il target e non sarebbero note al momento della
+  decisione.
   Lo calcola lo script; il contratto rifiuta un rapporto con la regola cambiata.
 - `transformations` e `split`: li scrive `prepara.py`.
 

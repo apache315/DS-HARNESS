@@ -34,6 +34,9 @@ SUSPECT_AT = {
 }
 STAND_OUT_BY = 0.25
 NEARLY_DETERMINES = 0.98
+# Il leakage è raro: una o due colonne. Più candidate insieme sono un gruppo di colonne vere forti
+# (tumori al seno: 5 colonne di misure del tumore, misurato in M8), non un trucco.
+MAX_LEAKED_COLUMNS = 2
 
 
 def strength(method: str, value: float) -> float:
@@ -48,12 +51,12 @@ def expected_suspects(checks: list[tuple[str, str, float]]) -> set[str]:
     forces = sorted(strength(m, v) for _, m, v in checks)
     mid = len(forces) // 2
     median = forces[mid] if len(forces) % 2 else (forces[mid - 1] + forces[mid]) / 2
-    return {
-        c
-        for c, m, v in checks
-        if (v >= SUSPECT_AT[m] and strength(m, v) >= median + STAND_OUT_BY)
-        or strength(m, v) >= NEARLY_DETERMINES
+    standing_out = {
+        c for c, m, v in checks if v >= SUSPECT_AT[m] and strength(m, v) >= median + STAND_OUT_BY
     }
+    if len(standing_out) > MAX_LEAKED_COLUMNS:
+        standing_out = set()
+    return standing_out | {c for c, m, v in checks if strength(m, v) >= NEARLY_DETERMINES}
 
 
 class LeakageCheck(BaseModel):
