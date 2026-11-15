@@ -1,0 +1,163 @@
+# kdd-agents
+
+Dai un CSV e una domanda ("prevedi chi non ripagherà il prestito"); quattro agenti basati su un
+modello linguistico locale preparano i dati, addestrano e confrontano modelli e scrivono un report.
+Ogni numero viene da codice eseguito, non dal modello, e il codice generato gira in una sandbox.
+Tutto resta sul tuo computer.
+
+Cosa ottieni alla fine di un run (2-4 minuti):
+
+```
+Risultato
+  esito: approvato, il modello supera la baseline e le verifiche automatiche
+  domanda: Prevedere se un richiedente sarà un cattivo pagatore
+  roc_auc sul test: 0.790 (IC95% 0.738-0.842), baseline 0.500, soglia 0.75: non conclusivo: l'intervallo la contiene
+  modello scelto: random_forest
+  report: runs/20261115-101500-ab12/artifacts/report.html
+```
+
+## Che problemi risolve
+
+| Problema | Esempio di domanda | Metrica |
+|---|---|---|
+| Classificazione con due classi | "Prevedi se il cliente abbandona (colonna churn = yes)" | ROC-AUC |
+| Classificazione con più classi | "Prevedi la varietà del vino (colonna cultivar)" | F1 macro |
+| Regressione | "Prevedi il prezzo della casa (colonna price)" | R² |
+
+Dati tabellari in un CSV: una riga per osservazione, una colonna per variabile, compresa quella da
+prevedere. Non fa clustering, serie temporali, testo o immagini.
+
+## Cosa serve
+
+- **macOS**: il codice scritto dagli agenti gira dentro `sandbox-exec`, che c'è solo su macOS.
+- **[uv](https://docs.astral.sh/uv/)** per Python: `brew install uv` (installa da sé Python 3.12).
+- **Un server di modelli locale** compatibile con l'API di OpenAI. Il progetto è provato con
+  [Unsloth Studio](https://unsloth.ai) e `unsloth/gemma-4-26B-A4B-it-qat-GGUF` con un contesto di 8192
+  token (servono circa 24 GB di RAM). Vanno bene anche llama.cpp, Ollama, LM Studio o vLLM: vedi
+  [Usare un altro server o modello](#usare-un-altro-server-o-modello).
+
+## Installazione
+
+```bash
+git clone <indirizzo del repository> kdd-agents
+cd kdd-agents
+uv sync
+```
+
+## Primo avvio: controlla che sia tutto pronto
+
+Apri il server del modello (con Unsloth Studio: apri l'app, carica Gemma con contesto 8192 e attiva
+l'API sulla porta 8888), poi:
+
+```bash
+make doctor
+```
+
+Devono risultare tutti `[ok]`. Se una riga è `[KO]`, subito sotto c'è scritto come risolvere.
+
+## Analizzare un tuo CSV
+
+```bash
+uv run python cli.py run --data percorso/del/tuo.csv \
+  --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."
+```
+
+Come scrivere l'obiettivo (`--goal`):
+
+- **nomina la colonna da prevedere** con il nome esatto che ha nel CSV;
+- per due classi, **di' qual è la classe che ti interessa** (`churn = yes`, `class = bad`);
+- se hai una **soglia di successo**, scrivila; se no la propone il Planner, prudente, e lo dichiara;
+- la metrica non serve indicarla: è fissata dal tipo di problema (tabella sopra).
+
+Prima di partire il programma controlla il file: deve essere un `.csv` con la virgola come separatore,
+almeno due colonne e almeno 30 righe. Se no, ti dice cosa non va.
+
+Esempi pronti con dati pubblici (inclusi in scikit-learn, niente da scaricare):
+
+```bash
+uv run python -m benchmarks.make_general      # scrive benchmarks/data/general/{diabetes,wine}.csv
+uv run python cli.py run --data benchmarks/data/general/wine.csv \
+  --goal "Prevedi la varietà del vino (colonna cultivar, tre classi)."
+uv run python cli.py run --data benchmarks/data/general/diabetes.csv \
+  --goal "Prevedi la progressione della malattia a un anno (colonna progression)."
+```
+
+## Leggere il risultato
+
+- **Il riassunto** in fondo all'output: esito, metrica sul test con intervallo di confidenza, baseline,
+  soglia, modello scelto.
+- **Il report** `runs/<id>/artifacts/report.html`: apri il file nel browser. Contiene risposta, risultati,
+  dati, verifiche fatte e limiti.
+- **Tutto il lavoro** in `runs/<id>/`: gli script eseguiti (`scripts/`), i dati preparati con la colonna
+  `split` (`artifacts/clean.parquet`), le metriche (`artifacts/metrics.json`), il registro di ogni
+  passo (`events.jsonl`). Puoi rieseguire gli script per verificare i numeri.
+
+I tre esiti possibili:
+
+| Esito | Cosa vuol dire |
+|---|---|
+| **approvato** | il modello supera la baseline e tutte le verifiche automatiche |
+| **non convergente** | dopo i tentativi di correzione non c'è un modello utile: spesso i dati non contengono segnale. È un risultato, non un errore |
+| **interrotto** | un agente non è riuscito a finire; il riassunto dice dove e il comando per riprendere: `uv run python cli.py resume --run runs/<id>` |
+
+Le verifiche automatiche, sempre attive: split tra train e test senza righe in comune, colonne che
+contengono quasi la risposta (leakage), baseline, modello scelto con la validazione incrociata e non
+sul test, test coerente con la validazione, numeri del report uguali a quelli calcolati.
+
+## Opzioni
+
+| Opzione | Effetto |
+|---|---|
+| `--with-evaluator` | aggiunge un quinto agente che rilegge il lavoro (solo per due classi; più lento, di solito non necessario: vedi `docs/decisions.md`) |
+| `--no-lessons` | non usa né aggiorna `memory/lessons.md`, le correzioni imparate dai run precedenti |
+| `--runs-dir CARTELLA` | dove salvare i run (default `runs/`) |
+
+## Usare un altro server o modello
+
+Copia `.env.example` in `.env` e togli il `#` dalle righe che ti servono:
+
+```bash
+cp .env.example .env
+```
+
+- `KDD_BASE_URL`: indirizzo del server, es. `http://127.0.0.1:11434/v1` per Ollama;
+- `KDD_MODEL`: nome esatto del modello come lo espone il server;
+- `KDD_API_KEY`: solo se il server chiede una chiave;
+- `KDD_EXTRA_BODY`: opzioni extra della richiesta in JSON (quella di default spegne il ragionamento di
+  Gemma, che altrimenti riempie il contesto); con un server che non la accetta metti `{}`.
+
+`.env` lo legge il programma da solo ed è ignorato da git. **Le chiavi vanno solo in `.env`, mai in
+`.env.example`**, che è versionato.
+
+Il progetto è provato con Gemma; con un altro modello funziona ma i risultati vanno verificati
+(`make bench-pipeline` misura il comportamento su dati con difetti noti).
+
+## Sicurezza e privacy
+
+- **Locale**: i dati non escono dal computer, se usi un server locale.
+- **Dati in sola lettura**: il CSV viene copiato nel run e mai modificato.
+- **Codice generato in sandbox**: gli script degli agenti non hanno rete, scrivono solo dentro il run,
+  non vedono le tue variabili d'ambiente né `.env`, non possono avviare altri programmi.
+- **Limiti della sandbox**: non è un container; la memoria non è limitata; i file fuori dalla home sono
+  leggibili. Non usarla su dati o macchine in cui questo non è accettabile.
+
+## Limiti da conoscere
+
+- Il controllo del leakage è statistico: segnala una colonna che contiene quasi la risposta e spicca
+  sulle altre. Una colonna vera molto forte può essere segnalata; un leakage debole su un problema facile
+  può sfuggire. Chiediti sempre se ogni colonna sarebbe nota al momento della decisione.
+- Un modello locale piccolo può sbagliare o fermarsi: per questo i numeri li produce il codice e le
+  verifiche sono deterministiche. Un esito "approvato" dice che il lavoro è corretto nei modi che il
+  codice sa controllare, non che il modello sia adatto al tuo scopo.
+- Con poche righe l'intervallo sul test è largo: leggilo sempre.
+
+## Per chi sviluppa
+
+```bash
+make check            # ruff e test (nessuna chiamata al modello)
+make bench-pipeline   # pipeline su dati con difetti piantati (Gemma, ~40 min)
+make bench-general    # diabetes e wine contro riferimenti fatti a mano (~6 min)
+```
+
+Piano e architettura: [docs/PLAN.md](docs/PLAN.md). Storia e risultati: [docs/REPORT.md](docs/REPORT.md).
+Decisioni con motivazioni: [docs/decisions.md](docs/decisions.md). Convenzioni: [CLAUDE.md](CLAUDE.md).

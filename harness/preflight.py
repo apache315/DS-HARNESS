@@ -38,8 +38,24 @@ def failed(checks: list[Check]) -> list[Check]:
     return [c for c in checks if not c.ok]
 
 
+# Cosa fare quando un controllo fallisce: è il primo ostacolo di chi usa lo strumento.
+FIX = {
+    "sandbox": "serve macOS: il codice scritto dagli agenti gira solo dentro sandbox-exec",
+    "server": "avvia il server del modello (es. apri Unsloth Studio e attiva l'API) oppure "
+    "imposta KDD_BASE_URL in .env",
+    "modello": "carica il modello nel server, oppure imposta KDD_MODEL in .env con il nome esatto",
+    "contesto": f"ricarica il modello con un contesto di almeno {MIN_CONTEXT} token",
+    "risposta": "il server c'è ma il modello non risponde: ricaricalo e riprova",
+}
+
+
 def format_checks(checks: list[Check]) -> str:
-    return "\n".join(f"[{'ok' if c.ok else 'KO'}] {c.name}: {c.detail}" for c in checks)
+    lines = []
+    for c in checks:
+        lines.append(f"[{'ok' if c.ok else 'KO'}] {c.name}: {c.detail}")
+        if not c.ok and c.name in FIX:
+            lines.append(f"     come risolvere: {FIX[c.name]}")
+    return "\n".join(lines)
 
 
 def server_entry(

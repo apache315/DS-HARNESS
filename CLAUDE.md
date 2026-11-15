@@ -58,7 +58,7 @@ uv run pytest                             # test (nessuna chiamata di rete)
 uv run ruff check . && uv run ruff format --check .      # oppure: make check (lint, formato, test)
 make doctor                               # sandbox, server, modello, contesto: tutto pronto?
 uv run jupyter nbconvert --to notebook --execute --inplace notebooks/m0_manual_pipeline.ipynb   # "Run All"
-cp .env.example .env                      # facoltativo: serve solo per cambiare server/modello (.env è ignorato da git)
+cp .env.example .env                      # facoltativo: cambia server/modello; cli.py lo legge da sé, senza sovrascrivere l'ambiente (ignorato da git)
 # benchmark con difetti piantati (genera i dataset, poi ~30 min in locale con 5 ripetizioni):
 uv run python -m benchmarks.make_benchmarks && uv run python -m benchmarks.run_benchmark
 # Gemma locale (Unsloth Studio aperto, modello caricato con contesto 8192, API su :8888):

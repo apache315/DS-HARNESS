@@ -125,6 +125,9 @@ def test_doctor_reports_checks_and_exit_code(monkeypatch, capsys):
 # --- pipeline: run e resume -----------------------------------------------------------------
 
 
+CSV40 = Path(__file__).parent / "fixtures" / "sample_40.csv"  # sopra il minimo di righe di `run`
+
+
 def fake_pipeline(monkeypatch, status="approved", stopped_at=None, history=None, report=True):
     from harness.orchestrator import PipelineResult, StageRecord
 
@@ -150,7 +153,7 @@ def test_run_command_creates_the_run_and_passes_goal_and_all_specs(tmp_path, mon
         [
             "run",
             "--data",
-            str(FIXTURES / "sample.csv"),
+            str(CSV40),
             "--goal",
             "Prevedi X",
             "--runs-dir",
@@ -161,14 +164,14 @@ def test_run_command_creates_the_run_and_passes_goal_and_all_specs(tmp_path, mon
     assert code == 0 and seen["goal"] == "Prevedi X"
     assert set(seen["specs"]) == {"planner", "data_engineer", "modeler", "evaluator", "reporter"}
     out = capsys.readouterr().out
-    assert "esito: approved" in out and "report:" in out and "plan" in out
+    assert "esito: approvato" in out and "report:" in out and "plan" in out
     assert (seen["run"].root / "run.json").is_file()
 
 
 def test_lessons_are_on_by_default_and_off_with_no_lessons(tmp_path, monkeypatch):
     from cli import ROOT
 
-    args = ["--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)]
+    args = ["--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path)]
     seen = fake_pipeline(monkeypatch)
     assert main(["run", *args], client=ReplayClient([])) == 0
     assert seen["lessons"].path == ROOT / "memory" / "lessons.md"
@@ -191,11 +194,11 @@ def test_resume_can_also_turn_lessons_off(tmp_path, monkeypatch):
 def test_failed_pipeline_exits_1_and_tells_how_to_resume(tmp_path, monkeypatch, capsys):
     fake_pipeline(monkeypatch, status="failed", stopped_at="model", report=False)
     code = main(
-        ["run", "--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)],
+        ["run", "--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path)],
         client=ReplayClient([]),
     )
     out = capsys.readouterr().out
-    assert code == 1 and "fermo alla fase model" in out and "cli.py resume --run" in out
+    assert code == 1 and "interrotto alla fase model" in out and "cli.py resume --run" in out
 
 
 def test_resume_reopens_the_run_with_its_original_goal(tmp_path, monkeypatch):
@@ -235,11 +238,11 @@ def test_not_converged_run_prints_the_iterations_and_exits_1_without_a_resume_hi
     ]
     fake_pipeline(monkeypatch, status="not_converged", history=history)
     code = main(
-        ["run", "--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)],
+        ["run", "--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path)],
         client=ReplayClient([]),
     )
     out = capsys.readouterr().out
-    assert code == 1 and "esito: not_converged" in out and "report:" in out
+    assert code == 1 and "esito: non convergente" in out and "report:" in out
     assert (
         "iterazione 1 (checks, fase prepare)" in out and "[blocker/leakage] colonna repaid" in out
     )
@@ -247,7 +250,7 @@ def test_not_converged_run_prints_the_iterations_and_exits_1_without_a_resume_hi
 
 
 def test_the_evaluator_is_off_by_default_and_on_with_with_evaluator(tmp_path, monkeypatch):
-    args = ["--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)]
+    args = ["--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path)]
     seen = fake_pipeline(monkeypatch)
     main(["run", *args], client=ReplayClient([]))
     assert seen["stages"] == ["plan", "prepare", "model", "report"]
@@ -264,3 +267,92 @@ def test_resume_keeps_the_stages_chosen_when_the_run_started(tmp_path, monkeypat
     seen = fake_pipeline(monkeypatch)
     main(["resume", "--run", str(run.root)], client=ReplayClient([]))
     assert seen["stages"] == names
+
+
+# --- usabilità (M8) --------------------------------------------------------------------------
+
+
+def test_check_csv_explains_what_is_wrong_with_the_file(tmp_path):
+    from cli import check_csv
+
+    assert check_csv(CSV40) is None
+    assert "non trovato" in check_csv(tmp_path / "manca.csv")
+    xlsx = tmp_path / "dati.xlsx"
+    xlsx.write_bytes(b"PK")
+    assert "Salva come > CSV" in check_csv(xlsx)
+    semicolon = tmp_path / "punto_e_virgola.csv"
+    semicolon.write_text("a;b;c\n" + "1;2;3\n" * 40)
+    assert "separatore" in check_csv(semicolon)
+    short = tmp_path / "corto.csv"
+    short.write_text("a,b\n" + "1,2\n" * 5)
+    assert "almeno 30" in check_csv(short)
+
+
+def test_a_bad_csv_stops_the_run_before_any_model_call(tmp_path, monkeypatch, capsys):
+    seen = fake_pipeline(monkeypatch)
+    short = tmp_path / "corto.csv"
+    short.write_text("a,b\n" + "1,2\n" * 5)
+    with pytest.raises(SystemExit) as e:
+        main(["run", "--data", str(short), "--goal", "g", "--runs-dir", str(tmp_path)],
+             client=ReplayClient([]))  # fmt: skip
+    assert e.value.code == 2 and "almeno 30" in capsys.readouterr().err and "run" not in seen
+
+
+def summary_for(tmp_path, status="approved", test=0.79, ci=(0.74, 0.84), threshold=0.75):
+    from cli import summarize_result
+    from harness.orchestrator import PipelineResult
+    from harness.run import Run
+    from tests.test_checks import BRIEF, metrics
+
+    run = Run.create(CSV40, base=tmp_path, run_id=f"r-{status}-{test}")
+    (run.artifacts_dir / "brief.json").write_text(json.dumps({**BRIEF, "threshold": threshold}))
+    m = metrics(test=test)
+    m["test"]["ci_low"], m["test"]["ci_high"] = ci
+    (run.artifacts_dir / "metrics.json").write_text(json.dumps(m))
+    return summarize_result(run, PipelineResult(status, None, {}, 0, []))
+
+
+def test_the_summary_says_in_words_what_came_out_and_where_to_look(tmp_path):
+    text = summary_for(tmp_path)
+    assert "esito: approvato" in text and "domanda: Chi non paga?" in text
+    assert "roc_auc sul test: 0.790 (IC95% 0.740-0.840), baseline 0.500" in text
+    assert "soglia 0.75: non conclusivo" in text  # l'intervallo contiene la soglia
+    assert "modello scelto: logistic" in text and "file del run" in text
+
+
+def test_the_summary_judges_the_threshold_against_the_interval(tmp_path):
+    assert "soglia 0.75: raggiunta" in summary_for(tmp_path, test=0.85, ci=(0.80, 0.90))
+    assert "soglia 0.75: non raggiunta" in summary_for(tmp_path, test=0.65, ci=(0.60, 0.70))
+
+
+def test_a_failed_check_says_how_to_fix_it():
+    from harness.preflight import format_checks
+
+    text = format_checks([Check("server", False, "giù"), Check("sandbox", True, "ok")])
+    assert "[KO] server: giù" in text and "come risolvere: avvia il server" in text
+    assert text.count("come risolvere") == 1  # solo per ciò che è fallito
+
+
+def test_load_env_reads_dotenv_without_overriding_the_shell(tmp_path, monkeypatch):
+    from cli import load_env
+
+    env = tmp_path / ".env"
+    env.write_text(
+        '# commento\n\nKDD_TEST_URL=http://altro:9999/v1\nKDD_TEST_JSON={"a": 1}\n'
+        "KDD_TEST_QUOTED='con spazi'\nKDD_TEST_SHELL=da-file\nriga senza uguale\n"
+    )
+    monkeypatch.setenv("KDD_TEST_SHELL", "da-shell")
+    for k in ("KDD_TEST_URL", "KDD_TEST_JSON", "KDD_TEST_QUOTED"):
+        monkeypatch.delenv(k, raising=False)
+    loaded = load_env(env)
+    import os
+
+    assert sorted(loaded) == ["KDD_TEST_JSON", "KDD_TEST_QUOTED", "KDD_TEST_URL"]
+    assert os.environ["KDD_TEST_URL"] == "http://altro:9999/v1"
+    assert (
+        os.environ["KDD_TEST_JSON"] == '{"a": 1}' and os.environ["KDD_TEST_QUOTED"] == "con spazi"
+    )
+    assert os.environ["KDD_TEST_SHELL"] == "da-shell"  # l'ambiente vince sul file
+    for k in loaded:
+        monkeypatch.delenv(k)
+    assert load_env(tmp_path / "manca") == []

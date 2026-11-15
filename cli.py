@@ -25,15 +25,38 @@ from harness.orchestrator import (
 )
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
 from harness.run import Run
-from harness.schemas import AgentSpec, load_spec
+from harness.schemas import AgentSpec, Brief, Metrics, load_spec
 from harness.tools import ToolRegistry, default_registry
 
 ROOT = Path(__file__).parent
+MIN_ROWS = 30  # sotto, CV e intervallo sul test non dicono nulla
 DEFAULT_TASK = "Analizza il dataset in input e scrivi il rapporto richiesto."
 DEFAULT_BASE_URL = "http://127.0.0.1:8888/v1"  # Unsloth Studio
 # Gemma con ragionamento spento: con un contesto di 8192 token il ragionamento lo satura.
 DEFAULT_SEED = 42
 DEFAULT_EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'
+
+
+def load_env(path: Path) -> list[str]:
+    """Legge KEY=VALORE da .env senza sovrascrivere l'ambiente; restituisce i nomi impostati.
+
+    Le variabili restano nel processo dell'harness: la sandbox costruisce un ambiente pulito e
+    vieta la lettura di .env, quindi gli script degli agenti non le vedono.
+    """
+    if not path.is_file():
+        return []
+    loaded = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = value
+            loaded.append(key)
+    return loaded
 
 
 def server_settings() -> tuple[str, str | None]:
@@ -94,9 +117,75 @@ def format_pipeline(result: PipelineResult) -> str:
     return "\n".join(lines)
 
 
+def check_csv(path: Path) -> str | None:
+    """Un problema del file spiegato subito, invece di un agente che fallisce a metà."""
+    if not path.is_file():
+        return f"file non trovato: {path}"
+    if path.suffix.lower() != ".csv":
+        return f"{path.name}: serve un file CSV (.csv); da Excel: File > Salva come > CSV"
+    import pandas as pd
+
+    try:
+        df = pd.read_csv(path)
+    except (ValueError, UnicodeDecodeError, OSError) as e:
+        return f"{path.name} non è un CSV leggibile ({type(e).__name__}: {e})"
+    if df.shape[1] < 2:
+        return (
+            f"{path.name} ha {df.shape[1]} colonna: servono le variabili e la colonna da "
+            "prevedere (se il separatore è ';', salva il file con la virgola)"
+        )
+    if len(df) < MIN_ROWS:
+        return f"{path.name} ha {len(df)} righe: ne servono almeno {MIN_ROWS}"
+    return None
+
+
+def _load(path: Path, schema):
+    try:
+        return schema.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def summarize_result(run: Run, result: PipelineResult) -> str:
+    """L'esito in parole: cosa è uscito, quanto è buono, dove guardare."""
+    brief = _load(run.artifacts_dir / "brief.json", Brief)
+    metrics = _load(run.artifacts_dir / "metrics.json", Metrics)
+    lines = ["", "Risultato"]
+    if result.status == "approved":
+        lines.append("  esito: approvato, il modello supera la baseline e le verifiche automatiche")
+    elif result.status == "not_converged":
+        last = result.history[-1]["issues"][0]["evidence"] if result.history else ""
+        lines.append(f"  esito: non convergente, nessun modello utile ({last[:120]})")
+    else:
+        rec = result.stages.get(result.stopped_at or "")
+        why = rec.reason if rec else ""
+        lines.append(f"  esito: interrotto alla fase {result.stopped_at} ({why})")
+    if brief:
+        lines.append(f"  domanda: {brief.question}")
+    if metrics:
+        t = metrics.test
+        ci = f" (IC95% {t.ci_low:.3f}-{t.ci_high:.3f})" if t.ci_low is not None else ""
+        line = (
+            f"  {metrics.metric} sul test: {t.value:.3f}{ci}, baseline {metrics.baseline.test:.3f}"
+        )
+        if brief and brief.threshold is not None:
+            if t.ci_low is not None and t.ci_low <= brief.threshold <= (t.ci_high or t.value):
+                verdict = "non conclusivo: l'intervallo la contiene"
+            else:
+                verdict = "raggiunta" if t.value >= brief.threshold else "non raggiunta"
+            line += f", soglia {brief.threshold}: {verdict}"
+        lines += [line, f"  modello scelto: {metrics.best_model}"]
+    if (run.artifacts_dir / "report.html").is_file():
+        lines.append(f"  report: {run.artifacts_dir / 'report.html'}")
+    lines.append(f"  file del run (script, dati preparati, metriche): {run.root}")
+    if result.status == "failed":
+        lines.append(f"  per riprendere: uv run python cli.py resume --run {run.root}")
+    return "\n".join(lines)
+
+
 def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient | None) -> int:
-    if args.command == "run" and not args.data.is_file():
-        parser.error(f"file non trovato: {args.data}")
+    if args.command == "run" and (problem := check_csv(args.data)):
+        parser.error(problem)
     if args.command == "resume":
         try:
             run, goal = Run.open(args.run), resume_goal(args.run)
@@ -128,30 +217,33 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     store = None if args.no_lessons else LessonStore(ROOT / "memory" / "lessons.md")
     prices = load_prices(ROOT / "prices.toml")
     result = run_pipeline(run, goal, client, specs, registry, prices, stages=stages, lessons=store)
+    print("\nDettaglio per fase")
     print(format_pipeline(result))
-    print(
-        f"\nesito: {result.status}"
-        + (f" (fermo alla fase {result.stopped_at})" if result.stopped_at else "")
-    )
-    if (run.artifacts_dir / "report.html").is_file():
-        print(f"report: {run.artifacts_dir / 'report.html'}")
-    if result.status == "failed":
-        print(f"per riprendere: python cli.py resume --run {run.root}")
+    print(summarize_result(run, result))
     return 0 if result.status == "approved" else 1
 
 
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:
+    load_env(ROOT / ".env")
     parser = argparse.ArgumentParser(prog="kdd")
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("run-agent", help="esegue un singolo agente su un CSV")
+    p = sub.add_parser("run-agent", help="(sviluppo) esegue un singolo agente su un CSV")
     p.add_argument("--agent", default="data_engineer")
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--task", default=DEFAULT_TASK)
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     r = sub.add_parser("run", help="esegue la pipeline completa su un CSV")
-    r.add_argument("--data", type=Path, required=True)
     r.add_argument(
-        "--goal", required=True, help="domanda dell'utente, con metrica e soglia se le sai"
+        "--data",
+        type=Path,
+        required=True,
+        help="CSV: una riga per osservazione, una colonna per variabile (e quella da prevedere)",
+    )
+    r.add_argument(
+        "--goal",
+        required=True,
+        help='cosa prevedere, con la colonna e una soglia se la sai, es. "Prevedi se un cliente '
+        'abbandona (colonna churn = yes). Soglia 0.75."',
     )
     r.add_argument("--runs-dir", type=Path, default=Path("runs"))
     r.add_argument(

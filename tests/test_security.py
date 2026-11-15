@@ -264,3 +264,14 @@ def test_control_probes_succeed_without_the_sandbox(base):
     assert link.stdout.strip() == "PERMESSO"
     child = run_unsandboxed(blocked("subprocess.run(['/bin/echo', 'x'], check=True)"))
     assert child.stdout.strip().endswith("PERMESSO")
+
+
+def test_a_sandboxed_script_does_not_see_the_harness_environment(run, monkeypatch):
+    # cli.py carica .env nel processo dell'harness (chiavi comprese): gli script non devono vederle.
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-canarino")
+    monkeypatch.setenv("KDD_API_KEY", "chiave-canarino")
+    res = execute(
+        run, "import os\nprint(sorted(k for k in os.environ if 'KEY' in k or 'KDD' in k))"
+    )
+    assert res.exit_code == 0 and res.stdout.strip() == "[]"
+    assert "canarino" not in res.stdout + res.stderr
