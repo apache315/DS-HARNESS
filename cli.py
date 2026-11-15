@@ -15,7 +15,14 @@ from harness.events import load_prices, summarize
 from harness.loop import run_agent
 from harness.memory import LessonStore
 from harness.models import ModelClient, OpenAICompatClient
-from harness.orchestrator import PIPELINE, PipelineResult, resume_goal, run_pipeline
+from harness.orchestrator import (
+    PIPELINE,
+    PipelineResult,
+    pipeline_stages,
+    resume_goal,
+    resume_stages,
+    run_pipeline,
+)
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
 from harness.run import Run
 from harness.schemas import AgentSpec, load_spec
@@ -95,6 +102,9 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
             run, goal = Run.open(args.run), resume_goal(args.run)
         except FileNotFoundError as e:
             parser.error(str(e))
+        stages = resume_stages(args.run)
+    else:
+        stages = pipeline_stages(args.with_evaluator)
     specs = {s.agent: load_agent(s.agent, registry) for s in PIPELINE}
     server = None
     if client is None:
@@ -117,7 +127,7 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     print(f"run: {run.root}")
     store = None if args.no_lessons else LessonStore(ROOT / "memory" / "lessons.md")
     prices = load_prices(ROOT / "prices.toml")
-    result = run_pipeline(run, goal, client, specs, registry, prices, lessons=store)
+    result = run_pipeline(run, goal, client, specs, registry, prices, stages=stages, lessons=store)
     print(format_pipeline(result))
     print(
         f"\nesito: {result.status}"
@@ -146,6 +156,11 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     r.add_argument("--runs-dir", type=Path, default=Path("runs"))
     r.add_argument(
         "--no-lessons", action="store_true", help="non legge né scrive memory/lessons.md"
+    )
+    r.add_argument(
+        "--with-evaluator",
+        action="store_true",
+        help="aggiunge la revisione dell'Evaluator (spenta di default: vedi docs/decisions.md)",
     )
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")

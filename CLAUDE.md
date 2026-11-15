@@ -68,8 +68,10 @@ uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
 make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~65 min, 20 run)
 uv run python -m benchmarks.run_pipeline_benchmark --datasets leak_numeric clean --repeats 2 --lessons benchmarks/results/bench_lessons.md   # con lezioni apprese
-uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di M5: token e tempo giù, tassi non peggiori
+uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di M5: token e iterazioni giù, tassi non peggiori
 uv run python cli.py run --data X.csv --goal "..." --no-lessons   # senza leggere né scrivere memory/lessons.md
+uv run python cli.py run --data X.csv --goal "..." --with-evaluator   # aggiunge l'Evaluator (spento di default)
+make bench-evaluator                      # esperimento con difetti nel Modeler, con e senza Evaluator (~45 min)
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
@@ -78,7 +80,7 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`,
 `report`, `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `compare_m0`, `compare_batches`; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `compare_m0`, `compare_batches`; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `memory/lessons.md` · `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
@@ -86,7 +88,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M6 · Affidabilità (da iniziare).** M5 chiusa il 2026-11-13 con una riserva (tag `m5`, vedi sotto). M4 chiusa il 2026-11-12 (tag `m4`). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
+**Milestone corrente: M7 · Generalità (da iniziare).** M6 chiusa il 2026-11-15 (tag `m6`, vedi sotto). M5 chiusa il 2026-11-13 con una riserva (tag `m5`). M4 chiusa il 2026-11-12 (tag `m4`). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
 riserva (tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
@@ -150,6 +152,20 @@ non riceve lezioni). Cache dei prefissi già usata dal server; tool in parallelo
 Errore trovato dal benchmark: un paragrafo aggiunto al prompt del Data Engineer faceva fallire `leak_numeric` 2 su 2;
 ritirato. Ogni modifica a un prompt va seguita da un benchmark.
 
-Prossimi passi (roadmap rivista il 2026-11-13, sezione 8 del piano): M6 affidabilità
-(`quality_report.json` da script, arresto anticipato, limite di tempo per agente, decisione sull'Evaluator); M7 generalità
-(dataset reali di altri domini e tipi di problema); M8 usabilità. Il progetto è uno strumento, non una tesi.
+M6 (369 test): `quality_report.json` scritto solo da script (`profilo.py` lo crea, `prepara.py` lo completa, colonne da
+togliere nella lista `drop`); `check_report_columns` (colonne citate esistenti, colonne tolte dichiarate); soglie del
+leakage nel contratto (`SUSPECT_AT`); arresto anticipato quando la stessa verifica fallisce di nuovo dopo un rimando
+(`stop_reason`); `max_seconds` per agente; `write_file` segnala un contenuto identico (freno ai cicli); due verifiche in
+`check_metrics` (modello scelto in CV, test coerente con la CV). Benchmark con Gemma: pipeline 20/20 validi, leakage tolto
+10/10, ~110 s per run (M5: 165-245), `no_signal` 2 iterazioni; Data Engineer 25/25, 0 falsi allarmi. Esperimento
+sull'Evaluator (25 run, Modeler a script fisso con difetti): coglie `train_on_test` 4/5 e `select_on_test` 1/5, 0 falsi
+allarmi; le due verifiche nel codice coprono gli stessi casi. Decisione (utente, 2026-11-15): **Evaluator spento di
+default**, attivabile con `--with-evaluator`; la ripresa usa le fasi scelte alla partenza (`stage_names` in `state.json`).
+Limite: un addestramento sul test che gonfia poco (+0.04) non lo vede né il codice né l'Evaluator. Errori trovati e
+corretti strada facendo: soglia 0.6 usata da Gemma anche per l'AUC; `bool()` tolto dallo script di profilo; link
+simbolico `data` rotto in git (dati ripristinati).
+
+Prossimi passi (roadmap rivista il 2026-11-13, sezione 8 del piano): M7 generalità (dataset reali di altri domini, almeno
+uno non di classificazione binaria: oggi script, verifiche e benchmark presuppongono due classi e ROC-AUC); M8 usabilità.
+Rinviata: la prova dell'Evaluator con un modello NVIDIA (chiave in `.env` come `NVIDIA_API_KEY`). Il progetto è uno
+strumento, non una tesi.

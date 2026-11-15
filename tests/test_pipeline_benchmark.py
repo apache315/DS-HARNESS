@@ -264,6 +264,24 @@ def test_lessons_off_by_default_shared_when_asked(source, tmp_path, monkeypatch)
     assert json.loads(second.read_text())["lessons"] == str(path)
 
 
+def test_benchmark_follows_the_default_and_can_turn_the_evaluator_on(source, tmp_path, monkeypatch):  # noqa: F811,E501
+    write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
+    monkeypatch.setattr("benchmarks.run_pipeline_benchmark.describe_server", lambda m: None)
+    seen = []
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        seen.append([s.name for s in kw["stages"]])
+        write_clean(run.root, ["age"])
+        return result()
+
+    base = bench_args(tmp_path, "--datasets", "clean", "--repeats", "1")
+    main(base, client_factory=lambda: None, preflight=ready, pipeline_runner=fake)
+    other = ["--runs-dir", str(tmp_path / "r2"), "--out-dir", str(tmp_path / "o2")]
+    main([*base, *other, "--with-evaluator"], client_factory=lambda: None, preflight=ready,
+         pipeline_runner=fake)  # fmt: skip
+    assert "evaluate" not in seen[0] and "evaluate" in seen[1]
+
+
 def test_runner_stops_on_infrastructure_error(source, tmp_path, capsys, monkeypatch):  # noqa: F811
     write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
     monkeypatch.setattr("benchmarks.run_pipeline_benchmark.describe_server", lambda m: None)

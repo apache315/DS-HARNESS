@@ -99,3 +99,20 @@ def test_report_says_when_the_same_problem_came_back(run):
     )
     page = render_report(run).read_text()
     assert "si è ripetuto dopo un tentativo di correzione" in page
+
+
+def test_without_the_evaluator_the_report_says_who_checked_the_result(run):
+    put(run, "brief.json", BRIEF)
+    put(run, "narrative.json", NARRATIVE)
+    (run.root / "state.json").write_text(
+        json.dumps({"stage_names": ["plan", "prepare", "model", "report"], "history": []})
+    )
+    page = render_report(run).read_text()
+    assert "Solo le verifiche automatiche del codice" in page and "Evaluator non era" in page
+
+
+def test_with_the_evaluator_planned_the_checks_only_note_is_absent(run):
+    put(run, "brief.json", BRIEF)
+    put(run, "narrative.json", NARRATIVE)
+    (run.root / "state.json").write_text(json.dumps({"history": []}))  # run di prima di M6
+    assert "Solo le verifiche automatiche" not in render_report(run).read_text()

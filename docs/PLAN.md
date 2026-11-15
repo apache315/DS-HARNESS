@@ -225,7 +225,7 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
   Criterio (rivisto il 2026-11-13): una lezione scritta in un run viene applicata nel successivo; token e iterazioni
   medi per run non salgono e scendono dove la lezione si applica, senza peggiorare i tassi del benchmark. Il tempo
   si riporta ma non decide: su questa macchina varia del 14% tra due batch nelle stesse condizioni.
-- [ ] **M6 · Affidabilità** (2-3 sessioni)
+- [x] **M6 · Affidabilità** (2-3 sessioni; chiusa il 2026-11-15: Evaluator spento di default, vedi REPORT)
 
   `quality_report.json` prodotto da uno script, con una verifica che le colonne citate esistano; arresto anticipato
   quando lo stesso blocker non correggibile si ripete; limite di tempo per agente; decisione sull'Evaluator con

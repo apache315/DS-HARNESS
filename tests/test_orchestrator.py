@@ -519,3 +519,26 @@ def test_a_stage_done_twice_reports_the_cost_of_both_attempts(run):
     assert prepare.attempts == 2
     assert prepare.input_tokens == 200 and prepare.output_tokens == 20 and prepare.steps == 4
     assert result.stages["model"].input_tokens == 100  # una volta sola
+
+
+def test_the_state_remembers_which_stages_the_run_uses(run):
+    from harness.orchestrator import pipeline_stages, resume_stages
+
+    go(run, Stub(), stages=pipeline_stages(False))
+    assert load_state(run)["stage_names"] == ["plan", "prepare", "model", "report"]
+    assert [s.name for s in resume_stages(run.root)] == ["plan", "prepare", "model", "report"]
+
+
+def test_without_the_evaluator_a_run_that_passes_the_checks_is_approved(run):
+    from harness.orchestrator import pipeline_stages
+
+    stub = Stub()
+    result = go(run, stub, stages=pipeline_stages(False))
+    assert result.status == "approved" and "evaluator" not in stub.calls
+
+
+def test_a_run_from_before_the_choice_resumes_with_the_evaluator(run):
+    from harness.orchestrator import resume_stages
+
+    (run.root / "state.json").write_text(json.dumps({"goal": GOAL, "stages": {}}))
+    assert [s.name for s in resume_stages(run.root)] == [s.name for s in PIPELINE]

@@ -140,6 +140,11 @@ PIPELINE = [
 ]
 
 
+def pipeline_stages(with_evaluator: bool) -> list[Stage]:
+    """Le fasi del run. L'Evaluator è facoltativo (esperimento di M6, docs/decisions.md)."""
+    return PIPELINE if with_evaluator else [s for s in PIPELINE if s.name != "evaluate"]
+
+
 @dataclass
 class StageRecord:
     status: str  # done | failed
@@ -232,6 +237,7 @@ def run_pipeline(
     state = load_state(run) or {
         "schema_version": 2, "goal": goal, "status": "running", "stages": {},
         "iteration": 0, "history": [], "pending_feedback": {}, "outcome": None,
+        "stage_names": [s.name for s in stages],  # la ripresa usa le stesse fasi
     }  # fmt: skip
     if state["status"] in ("approved", "not_converged"):
         run.log("pipeline_already_finished", status=state["status"])
@@ -388,6 +394,13 @@ def run_pipeline(
         "pipeline_end", status=state["status"], stopped_at=stopped_at, iterations=state["iteration"]
     )
     return _result(state)
+
+
+def resume_stages(run_dir: Path) -> list[Stage]:
+    """Le fasi scelte alla partenza del run (i run di prima di M6 avevano sempre l'Evaluator)."""
+    state = load_state(Run.open(run_dir)) or {}
+    names = state.get("stage_names")
+    return [s for s in PIPELINE if s.name in names] if names else PIPELINE
 
 
 def resume_goal(run_dir: Path) -> str:

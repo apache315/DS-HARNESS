@@ -45,7 +45,8 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 | M3 · pipeline lineare | Fatta | Run reale con Gemma su credit-g: 4 fasi in ~2,5 min, AUC test 0.790 (M0: 0.809, intervallo 0.753-0.862), 18 verifiche superate; ripresa verificata con `kill -9` |
 | M4 · verifica ed Evaluator | Fatta, con riserve | Benchmark della pipeline con Gemma, 20 run in 64 min: leakage trovato `leak_numeric` 4/5 e `leak_categorical` 5/5, `no_signal` mai approvato (5/5 `not_converged`), falsi allarmi su `clean` 0/5, 0 errori di infrastruttura. Riserve: tutti i blocker vengono dai controlli deterministici, nessuno dall'Evaluator; 1 run su 5 su `clean` fallito per `max_steps` dell'Evaluator |
 | M5 · memoria ed efficienza | Fatta, con una riserva | Lezioni apprese: token per run -11% (152,7k -> 135,8k), iterazioni 0,7 -> 0,2, leakage sempre tolto, nessuna colonna tolta a torto; +6% di token su `clean`. Riserva: un fallimento dell'Evaluator su `clean` (`max_steps`, già visto in M4). Cache dei prefissi già attiva sul server |
-| M6-M8 | Da fare | Affidabilità, generalità, usabilità |
+| M6 · affidabilità | Fatta | Rapporto di qualità da script, verifiche su colonne, soglie e scelta del modello nel codice, arresto anticipato, limite di tempo per agente. Pipeline 20/20 validi, ~110 s per run. Esperimento: l'Evaluator coglie 1 difetto su 2 in modo affidabile, le verifiche nel codice coprono gli stessi casi: Evaluator spento di default, attivabile |
+| M7-M8 | Da fare | Generalità, usabilità |
 
 ## Cosa è stato costruito
 
@@ -110,8 +111,7 @@ Il progetto è uno strumento, non una tesi (2026-11-13). Roadmap rivista e appro
 piano):
 
 1. **M5 · Memoria ed efficienza**: fatta il 2026-11-13, con una riserva sull'Evaluator.
-2. **M6 · Affidabilità**: `quality_report.json` da script, arresto anticipato sui blocker che si ripetono, limite di tempo
-   per agente, decisione sull'Evaluator con difetti che il codice non trova.
+2. **M6 · Affidabilità**: fatta il 2026-11-15; Evaluator spento di default, attivabile con `--with-evaluator`.
 3. **M7 · Generalità**: due dataset reali di un altro dominio, almeno uno non di classificazione binaria.
 4. **M8 · Usabilità**: README e guida, output leggibile; secondo modello come prova di robustezza.
 

@@ -22,7 +22,7 @@ from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import load_prices
 from harness.memory import LessonStore
 from harness.models import ModelClient
-from harness.orchestrator import PIPELINE, PipelineResult, run_pipeline
+from harness.orchestrator import PIPELINE, PipelineResult, pipeline_stages, run_pipeline
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.tools import default_registry
@@ -114,6 +114,7 @@ def run_one(
     infra_down: Callable[[], bool],
     pipeline_runner: Callable[..., PipelineResult] = run_pipeline,
     lessons: LessonStore | None = None,
+    stages: list | None = None,
 ) -> PipelineRecord:
     run = Run.create(csv, base=runs_dir, run_id=f"{batch_id}-{dataset}-{repeat}")
     describe = getattr(client, "describe", None)
@@ -124,7 +125,9 @@ def run_one(
     )
     started = time.monotonic()
     prices = load_prices(Path("prices.toml"))
-    extra = {"lessons": lessons} if lessons else {}
+    extra: dict[str, Any] = {"stages": stages} if stages is not None else {}
+    if lessons:
+        extra["lessons"] = lessons
     result = pipeline_runner(run, GOAL, client, specs, default_registry(), prices, **extra)
     stages = result.stages.values()
     score = score_pipeline(run.root, expected, result) if result.status != "failed" else None
@@ -238,6 +241,9 @@ def main(
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     p.add_argument("--out-dir", type=Path, default=ROOT / "results")
     p.add_argument(
+        "--with-evaluator", action="store_true", help="aggiunge l'Evaluator (spento di default)"
+    )
+    p.add_argument(
         "--lessons",
         type=Path,
         help="file di lezioni letto e aggiornato durante il batch (default: spento)",
@@ -290,6 +296,7 @@ def main(
                 infra_down=infra_down,
                 pipeline_runner=pipeline_runner,
                 lessons=lessons,
+                stages=pipeline_stages(args.with_evaluator),
             )
             records.append(rec)
             print(
@@ -322,6 +329,7 @@ def main(
         "server": server,
         "repeats": args.repeats,
         "lessons": str(args.lessons) if args.lessons else None,
+        "with_evaluator": args.with_evaluator,
         "total_s": round(time.monotonic() - started, 1),
         "aborted": aborted,
         "summary": rows,

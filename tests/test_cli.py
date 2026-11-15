@@ -132,6 +132,7 @@ def fake_pipeline(monkeypatch, status="approved", stopped_at=None, history=None,
 
     def fake(run, goal, client, specs, registry, prices=None, **kw):
         seen.update(run=run, goal=goal, specs=specs, lessons=kw.get("lessons"))
+        seen["stages"] = [s.name for s in kw.get("stages") or []]
         if report:
             (run.artifacts_dir / "report.html").write_text("<p>x</p>")
         rec = StageRecord("done", "completed", None, 1.5, 3, 100, 20, [])
@@ -243,3 +244,23 @@ def test_not_converged_run_prints_the_iterations_and_exits_1_without_a_resume_hi
         "iterazione 1 (checks, fase prepare)" in out and "[blocker/leakage] colonna repaid" in out
     )
     assert "per riprendere" not in out
+
+
+def test_the_evaluator_is_off_by_default_and_on_with_with_evaluator(tmp_path, monkeypatch):
+    args = ["--data", str(FIXTURES / "sample.csv"), "--goal", "g", "--runs-dir", str(tmp_path)]
+    seen = fake_pipeline(monkeypatch)
+    main(["run", *args], client=ReplayClient([]))
+    assert seen["stages"] == ["plan", "prepare", "model", "report"]
+    main(["run", *args, "--with-evaluator"], client=ReplayClient([]))
+    assert seen["stages"] == ["plan", "prepare", "model", "evaluate", "report"]
+
+
+def test_resume_keeps_the_stages_chosen_when_the_run_started(tmp_path, monkeypatch):
+    from harness.run import Run
+
+    run = Run.create(FIXTURES / "sample.csv", base=tmp_path, run_id="con-evaluator")
+    names = ["plan", "prepare", "model", "evaluate", "report"]
+    (run.root / "state.json").write_text(json.dumps({"goal": "g", "stage_names": names}))
+    seen = fake_pipeline(monkeypatch)
+    main(["resume", "--run", str(run.root)], client=ReplayClient([]))
+    assert seen["stages"] == names
