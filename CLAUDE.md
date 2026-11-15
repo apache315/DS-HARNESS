@@ -1,7 +1,7 @@
 # kdd-agents
 
-Fonte di verità: [docs/PLAN.md](docs/PLAN.md), approvato il 2026-11-12 (architettura, contratti, sicurezza,
-valutazione, roadmap). Il piano originale è in [docs/PLAN_v1.md](docs/PLAN_v1.md) come storia; cosa è cambiato è nel
+Fonte di verità: [docs/PLAN.md](docs/PLAN.md), unico piano (architettura, contratti, sicurezza, valutazione,
+roadmap e prossimi passi), aggiornato il 2026-11-16. Il piano originale è nella storia git; cosa è cambiato è nel
 [report](docs/REPORT.md). Le decisioni stanno in [docs/decisions.md](docs/decisions.md). Se il piano sembra sbagliato
 o ambiguo, segnalarlo e chiedere: non correggerlo in silenzio.
 

@@ -1,6 +1,6 @@
 # kdd-agents: report di avanzamento e direzione
 
-Aggiornato il 2026-11-12. Fonte di verità del progetto: [PLAN.md](PLAN.md) (il piano originale è in [PLAN_v1.md](PLAN_v1.md)). Dettagli operativi: [CLAUDE.md](../CLAUDE.md).
+Aggiornato il 2026-11-12. Fonte di verità del progetto: [PLAN.md](PLAN.md) (unico piano; l'originale è nella storia git: `git show m8:docs/PLAN_v1.md`). Dettagli operativi: [CLAUDE.md](../CLAUDE.md).
 
 ## In una riga
 
@@ -10,7 +10,7 @@ sandbox, con un modello locale. Mancano pipeline completa, Evaluator e benchmark
 
 ## Cosa è cambiato rispetto al piano originale
 
-Il piano attuale è [PLAN.md](PLAN.md); l'originale è in [PLAN_v1.md](PLAN_v1.md).
+Il piano attuale è [PLAN.md](PLAN.md); l'originale è nella storia git (`git show m8:docs/PLAN_v1.md`).
 
 | Tema | Piano originale | Piano attuale | Evidenza che lo motiva |
 | --- | --- | --- | --- |
