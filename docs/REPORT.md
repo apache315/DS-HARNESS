@@ -47,7 +47,7 @@ disco, il loop unico con agenti come file, i cinque tool, il tetto di 3 iterazio
 | M5 · memoria ed efficienza | Fatta, con una riserva | Lezioni apprese: token per run -11% (152,7k -> 135,8k), iterazioni 0,7 -> 0,2, leakage sempre tolto, nessuna colonna tolta a torto; +6% di token su `clean`. Riserva: un fallimento dell'Evaluator su `clean` (`max_steps`, già visto in M4). Cache dei prefissi già attiva sul server |
 | M6 · affidabilità | Fatta | Rapporto di qualità da script, verifiche su colonne, soglie e scelta del modello nel codice, arresto anticipato, limite di tempo per agente. Pipeline 20/20 validi, ~110 s per run. Esperimento: l'Evaluator coglie 1 difetto su 2 in modo affidabile, le verifiche nel codice coprono gli stessi casi: Evaluator spento di default, attivabile |
 | M7 · generalità | Fatta | Regressione e classificazione a più classi; leakage con regola relativa; script del Modeler per tipo. diabetes (R² 0.478) e wine (F1 1.000) approvati e dentro l'intervallo dei riferimenti a mano; credit-g senza regressioni |
-| M8 | Da fare | Usabilità |
+| M8 · usabilità | Fatta, con una riserva | README da utente, riassunto finale leggibile, controllo del CSV prima di partire, suggerimenti "come risolvere" nei controlli preliminari, `.env` letto davvero. Prova da utente nuovo da un clone pulito su un CSV mai visto (tumori al seno): approvato, AUC 0.999, ~2 min, dopo aver corretto la regola del leakage (al massimo due colonne). Regressioni con Gemma: Data Engineer 25/25, pipeline 20/20 (leakage tolto 10/10, `no_signal` mai approvato), diabetes e wine 4/4. Riserve: la prova da utente nuovo l'ho fatta io, non una persona esterna; il secondo modello è rinviato |
 
 ## Cosa è stato costruito
 
@@ -114,7 +114,11 @@ piano):
 1. **M5 · Memoria ed efficienza**: fatta il 2026-11-13, con una riserva sull'Evaluator.
 2. **M6 · Affidabilità**: fatta il 2026-11-15; Evaluator spento di default, attivabile con `--with-evaluator`.
 3. **M7 · Generalità**: fatta il 2026-11-15 (diabetes e wine, regressione e tre classi).
-4. **M8 · Usabilità**: README e guida, output leggibile; secondo modello come prova di robustezza.
+4. **M8 · Usabilità**: fatta il 2026-11-16 (README, output leggibile, controllo del CSV); secondo modello rinviato.
+
+Roadmap completa. Prossimi passi proposti: revisione del codice su sicurezza, ottimizzazioni e semplicità con un
+modello più forte; benchmark di regressione dopo le correzioni; secondo modello ed Evaluator con un modello NVIDIA
+(solo dati pubblici); mascheramento dei dati personali prima di usare dati reali.
 
 ## Idee per dopo (non ancora approvate)
 

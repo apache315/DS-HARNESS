@@ -242,7 +242,7 @@ Le stime sono in sessioni da circa 2 ore e sono ipotesi.
 
   Criterio: pipeline completa su entrambi con risultati sensati rispetto a una baseline e a un riferimento fatto a
   mano, senza modifiche specifiche al dataset.
-- [ ] **M8 · Usabilità** (1-2 sessioni)
+- [x] **M8 · Usabilità** (1-2 sessioni; chiusa il 2026-11-16 con una riserva, vedi REPORT)
 
   README e guida d'uso, output della CLI leggibile, messaggi d'errore utili; secondo modello come prova di
   robustezza se è caricabile in Studio.

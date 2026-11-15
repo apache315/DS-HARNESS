@@ -89,7 +89,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Milestone corrente: M8 · Usabilità (da iniziare).** M7 chiusa il 2026-11-15 (tag `m7`, vedi sotto). M6 chiusa il 2026-11-15 (tag `m6`). M5 chiusa il 2026-11-13 con una riserva (tag `m5`). M4 chiusa il 2026-11-12 (tag `m4`). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
+**Roadmap completa.** M8 chiusa il 2026-11-16 con una riserva (tag `m8`, vedi sotto). M7 chiusa il 2026-11-15 (tag `m7`, vedi sotto). M6 chiusa il 2026-11-15 (tag `m6`). M5 chiusa il 2026-11-13 con una riserva (tag `m5`). M4 chiusa il 2026-11-12 (tag `m4`). M3 chiusa il 2026-11-12 (tag `m3`). M2.2 chiusa con una
 riserva (tag `m2.2`): il benchmark non è ancora stato eseguito su un secondo modello. M2.1 chiusa (tag `m2.1`). Storia,
 risultati e direzione: [docs/REPORT.md](docs/REPORT.md). Roadmap e criteri: sezione 8 di `docs/PLAN.md`.
 
@@ -180,6 +180,14 @@ vere; una colonna legittima che da sola spiega quasi tutto il target viene segna
 perfetto si riduce a [1, 1]. Incidente: `data/credit_g.csv` di nuovo perso (il vecchio link `data` ricreato da un checkout
 di `main`), ripristinato: non può ripetersi.
 
-Prossimi passi (roadmap rivista il 2026-11-13, sezione 8 del piano): M8 usabilità (README e guida d'uso, output della CLI
-leggibile, messaggi d'errore utili; secondo modello come prova di robustezza). Rinviata: la prova dell'Evaluator con un
-modello NVIDIA (chiave in `.env` come `NVIDIA_API_KEY`). Il progetto è uno strumento, non una tesi.
+M8 (400 test): README da utente, riassunto finale della CLI (esito, metrica con IC, baseline, soglia, modello, percorsi),
+controllo del CSV prima di partire (`check_csv`: estensione, separatore, almeno 2 colonne e 30 righe), suggerimenti "come
+risolvere" in `make doctor`, `.env` letto da `cli.py` senza sovrascrivere l'ambiente. Prova da utente nuovo da un clone pulito
+su un CSV mai visto (tumori al seno): la regola relativa segnalava 5 misure legittime a cascata; ora il leakage segnalato è al
+massimo di due colonne (`MAX_LEAKED_COLUMNS`), le quasi deterministiche restano sempre sospette; poi approvato, AUC 0.999.
+Regressioni con Gemma: Data Engineer 25/25 (0 falsi allarmi), pipeline 20/20 (leakage tolto 10/10, `no_signal` mai approvato,
+70-105 s per run), diabetes e wine 4/4. Riserve: prova da utente nuovo simulata; secondo modello rinviato.
+
+Prossimi passi (proposti, da approvare): revisione su sicurezza, ottimizzazioni e semplicità con un modello più forte, poi
+benchmark di regressione; secondo modello ed Evaluator con un modello NVIDIA (chiave in `.env` come `NVIDIA_API_KEY`, solo dati
+pubblici); mascheramento dei dati personali (es. Rizzo PII) prima di dati reali. Il progetto è uno strumento, non una tesi.
