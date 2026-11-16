@@ -7,12 +7,15 @@ approvazione, o appena la stessa verifica del codice fallisce di nuovo dopo un r
 termina come "non convergente" e il Reporter lo dichiara. Dopo ogni fase si
 scrive `state.json` (nella radice del run, dove gli agenti non possono scrivere): `resume` salta le
 fasi già valide e rifà tutto dalla prima non valida in poi. Un run concluso non si rilancia.
+Le uscite di una fase superata sono congelate: `state.json` ne tiene lo sha256 e, se un agente
+successivo le cambia, la pipeline si ferma (la ripresa rifà la fase le cui uscite sono cambiate).
 
 Esiti: `approved` (l'Evaluator ha approvato), `not_converged`, `failed` (un agente è fallito o una
 verifica non correggibile non è passata).
 Interfaccia: `run_pipeline(run, goal, client, specs, registry) -> PipelineResult`.
 """
 
+import hashlib
 import json
 import os
 import time
@@ -200,15 +203,47 @@ def _save_state(run: Run, state: dict[str, Any]) -> None:
     os.replace(tmp, path)  # atomico: un crash non lascia uno stato a metà
 
 
+def _digests(run: Run, names: list[str]) -> dict[str, str | None]:
+    out: dict[str, str | None] = {}
+    for name in names:
+        path = run.artifacts_dir / name
+        out[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    return out
+
+
+def _changed_outputs(run: Run, state: dict[str, Any], stage_names: list[str]) -> list[str]:
+    """Uscite di fasi già superate che non sono più quelle registrate alla loro chiusura."""
+    frozen = state.get("outputs", {})
+    return [
+        f"{name} (fase {stage})"
+        for stage in stage_names
+        for name, digest in _digests(run, list(frozen.get(stage, {}))).items()
+        if digest != frozen[stage][name]
+    ]
+
+
+def _upstream_check(run: Run, state: dict[str, Any], stage_names: list[str]) -> list[CheckResult]:
+    # Senza rimando: chi ha cambiato il lavoro altrui non è l'agente che lo può rifare.
+    changed = _changed_outputs(run, state, stage_names)
+    if not changed:
+        return []
+    detail = "modificate da una fase successiva: " + ", ".join(changed)
+    return [CheckResult("uscite delle fasi precedenti invariate", "blocker", False, detail)]
+
+
 def _checks_from_state(state: dict[str, Any]) -> dict[str, list[CheckResult]]:
     return {
         name: [CheckResult(**c) for c in rec["checks"]] for name, rec in state["stages"].items()
     }
 
 
-def _still_valid(run: Run, stage: Stage) -> bool:
-    """Una fase completata si salta solo se le uscite esistono ancora e superano le verifiche."""
-    return not run.validate(stage.outputs) and not blockers(run_checks(run, stage.name))
+def _still_valid(run: Run, stage: Stage, state: dict[str, Any]) -> bool:
+    """Si salta una fase superata solo se le uscite sono quelle registrate e passano i controlli."""
+    return (
+        not run.validate(stage.outputs)
+        and not _changed_outputs(run, state, [stage.name])
+        and not blockers(run_checks(run, stage.name))
+    )
 
 
 def _most_severe(issues: list[Issue]) -> Issue:
@@ -274,7 +309,8 @@ def run_pipeline(
     while idx < len(stages):
         stage = stages[idx]
         record = state["stages"].get(stage.name)
-        if not rerun_rest and record and record["status"] == "done" and _still_valid(run, stage):
+        done = record and record["status"] == "done"
+        if not rerun_rest and done and _still_valid(run, stage, state):
             run.log("stage_skipped", stage=stage.name)
             idx += 1
             continue
@@ -304,7 +340,9 @@ def run_pipeline(
         )  # fmt: skip
         if result.status == "completed" and stage.post:
             stage.post(run)
-        checks = run_checks(run, stage.name) if result.status == "completed" else []
+        checks = []
+        if result.status == "completed":
+            checks = _upstream_check(run, state, names[:idx]) + run_checks(run, stage.name)
         issues = issues_from_checks(checks)
         fatal = [c for c in blockers(checks) if not c.send_back_to]
         verdict_issues: list[Issue] = []
@@ -325,7 +363,8 @@ def run_pipeline(
         if result.status != "completed":
             status, reason = "failed", f"agente: {result.status}"
         elif fatal:
-            status, reason = "failed", "verifiche non superate: " + "; ".join(c.name for c in fatal)
+            failures = "; ".join(f"{c.name} ({c.detail})" for c in fatal)
+            status, reason = "failed", "verifiche non superate: " + failures
         elif problems:
             status, reason = (
                 "failed",
@@ -345,6 +384,11 @@ def run_pipeline(
                 checks=[asdict(c) for c in checks], attempts=prev.get("attempts", 0) + 1,
             )
         )  # fmt: skip
+        frozen = state.setdefault("outputs", {})
+        if status == "done":
+            frozen[stage.name] = _digests(run, stage.outputs)
+        else:
+            frozen.pop(stage.name, None)
         run.log("stage_end", stage=stage.name, status=status, reason=reason)
 
         if result.status != "completed" or fatal:

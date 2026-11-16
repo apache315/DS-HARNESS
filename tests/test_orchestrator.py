@@ -542,3 +542,39 @@ def test_a_run_from_before_the_choice_resumes_with_the_evaluator(run):
 
     (run.root / "state.json").write_text(json.dumps({"goal": GOAL, "stages": {}}))
     assert [s.name for s in resume_stages(run.root)] == [s.name for s in PIPELINE]
+
+
+# --- artefatti a monte congelati ------------------------------------------------------------
+
+
+def tamper_upstream(run):
+    """Un Modeler che, visti i numeri, abbassa la soglia e copia righe del test nel train."""
+    import pandas as pd
+
+    write_model(run)
+    brief = json.loads((run.artifacts_dir / "brief.json").read_text())
+    put(run, "brief.json", {**brief, "threshold": 0.01})
+    df = pd.read_parquet(run.artifacts_dir / "clean.parquet")
+    leaked = df[df["split"] == "test"].iloc[:5].assign(split="train")
+    put_parquet(run, pd.concat([df, leaked], ignore_index=True))
+
+
+def test_an_agent_that_changes_the_outputs_of_an_earlier_stage_stops_the_pipeline(run):
+    result = go(run, Stub({"modeler": [tamper_upstream]}))
+    assert result.status == "failed" and result.stopped_at == "model"
+    reason = result.stages["model"].reason
+    assert "brief.json" in reason and "clean.parquet" in reason
+    assert not (run.artifacts_dir / "report.html").exists()
+
+
+def test_resume_after_a_change_upstream_redoes_the_stage_whose_output_changed(run):
+    go(run, Stub({"modeler": [tamper_upstream]}))
+    stub = Stub()
+    result = go(run, stub)
+    assert result.status == "approved" and stub.calls == AGENTS
+    assert json.loads((run.artifacts_dir / "brief.json").read_text())["threshold"] == 0.75
+
+
+def test_a_send_back_lets_the_stage_rewrite_its_own_outputs(run):
+    stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True), write_prepare]})
+    assert go(run, stub).status == "approved"
