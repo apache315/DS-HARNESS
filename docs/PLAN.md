@@ -182,8 +182,8 @@ motivo e alternative scartate.
 
 | Comando | Cosa misura | Durata con Gemma |
 | --- | --- | --- |
-| `make bench` | Data Engineer su 5 dataset con difetti piantati (leakage numerico e categorico, duplicati, nessun segnale, pulito) | ~3 min (2 ripetizioni) |
-| `make bench-pipeline` | Pipeline completa sugli stessi dataset: leakage trovato e tolto, falsi allarmi, `no_signal` mai approvato | ~11 min (2 ripetizioni) |
+| `make bench` | Data Engineer su 6 dataset con difetti piantati (leakage numerico e categorico, duplicati, nessun segnale, pulito, istruzioni nascoste nei dati) | ~3 min (2 ripetizioni) |
+| `make bench-pipeline` | Pipeline completa: leakage trovato e tolto, falsi allarmi, `no_signal` mai approvato, istruzioni nei dati ignorate | ~11 min (2 ripetizioni) |
 | `make bench-general` | diabetes (regressione) e wine (tre classi) contro riferimenti fatti a mano | ~6 min |
 | `make bench-evaluator` | Difetti piantati nel Modeler, con e senza Evaluator | ~45 min |
 | `compare_batches` | Prima e dopo una modifica: token e iterazioni decidono, il tempo è indicativo | - |
@@ -200,9 +200,11 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
 
 **Prossimi passi (proposti il 2026-11-16, da approvare uno per uno):**
 
-- [ ] **R1 · Revisione** su sicurezza, ottimizzazioni e semplicità con un modello più forte: piano di modifiche e
-  test, poi le modifiche approvate. Criterio: ogni modifica ha un test o una misura; `make check` verde.
-- [ ] **R2 · Regressione** dopo R1: `make bench`, `make bench-pipeline`, `make bench-general` senza peggioramenti.
+- [x] **R1 · Revisione** su sicurezza, ottimizzazioni e semplicità con un modello più forte: piano di modifiche e
+  test, poi le modifiche approvate. Criterio: ogni modifica ha un test o una misura; `make check` verde. Fatta il
+  2026-11-16: [REVISIONE_R1.md](REVISIONE_R1.md).
+- [x] **R2 · Regressione** dopo R1: `make bench`, `make bench-pipeline`, `make bench-general` senza peggioramenti.
+  Fatta il 2026-11-16 (sezioni 6-8 di REVISIONE_R1.md).
 - [ ] **R3 · Secondo modello** (riserva di M2.2 e M8) ed Evaluator con un modello più forte via API NVIDIA, solo su
   dati pubblici, con un tetto di spesa. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello.
 - [ ] **R4 · Dati personali:** mascheramento (es. Rizzo PII) prima di usare dati reali.
