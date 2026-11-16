@@ -33,21 +33,29 @@ e scrivi un rapporto di qualità strutturato.
 import json
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
-from scipy.stats.contingency import association
+from scipy.stats import chi2_contingency, spearmanr
 from sklearn.metrics import roc_auc_score
+
+
+def cramer(x, y):   # V di Cramér corretta (Bergsma): senza, cresce con il numero di categorie
+    t = pd.crosstab(x, y)
+    n, (r, k) = t.to_numpy().sum(), t.shape
+    phi2 = max(0.0, chi2_contingency(t, correction=False).statistic / n - (k - 1) * (r - 1) / (n - 1))
+    d = min(k - (k - 1) ** 2 / (n - 1), r - (r - 1) ** 2 / (n - 1)) - 1
+    return (phi2 / d) ** 0.5 if d > 0 else 0.0
+
 
 df = pd.read_csv("input/NOME.csv")
 target, positive, task = "class", "bad", "classification"   # dal task; positive = None se più classi
 limits = {"single_feature_auc": 0.9, "cramers_v": 0.6, "abs_spearman": 0.9, "correlation_ratio": 0.9}
 y = df[target] if task == "regression" else df[target].astype(str)
-classes = [positive] if positive is not None else sorted(y.unique())
+classes = [str(positive)] if positive is not None else sorted(y.unique())
 checks = []
 for col in df.columns.drop(target):
     x = df[col]
+    if x.nunique() < 2:   # colonna costante: nessuna informazione
+        continue
     if pd.api.types.is_numeric_dtype(x):
-        if x.nunique() < 2:
-            continue
         x = x.fillna(x.median())
         if task == "regression":
             method, v = "abs_spearman", abs(spearmanr(x, y).statistic)
@@ -58,7 +66,7 @@ for col in df.columns.drop(target):
             g = y.groupby(x.astype(str))
             method, v = "correlation_ratio", ((g.count() * (g.mean() - y.mean()) ** 2).sum() / ((y - y.mean()) ** 2).sum()) ** 0.5
         else:
-            method, v = "cramers_v", association(pd.crosstab(x, y), method="cramer")
+            method, v = "cramers_v", cramer(x, y)
     else:
         continue
     checks.append({"column": col, "method": method, "value": round(float(v), 4)})
