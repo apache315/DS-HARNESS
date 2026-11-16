@@ -96,3 +96,16 @@ Un commit per passo, su un branch `r1-revisione`. I passi 1-9 non toccano i prom
   misurabile: sono strumenti, non il prodotto.
 - **Budget e contesto.** Uso massimo del contesto 5.349 token su 8.192, nessuno stop per `max_tokens` in 5.127
   chiamate, 8 `max_steps` su 799 agenti: i limiti attuali sono adeguati.
+
+## 6. Esito dei passi 1-9 (2026-11-16)
+
+Fatti sul branch `r1-revisione`, un commit per passo; 419 test verdi (erano 400), ruff pulito. R2 parte A con Gemma:
+
+- `make bench-general` (2 ripetizioni): diabetes R² 0.478 e wine F1 1.000, 4/4 approvati e dentro i riferimenti.
+- `make bench-pipeline` (2 ripetizioni): 8/8 validi, leakage trovato e tolto 4/4, `no_signal` mai approvato (2
+  iterazioni), 0 falsi allarmi su `clean`, 0 errori di infrastruttura. Token e step per agente identici al batch
+  del 2026-11-15 (`clean` 68.978 contro 68.975 token): il comportamento del modello non è cambiato.
+- Tempo: 84-120 s per run contro 68-103 s, oltre il 10% previsto. Quasi tutto è latenza del modello a parità di
+  token (`clean`: secondi di modello per run 68 → 84); la sandbox nuova aggiunge ~0,5 s per script (2,7 → 3,2 s),
+  circa 1,5 s per run. Il tempo resta indicativo (decisione di M5): da ricontrollare in R2 parte B a macchina scarica.
+
