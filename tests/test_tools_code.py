@@ -201,3 +201,27 @@ def test_no_tool_result_can_fill_the_context_of_a_small_model(reg, run):
     for r in results:
         assert not r.is_error and len(r.content) < MAX_RESULT_CHARS + 300, r.content[:80]
     assert "ne restano" in results[0].content.split("\n", 1)[0]
+
+
+def test_script_time_grows_with_the_data_and_has_a_ceiling(tmp_path):
+    from harness.profile import write_profile
+    from harness.schemas import DataProfile
+    from harness.tools import MAX_SCRIPT_S, script_seconds
+
+    run = Run.create(Path(__file__).parent / "fixtures" / "sample.csv", base=tmp_path, run_id="r")
+    assert script_seconds(run, 5) == 5  # senza profilo decide l'agente
+    for rows, expected in [(1_000, 62), (50_000, 160), (100_000, 260), (10_000_000, MAX_SCRIPT_S)]:
+        profile = DataProfile(file="x.csv", rows=rows, columns=3, duplicates=0, column_profiles=[])
+        write_profile(run, profile)
+        assert script_seconds(run, 30) == expected
+    assert script_seconds(run, 300) == MAX_SCRIPT_S
+
+
+def test_query_reads_a_csv_like_pandas(reg, tmp_path):
+    data = tmp_path / "d.csv"
+    data.write_text("flag,day,n\n" + "yes,2024-01-02,NA\nno,2024-01-03,4\n" * 3)
+    run = Run.create(data, base=tmp_path / "runs", run_id="r")
+    out = q(reg, run, "SELECT DISTINCT flag, day FROM d ORDER BY flag").content
+    assert "yes" in out and "True" not in out and "2024-01-02" in out
+    out = q(reg, run, "SELECT count(n) AS present FROM d").content
+    assert out.endswith("\n3")  # "NA" è un mancante, come per pandas
