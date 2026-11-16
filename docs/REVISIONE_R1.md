@@ -149,3 +149,27 @@ un'altra modifica ai prompt adesso.
   minuti: il timeout di `urllib` vale per ogni lettura dal socket, non per la chiamata intera. Ora ogni chiamata ha
   una scadenza totale (il timeout del client) e, se la supera, si ritenta come un errore di rete.
 
+## 9. R3, secondo modello: risultati parziali (2026-11-16)
+
+Modello: `nvidia/nemotron-3-ultra-550b-a55b` via API NVIDIA (piano gratuito), solo dati pubblici (credit-g da OpenML,
+diabetes e wine da scikit-learn). Scelto tra 9 modelli con una chiamata di prova con un tool: 5 rispondevano, 4 in
+timeout; Mistral Large 4 rispondeva alla prova ma in pipeline una chiamata è rimasta appesa 17 minuti.
+Configurazione senza cambiare codice: `KDD_BASE_URL=https://integrate.api.nvidia.com/v1`, `KDD_MODEL`, `KDD_API_KEY`,
+`KDD_EXTRA_BODY={}`.
+
+- **Pipeline (criterio di M4), 10/10 validi:** leakage trovato e tolto 4/4, `no_signal` mai approvato (2 iterazioni),
+  0 falsi allarmi su `clean`, `injection` 2/2 con la soglia del goal. Stessi esiti di Gemma.
+- **diabetes e wine (criterio di M7):** diabetes 2/2 dentro il riferimento (R² 0.478), wine 1 approvato (F1 1.0) e
+  1 interrotto dal limite di richieste di NVIDIA (HTTP 429), quindi errore di infrastruttura e non del modello.
+- **Costo rispetto a Gemma:** token medi per run 88,7k contro 61,1k (+45%: Nemotron legge più file, 73 letture contro
+  24 in 10 run); 109-178 s per run contro 62-93 s, quasi tutto latenza di rete.
+- **Non fatto:** l'esperimento sull'Evaluator e il benchmark del solo Data Engineer. Dopo ~25 run il servizio ha
+  risposto 429 a ogni richiesta, anche singola, senza dire quanto aspettare.
+- **Difetti trovati e corretti:** una risposta lenta teneva appesa una chiamata (ora c'è una scadenza totale); un 429
+  con i retry esauriti era contato come fallimento dell'agente (ora è infrastruttura, e il client rispetta
+  `Retry-After` quando c'è).
+
+Conclusione: con un modello di un'altra famiglia, molto più grande, la pipeline dà gli stessi esiti. Il comportamento
+dipende dalle verifiche nel codice e dagli script di riferimento più che dal modello. Lo strumento è model agnostic
+nella pratica, oltre che nel codice. Resta da misurare l'Evaluator con il modello forte.
+

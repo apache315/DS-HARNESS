@@ -87,11 +87,12 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
-**Roadmap completa (M0-M8, tag `m2.1`-`m8`).** In corso: R1, revisione su sicurezza, ottimizzazioni e semplicità
-([docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)), sul branch `r1-revisione`. Prossimi passi R2-R4 nella sezione 9 di
+**Roadmap completa (M0-M8, tag `m2.1`-`m8`).** R1 e R2 fatti (revisione su sicurezza, ottimizzazioni e semplicità:
+[docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)). Prossimi passi R2-R4 nella sezione 9 di
 [docs/PLAN.md](docs/PLAN.md). Storia, misure e riserve di ogni milestone: [docs/REPORT.md](docs/REPORT.md), in fondo.
 
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0
 le ripetizioni non sono indipendenti; ogni modifica a un prompt va seguita da un benchmark; Evaluator spento di
 default; la chiave NVIDIA è in `.env` come `NVIDIA_API_KEY` (non caricata: `cli.py` legge solo le righe `KDD_*`), solo
-per dati pubblici.
+per dati pubblici. R3 in parte fatto con `nvidia/nemotron-3-ultra-550b-a55b` (stessi esiti di Gemma su M4 e M7); restano
+il benchmark del Data Engineer e l'esperimento sull'Evaluator, fermati dal limite di richieste del piano gratuito.

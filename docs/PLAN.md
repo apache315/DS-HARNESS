@@ -207,6 +207,8 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
   Fatta il 2026-11-16 (sezioni 6-8 di REVISIONE_R1.md).
 - [ ] **R3 · Secondo modello** (riserva di M2.2 e M8) ed Evaluator con un modello più forte via API NVIDIA, solo su
   dati pubblici, con un tetto di spesa. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello.
+  In parte (2026-11-16, sezione 9 di REVISIONE_R1.md): Nemotron 3 Ultra supera i criteri di M4 e M7; restano il
+  benchmark del Data Engineer e l'esperimento sull'Evaluator, fermati dal limite di richieste del piano gratuito.
 - [ ] **R4 · Dati personali:** mascheramento (es. Rizzo PII) prima di usare dati reali.
 
 Tolti il 2026-11-13: 20 ripetizioni per cella, AutoML come riferimento, confronto tra modelli come esperimento,
@@ -221,6 +223,6 @@ lettura di DATAGEN.
 | Leakage statistico imperfetto | Leakage debole non visto; colonna vera dominante segnalata | Regola relativa dichiarata nei limiti del README |
 | Sandbox non è un container | Danni fuori dal run | Controlli della sezione 6 e suite di attacchi |
 | Istruzioni malevole nei dati | L'agente esegue ciò che legge | Sandbox e tool limitati |
-| Un solo modello misurato | "Model agnostic" non dimostrato | R3 |
+| Un solo modello misurato | "Model agnostic" non dimostrato | R3: Nemotron 3 Ultra dà gli stessi esiti di Gemma su M4 e M7 |
 | Server locale instabile | Benchmark inutilizzabili | Controlli preliminari; arresto su errore di infrastruttura |
 | Scope creep | Progetto mai concluso | Nessuna funzione oltre il lavoro approvato; interfaccia grafica fuori scope |

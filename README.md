@@ -128,8 +128,11 @@ cp .env.example .env
 `.env` lo legge il programma da solo (solo le righe `KDD_*`) ed è ignorato da git. **Le chiavi vanno solo in `.env`, mai in
 `.env.example`**, che è versionato.
 
-Il progetto è provato con Gemma; con un altro modello funziona ma i risultati vanno verificati
-(`make bench-pipeline` misura il comportamento su dati con difetti noti).
+Il progetto è provato con Gemma in locale e con `nvidia/nemotron-3-ultra-550b-a55b` via API NVIDIA
+(`KDD_BASE_URL=https://integrate.api.nvidia.com/v1`, `KDD_EXTRA_BODY={}`): stessi esiti sui benchmark. Con un
+servizio remoto i dati escono dal computer (usalo solo con dati pubblici o anonimizzati) e i piani gratuiti hanno
+limiti di richieste: se il servizio smette di rispondere il run si ferma e si riprende con `resume`. Con un altro
+modello verifica i risultati (`make bench-pipeline` misura il comportamento su dati con difetti noti).
 
 ## Sicurezza e privacy
 
