@@ -134,7 +134,7 @@ def fake_pipeline(monkeypatch, status="approved", stopped_at=None, history=None,
     seen = {}
 
     def fake(run, goal, client, specs, registry, prices=None, **kw):
-        seen.update(run=run, goal=goal, specs=specs)
+        seen.update(run=run, goal=goal, specs=specs, data_spec=kw.get("data_spec"))
         seen["stages"] = [s.name for s in kw.get("stages") or []]
         if report:
             (run.artifacts_dir / "report.html").write_text("<p>x</p>")
@@ -259,7 +259,7 @@ def test_check_csv_explains_what_is_wrong_with_the_file(tmp_path):
     assert "Salva come > CSV" in check_csv(xlsx)
     semicolon = tmp_path / "punto_e_virgola.csv"
     semicolon.write_text("a;b;c\n" + "1;2;3\n" * 40)
-    assert "separatore" in check_csv(semicolon)
+    assert check_csv(semicolon) is None  # il separatore lo gestisce l'ingresso del run
     short = tmp_path / "corto.csv"
     short.write_text("a,b\n" + "1,2\n" * 5)
     assert "almeno 30" in check_csv(short)
@@ -336,3 +336,25 @@ def test_load_env_reads_dotenv_without_overriding_the_shell(tmp_path, monkeypatc
     for k in loaded:
         monkeypatch.delenv(k)
     assert load_env(tmp_path / "manca") == []
+
+
+def test_rejected_data_explain_what_to_declare(tmp_path, capsys):
+    bad = tmp_path / "dati.csv"
+    bad.write_bytes(("x,città\n" + "\n".join(f"{i},Forlì" for i in range(40))).encode("cp1252"))
+    code = main(["run", "--data", str(bad), "--goal", "g", "--runs-dir", str(tmp_path / "r")],
+                client=ReplayClient([]))  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 1 and "dati non accettati" in out and "encoding: cp1252" in out
+
+
+def test_the_spec_file_is_read_and_checked(tmp_path, monkeypatch, capsys):
+    seen = fake_pipeline(monkeypatch)
+    spec = tmp_path / "spec.yaml"
+    spec.write_text("encoding: cp1252\nexclude: [id]\n")
+    args = ["run", "--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path / "r")]
+    assert main([*args, "--spec", str(spec)], client=ReplayClient([])) == 0
+    assert seen["data_spec"].encoding == "cp1252" and seen["data_spec"].exclude == ["id"]
+    spec.write_text("encodign: cp1252\n")
+    with pytest.raises(SystemExit) as e:
+        main([*args, "--spec", str(spec)], client=ReplayClient([]))
+    assert e.value.code == 2 and "encodign" in capsys.readouterr().err

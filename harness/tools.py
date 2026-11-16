@@ -15,6 +15,7 @@ from pathlib import Path
 import duckdb
 from pydantic import BaseModel, Field, ValidationError
 
+from harness.ingest import csv_view_sql
 from harness.models import INVALID_ARGS_KEY, ToolResult, ToolSpec
 from harness.run import MAX_RUN_BYTES, Run
 from harness.sandbox import run_python as sandbox_run_python
@@ -275,13 +276,16 @@ def _query_duckdb(run: Run, a: QueryDuckdbArgs) -> str:
     con = duckdb.connect(":memory:")
     try:
         views: list[str] = []
-        readers = {".csv": "read_csv_auto", ".parquet": "read_parquet"}
+        readers = {
+            ".csv": csv_view_sql,
+            ".parquet": lambda f: f"read_parquet({_sql_quote(str(f))})",
+        }
         for folder in (run.input_dir, run.artifacts_dir):  # input/ vince in caso di nomi uguali
             for f in sorted(folder.iterdir()):
                 name = _view_name(f)
                 is_plain = f.is_file() and not f.is_symlink()  # niente FIFO né symlink
                 if is_plain and f.suffix in readers and name not in views:
-                    source = f"{readers[f.suffix]}({_sql_quote(str(f))})"
+                    source = readers[f.suffix](f)  # CSV letti come pandas: stessi tipi e mancanti
                     con.execute(f'CREATE VIEW "{name}" AS SELECT * FROM {source}')
                     views.append(name)
         # Create le viste, si chiude l'accesso esterno: la query vede solo input/ e artifacts/,

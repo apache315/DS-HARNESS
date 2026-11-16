@@ -549,3 +549,28 @@ def test_planner_data_engineer_and_modeler_get_the_profile_and_the_reporter_does
     assert "PROFILO" not in stub.tasks["reporter"][0]
     assert (run.root / "profile.json").is_file()
     assert "Comprensione dei dati" in (run.artifacts_dir / "report.html").read_text()
+
+
+def test_ambiguous_data_are_rejected_before_any_agent_and_not_rerun(tmp_path):
+    bad = tmp_path / "dati.csv"
+    bad.write_bytes(("x,città\n" + "\n".join(f"{i},Forlì" for i in range(40))).encode("cp1252"))
+    run = Run.create(bad, base=tmp_path / "runs", run_id="bad")
+    stub = Stub()
+    result = go(run, stub)
+    assert result.status == "rejected" and result.stopped_at == "ingest" and stub.calls == []
+    state = load_state(run)
+    assert state["status"] == "rejected" and "UTF-8" in state["rejected"]["reason"]
+    assert go(run, stub).status == "rejected" and stub.calls == []  # concluso: non si rilancia
+
+
+def test_a_declaration_lets_the_same_data_through(tmp_path):
+    from harness.schemas import DataSpec
+
+    bad = tmp_path / "dati.csv"
+    rows = "\n".join(f"{i};{i % 3},5;{'Forlì' if i % 2 else 'Roma'}" for i in range(40))
+    bad.write_bytes(("x;y;città\n" + rows).encode("cp1252"))
+    run = Run.create(bad, base=tmp_path / "runs", run_id="ok")
+    stub = Stub()
+    go(run, stub, data_spec=DataSpec(encoding="cp1252"))
+    assert stub.calls[0] == "planner"
+    assert "convertite: y (formato dei numeri)" in stub.tasks["planner"][0]

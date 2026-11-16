@@ -168,6 +168,13 @@ def _understanding(p: DataProfile) -> str:
             else ""
         )
     )
+    if p.ingest:
+        word = {"handled": "gestita", "excluded": "esclusa", "declared": "da verificare"}
+        lines = [f"[{word[a.outcome]}] {a.column or 'file'}: {a.description}" for a in p.ingest]
+        parts.append(
+            "<h3>Ingresso dei dati</h3><p class='small'>Cosa il codice ha gestito, escluso o "
+            f"lasciato da verificare prima dell'analisi.</p><ul>{_items(lines)}</ul>"
+        )
     if p.warnings:
         parts.append(f"<h3>Avvisi sui dati</h3><ul>{_items(p.warnings)}</ul>")
     return "".join(parts)

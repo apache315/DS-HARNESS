@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from harness.checks import MAX_UNIQUE_SHARE, leakage_values
+from harness.ingest import csv_view_sql, load_ingest
 from harness.run import Run
 from harness.schemas import (
     Association,
@@ -29,11 +30,6 @@ PROFILE_FILE = "profile.json"
 SUMMARY_CHARS = 1500
 COLUMNS_PER_QUERY = 50  # su 500 colonne una sola query supera 1 GB di memoria (misurato in R5)
 MAX_CLASSES_SHOWN = 20
-# Le stringhe che pandas legge come mancanti (STR_NA_VALUES; un test controlla che coincidano).
-PANDAS_NA_VALUES = (
-    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN",
-    "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
-)  # fmt: skip
 INTEGER_TYPES = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT")
 NUMERIC_TYPES = (*INTEGER_TYPES, *("U" + t for t in INTEGER_TYPES), "FLOAT", "DOUBLE", "DECIMAL")
 DATE_TYPES = ("DATE", "TIME", "TIMESTAMP")
@@ -45,10 +41,6 @@ SHORT_KIND = {
 
 def _ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
-
-
-def _literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
 
 
 def input_csv(run: Run) -> Path | None:
@@ -74,10 +66,7 @@ def build_profile(csv: Path) -> DataProfile:
     con = duckdb.connect(":memory:")
     try:
         con.execute("SET memory_limit='2GB'")
-        nulls = ", ".join(_literal(v) for v in PANDAS_NA_VALUES)
-        con.execute(
-            f"CREATE VIEW t AS SELECT * FROM read_csv_auto({_literal(str(csv))}, nullstr=[{nulls}])"
-        )
+        con.execute(f"CREATE VIEW t AS SELECT * FROM {csv_view_sql(csv)}")
         described = [(r[0], r[1]) for r in con.execute("DESCRIBE t").fetchall()]
         rows = con.execute("SELECT count(*) FROM t").fetchone()[0]
         distinct_rows = con.execute("SELECT count(*) FROM (SELECT DISTINCT * FROM t)").fetchone()[0]
@@ -194,6 +183,9 @@ def ensure_profile(run: Run) -> DataProfile | None:
     except duckdb.Error as e:
         run.log("profile_failed", error=str(e)[:300])
         return None
+    ingest = load_ingest(run)
+    if ingest is not None:
+        profile = profile.model_copy(update={"ingest": ingest.actions})
     write_profile(run, profile)
     run.log("profile_written", rows=profile.rows, columns=profile.columns)
     return profile
@@ -232,6 +224,13 @@ def summary(profile: DataProfile, limit: int = SUMMARY_CHARS) -> str:
             + ", ".join(f"{_clean(c.name)} ({SHORT_KIND[c.kind]})" for c in flagged[:10])
             + (f" e altre {len(flagged) - 10}" if len(flagged) > 10 else "")
         )
+    groups = {"excluded": "tolte", "handled": "convertite", "declared": "da verificare"}
+    for outcome, word in groups.items():
+        items = [f"{_clean(a.column)} ({a.label})" for a in profile.ingest
+                 if a.outcome == outcome and a.column]  # fmt: skip
+        if items:
+            more = f" e altre {len(items) - 8}" if len(items) > 8 else ""
+            lines.append(f"- dall'ingresso, {word}: {', '.join(items[:8])}{more}")
     t = profile.target
     if t and t.counts:
         n = sorted(t.counts.values(), reverse=True)

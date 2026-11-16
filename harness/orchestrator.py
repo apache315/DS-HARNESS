@@ -11,7 +11,9 @@ Le uscite di una fase superata sono congelate: `state.json` ne tiene lo sha256 e
 successivo le cambia, la pipeline si ferma (la ripresa rifà la fase le cui uscite sono cambiate).
 
 Esiti: `approved` (verifiche superate e, se l'Evaluator è acceso, suo verdetto positivo),
-`not_converged`, `failed` (un agente è fallito o una verifica non correggibile non è passata).
+`not_converged`, `failed` (un agente è fallito o una verifica non correggibile non è passata),
+`rejected` (l'ingresso dei dati si è fermato su un'ambiguità: nessun agente parte, serve una
+dichiarazione dell'utente e un run nuovo).
 Interfaccia: `run_pipeline(run, goal, client, specs, registry) -> PipelineResult`.
 """
 
@@ -34,12 +36,22 @@ from harness.checks import (
     write_checks,
 )
 from harness.events import ModelPrice
+from harness.ingest import ingest_run
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient
 from harness.profile import ensure_profile, load_profile, summary, update_target
 from harness.report import render_report, threshold_verdict
 from harness.run import Run
-from harness.schemas import AgentSpec, Brief, Issue, Metrics, QualityReport, Verdict, problem_kind
+from harness.schemas import (
+    AgentSpec,
+    Brief,
+    DataSpec,
+    Issue,
+    Metrics,
+    QualityReport,
+    Verdict,
+    problem_kind,
+)
 from harness.tools import ToolRegistry
 
 SEED = 42
@@ -48,6 +60,7 @@ MAX_ITERATIONS = 3
 REFERENCE_DIR = Path(__file__).parent.parent / "agents" / "reference"  # script del Modeler per tipo
 STATE_FILE = "state.json"
 SERVER_DOWN = "server del modello non disponibile"
+FINISHED = ("approved", "not_converged", "rejected")  # un run concluso non si rilancia
 SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2}
 REPORT_RETRIES = 2  # rifacimenti del solo report, a parte il budget del ciclo di valutazione
 AGENT_STAGE = {
@@ -240,7 +253,7 @@ class StageRecord:
 
 @dataclass
 class PipelineResult:
-    status: str  # approved | not_converged | failed
+    status: str  # approved | not_converged | failed | rejected
     stopped_at: str | None
     stages: dict[str, StageRecord]
     iterations: int = 0
@@ -343,6 +356,7 @@ def run_pipeline(
     prices: dict[str, ModelPrice] | None = None,
     stages: list[Stage] | None = None,
     agent_runner: Callable[..., AgentResult] = run_agent,
+    data_spec: DataSpec | None = None,
 ) -> PipelineResult:
     stages = stages if stages is not None else pipeline_stages(with_evaluator=False)
     state = load_state(run) or {
@@ -350,10 +364,16 @@ def run_pipeline(
         "iteration": 0, "history": [], "pending_feedback": {}, "outcome": None,
         "stage_names": [s.name for s in stages],  # la ripresa usa le stesse fasi
     }  # fmt: skip
-    if state["status"] in ("approved", "not_converged"):
+    if state["status"] in FINISHED:
         run.log("pipeline_already_finished", status=state["status"])
         return _result(state)  # un run concluso non si rilancia
 
+    ingest = ingest_run(run, data_spec)
+    if ingest.rejected:
+        state.update(status="rejected", stopped_at="ingest", rejected=ingest.rejected.model_dump())
+        _save_state(run, state)
+        run.log("pipeline_end", status="rejected", stopped_at="ingest", iterations=0)
+        return _result(state)
     state["status"], state["stopped_at"] = "running", None
     ensure_profile(run)  # data understanding: numeri del codice, prima di ogni agente
     run.log("pipeline_start", goal=goal, resumed=bool(state["stages"]))
