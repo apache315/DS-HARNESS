@@ -173,3 +173,10 @@ Conclusione: con un modello di un'altra famiglia, molto più grande, la pipeline
 dipende dalle verifiche nel codice e dagli script di riferimento più che dal modello. Lo strumento è model agnostic
 nella pratica, oltre che nel codice. Resta da misurare l'Evaluator con il modello forte.
 
+## 10. R3 con `nvidia/nemotron-3.5-super-vl-120b-a12b` (in corso, fermato il 2026-11-16)
+
+Scelto perché meno conteso di Ultra (0,8 s nella prova). Un run su credit-g: approvato, AUC 0.790, 66 s, ~70k token,
+nessun 429. Benchmark del Data Engineer (criterio di M2.2): 12/12 validi, leakage e duplicati 2/2, 0 falsi allarmi.
+Pipeline fermata a mano dopo 2 run su 10 (`clean` 2/2 approvati). Da rifare con la stessa configurazione e
+`--pause 20`: `run_pipeline_benchmark`, `run_general --repeats 2`, `run_evaluator_benchmark --repeats 2` (~40 min).
+
