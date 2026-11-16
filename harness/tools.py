@@ -19,10 +19,13 @@ from harness.models import INVALID_ARGS_KEY, ToolResult, ToolSpec
 from harness.run import MAX_RUN_BYTES, Run
 from harness.sandbox import run_python as sandbox_run_python
 
-MAX_READ_CHARS = 20_000
+# Tetto di ogni risultato di un tool: ~2.000 token, un quarto del contesto di 8.192. Nei run normali
+# nessun risultato lo supera; 5 righe di un CSV da 150 colonne ne facevano 12.000 (R1).
+MAX_RESULT_CHARS = 6_000
+MAX_READ_CHARS = MAX_RESULT_CHARS
 MAX_READ_FILE_BYTES = 50 * 1024 * 1024  # oltre, read_file rifiuta: servono query o script
 MAX_WRITE_CHARS = 1_000_000
-MAX_QUERY_CHARS = 10_000
+MAX_QUERY_CHARS = MAX_RESULT_CHARS
 # Artefatti numerici o binari: li produce uno script eseguito, mai il modello con write_file.
 SCRIPT_ONLY_ARTIFACTS = {"metrics.json", "clean.parquet", "quality_report.json"}
 # Scritto solo dall'harness: decide se una fase è superata.
@@ -235,7 +238,8 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
         )
     if run.disk_usage() > MAX_RUN_BYTES:
         raise ToolError("spazio del run esaurito: nessuno script può più essere eseguito")
-    res = sandbox_run_python(script, run.root, a.timeout_s)
+    # stdout e stderr insieme restano sotto il tetto: metà ciascuno.
+    res = sandbox_run_python(script, run.root, a.timeout_s, max_output_chars=MAX_RESULT_CHARS // 2)
     run.log(
         "script_run",
         script=a.path,

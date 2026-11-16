@@ -182,3 +182,22 @@ def test_run_python_accepts_handlers_that_do_something(reg, run, body):
 def test_syntax_errors_are_not_rejected_by_the_check_but_fail_normally(reg, run):
     out = reg.execute("run_python", {"path": write_script(run, "def (:")}, run)
     assert out.is_error and "SyntaxError" in out.content and "rifiutato" not in out.content
+
+
+def test_no_tool_result_can_fill_the_context_of_a_small_model(reg, run):
+    from harness.tools import MAX_RESULT_CHARS
+
+    # 150 colonne: 5 righe di CSV erano 14.218 caratteri, ~12.000 token su 8.192 (misurato in R1).
+    wide = run.input_dir / "largo.csv"
+    header = ",".join(f"feature_numerica_{i:03d}" for i in range(150))
+    wide.write_text(header + "\n" + "\n".join(",".join(["0.123456789"] * 150) for _ in range(9)))
+    (run.scripts_dir / "stampa.py").write_text("print('z' * 50_000)")
+    results = [
+        reg.execute("read_file", {"path": "input/largo.csv", "limit": 5}, run),
+        reg.execute("query_duckdb", {"sql": "SELECT * FROM largo", "max_rows": 9}, run),
+        reg.execute("run_python", {"path": "scripts/stampa.py"}, run),
+    ]
+    assert MAX_RESULT_CHARS <= 6_000
+    for r in results:
+        assert not r.is_error and len(r.content) < MAX_RESULT_CHARS + 300, r.content[:80]
+    assert "ne restano" in results[0].content.split("\n", 1)[0]
