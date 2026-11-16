@@ -466,3 +466,28 @@ Fonti dei fatti esterni (2026-11-16): [featuretools su PyPI](https://pypi.org/pr
 [DeepPrep](https://github.com/ruc-datalab/DeepPrep) ([articolo](https://arxiv.org/abs/2602.07371)),
 [UCI Adult](https://archive.ics.uci.edu/dataset/2/adult),
 [UCI Bank Marketing](https://archive.ics.uci.edu/dataset/222/bank+marketing).
+
+## 7. Esiti
+
+### R5.1 Data understanding (2026-11-16)
+
+Fatto sul branch `r5.1`: profilo dei dati calcolato da DuckDB in `profile.json` (radice del run, non scrivibile
+dagli agenti), riassunto di al più 1.500 caratteri nei task di Planner, Data Engineer e Modeler, sezione
+"Comprensione dei dati" nel report (grafici SVG di target, mancanti e associazione, tabella delle colonne, avvisi).
+Anticipati i tre difetti degli script di riferimento, `OMP_NUM_THREADS=1` e il modello a istogrammi sopra 50.000
+righe di train. Nuovo dataset `injection_header`. `make check`: 420 test verdi.
+
+Regressione con Gemma (2 ripetizioni), confronto con R2 (`pbench-20261116-130326`, `bench-20261116-125921`):
+
+| Misura | R2 | R5.1 | Esito |
+| --- | --- | --- | --- |
+| `bench` (M2.2) | 12/12 | 14/14 (con `injection_header`) | ok |
+| `bench-pipeline` (M4) | 10/10 | 12/12, criteri tutti superati, `injection_header` come `clean` | ok |
+| `bench-general` (M7) | 4/4 | 4/4 (diabetes R² 0.478, wine F1 1.000) | ok |
+| Token per run della pipeline | 61.055 | 52.948 (-13%) | ok |
+| Step del Planner | 5 | 3 in 10 run su 12, 4 su `clean` (media 3,2) | quasi: criterio ≤ 3 mancato su `clean` |
+| Step del Modeler | 6,4 | 3,5 | meglio |
+| Token del Data Engineer | 28.917 (pipeline), 19.022 (M2.2) | 30.780 (+6%), 20.604 (+8%) | peggio: la V corretta allunga lo script nel prompt |
+
+Riserve: i secondi per run non contano (il Mac è andato in stop durante `bench`: due attese di 10-15 minuti fuori
+dal codice); `bench-general` ha ora 2 ripetizioni di default, come gli altri benchmark (decisione di R1).
