@@ -54,8 +54,9 @@ class RunRecord:
 def classify(result: AgentResult, score: Score | None, infra_down: Callable[[], bool]) -> str:
     if result.status == "completed" and score is not None:
         return "valid"
-    # Un errore del client non basta: se l'ambiente ora è sano, la colpa è dell'agente.
-    if result.model_error and infra_down():
+    # Un errore del client non basta: se l'ambiente ora è sano, la colpa è dell'agente. Fanno
+    # eccezione i retry esauriti (429, 5xx, timeout): il servizio non rispondeva.
+    if result.server_unavailable or (result.model_error and infra_down()):
         return "infra_error"
     return "agent_failure"
 

@@ -522,3 +522,20 @@ def test_a_not_converged_reporter_task_lists_the_problems(run):
     task = stub.tasks["reporter"][0]
     assert "esito: NON CONVERGENTE" in task and "NON si distingue dalla baseline" in task
     assert "il modello è distinguibile dalla baseline" in task  # la verifica fallita, dalla storia
+
+
+def test_a_server_that_stops_answering_is_named_as_such(run):
+    from harness.orchestrator import stopped_by_server
+
+    class Down(Stub):
+        def __call__(self, spec, task, run, client, registry, prices=None, outputs=None):
+            return AgentResult(
+                status="error", steps=1, usage=Usage(), cost_usd=None, duration_s=0.1,
+                final_text="", errors=["retry esauriti (HTTPError): 429"], model_error=True,
+                server_unavailable=True,
+            )  # fmt: skip
+
+    result = go(run, Down())
+    assert result.status == "failed" and stopped_by_server(result)
+    assert result.stages["plan"].reason.startswith("server del modello non disponibile")
+    assert not stopped_by_server(go(run, Stub(fail_at="planner")))

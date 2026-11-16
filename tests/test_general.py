@@ -78,3 +78,23 @@ def test_runner_end_to_end_with_a_fake_pipeline(general, tmp_path, capsys, monke
     assert "[ok] diabetes" in out and "[ok] wine" in out
     (f,) = (tmp_path / "out").glob("general-*.json")
     assert all(r["passed"] for r in json.loads(f.read_text())["records"])
+
+
+def test_a_run_stopped_by_an_unavailable_server_is_infrastructure_not_the_agent(
+    general, tmp_path, capsys, monkeypatch
+):
+    from harness.orchestrator import SERVER_DOWN
+
+    monkeypatch.setattr("benchmarks.run_general.describe_server", lambda m: None)
+
+    def rate_limited(run, goal, client, specs, registry, stages=None, **kw):
+        rec = StageRecord("failed", "error", f"{SERVER_DOWN}: 429", 1.0, 1, 10, 1, [])
+        return PipelineResult("failed", "plan", {"plan": rec}, 0, [])
+
+    code = main(
+        ["--data-dir", str(general / "data"), "--expected-dir", str(general / "expected"),
+         "--runs-dir", str(tmp_path / "runs"), "--out-dir", str(tmp_path / "out")],
+        client_factory=lambda: None, preflight=lambda m, c=None: [Check("s", True, "ok")],
+        pipeline_runner=rate_limited,
+    )  # fmt: skip
+    assert code == 3 and "infra_error" in capsys.readouterr().out

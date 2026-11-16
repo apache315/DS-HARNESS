@@ -12,7 +12,14 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from harness.events import ModelPrice, cost_usd
-from harness.models import Message, ModelClient, ModelError, ToolResult, Usage
+from harness.models import (
+    Message,
+    ModelClient,
+    ModelError,
+    ServerUnavailableError,
+    ToolResult,
+    Usage,
+)
 from harness.run import Run
 from harness.schemas import DATASET_INPUT, AgentSpec
 from harness.tools import ToolRegistry
@@ -43,6 +50,8 @@ class AgentResult(BaseModel):
     errors: list[str]
     # True se l'esecuzione si è fermata per un errore del client del modello (rete, server, HTTP).
     model_error: bool = False
+    # True se il servizio non ha risposto nemmeno dopo i retry: infrastruttura, non agente.
+    server_unavailable: bool = False
 
 
 def compact_messages(messages: list[Message], keep_recent: int = KEEP_RECENT_RESULTS) -> int:
@@ -140,6 +149,7 @@ def run_agent(
     errors: list[str] = []
     final_text = ""
     model_error = False
+    server_unavailable = False
     retries_left = OUTPUT_RETRIES
 
     run.log(
@@ -212,6 +222,7 @@ def run_agent(
         except ModelError as e:
             status = "error"
             model_error = True
+            server_unavailable = isinstance(e, ServerUnavailableError)
             errors.append(str(e))
             run.log("error", agent=spec.name, step=step, error=str(e))
             break
@@ -304,4 +315,5 @@ def run_agent(
         final_text=final_text,
         errors=errors,
         model_error=model_error,
+        server_unavailable=server_unavailable,
     )

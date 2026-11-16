@@ -17,7 +17,13 @@ from pathlib import Path
 from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import read_events
 from harness.models import ModelClient
-from harness.orchestrator import PIPELINE, PipelineResult, pipeline_stages, run_pipeline
+from harness.orchestrator import (
+    PIPELINE,
+    PipelineResult,
+    pipeline_stages,
+    run_pipeline,
+    stopped_by_server,
+)
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.schemas import Metrics
@@ -107,7 +113,9 @@ def main(
             )  # fmt: skip
             path = run.artifacts_dir / "metrics.json"
             metrics = Metrics.model_validate_json(path.read_text()) if path.is_file() else None
-            down = result.status == "failed" and bool(failed(preflight(model, None)))
+            down = result.status == "failed" and (
+                stopped_by_server(result) or bool(failed(preflight(model, None)))
+            )
             calls = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "model_call"]
             rec = GeneralRecord(
                 dataset=name, repeat=i,

@@ -228,3 +228,23 @@ def test_a_call_that_never_ends_is_cut_at_the_total_deadline_and_retried():
     assert complete(c).message.text == "ciao"
     assert time.monotonic() - started < 2 and len(calls) == 2
     release.set()
+
+
+def test_exhausted_retries_mean_the_server_is_unavailable_a_bad_request_does_not():
+    from harness.models import ServerUnavailableError
+
+    c, _, _ = client([http_error(429)] * 2, retry=RetryPolicy(max_retries=1))
+    with pytest.raises(ServerUnavailableError):
+        complete(c)
+    c, _, _ = client([http_error(400)])
+    with pytest.raises(ModelError) as err:
+        complete(c)
+    assert not isinstance(err.value, ServerUnavailableError)
+
+
+def test_too_many_requests_waits_as_long_as_the_server_asks():
+    e = http_error(429)
+    e.headers = {"Retry-After": "7"}
+    c, _, sleeps = client([e, ok_response()])
+    complete(c)
+    assert sleeps == [7.0]

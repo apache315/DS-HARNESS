@@ -78,6 +78,10 @@ class ModelError(Exception):
     """Chiamata fallita in modo definitivo (errore non ritentabile o retry esauriti)."""
 
 
+class ServerUnavailableError(ModelError):
+    """Retry esauriti su errori del servizio (429, 5xx, rete, timeout): non è colpa dell'agente."""
+
+
 class RetryPolicy(BaseModel):
     max_retries: int = 5
     base_delay: float = 1.0
@@ -206,6 +210,14 @@ def _within(seconds: float, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     return box["value"]
 
 
+def _retry_after(e: urllib.error.HTTPError) -> float:
+    """L'attesa chiesta dal server con 429 (secondi), entro un minuto; 0 se non la dice."""
+    try:
+        return min(60.0, float((e.headers or {}).get("Retry-After") or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class OpenAICompatClient:
     def __init__(
         self,
@@ -274,13 +286,16 @@ class OpenAICompatClient:
                     body = e.read().decode("utf-8", "replace")[:300]
                     raise ModelError(f"HTTP {e.code}: {body}") from e
                 err: Exception = e
+                asked = _retry_after(e)
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                err = e
+                err, asked = e, 0.0
             else:
                 return from_openai_response(data)
             if attempt == self._retry.max_retries:
-                raise ModelError(f"retry esauriti ({type(err).__name__}): {err}") from err
-            delay = self._retry.delay(attempt)
+                raise ServerUnavailableError(
+                    f"retry esauriti ({type(err).__name__}): {err}"
+                ) from err
+            delay = max(self._retry.delay(attempt), asked)
             log.warning("%s, nuovo tentativo tra %.1fs", type(err).__name__, delay)
             self._sleep(delay)
         raise AssertionError("irraggiungibile")

@@ -41,6 +41,7 @@ from harness.orchestrator import (
     PipelineResult,
     pipeline_stages,
     run_pipeline,
+    stopped_by_server,
 )
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
@@ -295,7 +296,9 @@ def main(
                 stages=pipeline_stages(with_evaluator),
                 agent_runner=ScriptedModeler(scripts[fault]),
             )  # fmt: skip
-            down = result.status == "failed" and bool(failed(preflight(model, None)))
+            down = result.status == "failed" and (
+                stopped_by_server(result) or bool(failed(preflight(model, None)))
+            )
             rec = score(run, cell, seed, result, down, time.monotonic() - t0)
             records.append(rec)
             print(

@@ -46,6 +46,7 @@ TEST_FRACTION = 0.3
 MAX_ITERATIONS = 3
 REFERENCE_DIR = Path(__file__).parent.parent / "agents" / "reference"  # script del Modeler per tipo
 STATE_FILE = "state.json"
+SERVER_DOWN = "server del modello non disponibile"
 SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2}
 REPORT_RETRIES = 2  # rifacimenti del solo report, a parte il budget del ciclo di valutazione
 AGENT_STAGE = {
@@ -376,7 +377,9 @@ def run_pipeline(
                 ]  # fmt: skip
         problems = issues or verdict_issues
 
-        if result.status != "completed":
+        if result.status != "completed" and result.server_unavailable:
+            status, reason = "failed", f"{SERVER_DOWN}: {(result.errors or [''])[-1][:120]}"
+        elif result.status != "completed":
             status, reason = "failed", f"agente: {result.status}"
         elif fatal:
             failures = "; ".join(f"{c.name} ({c.detail})" for c in fatal)
@@ -479,6 +482,12 @@ def run_pipeline(
         "pipeline_end", status=state["status"], stopped_at=stopped_at, iterations=state["iteration"]
     )
     return _result(state)
+
+
+def stopped_by_server(result: PipelineResult) -> bool:
+    """Il run si è fermato perché il servizio del modello non rispondeva: infrastruttura."""
+    rec = result.stages.get(result.stopped_at or "")
+    return bool(rec and rec.reason and rec.reason.startswith(SERVER_DOWN))
 
 
 def resume_stages(run_dir: Path) -> list[Stage]:

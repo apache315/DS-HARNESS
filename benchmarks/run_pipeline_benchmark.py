@@ -21,7 +21,13 @@ from benchmarks.run_benchmark import _fmt, _rate
 from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import load_prices
 from harness.models import ModelClient
-from harness.orchestrator import PIPELINE, PipelineResult, pipeline_stages, run_pipeline
+from harness.orchestrator import (
+    PIPELINE,
+    PipelineResult,
+    pipeline_stages,
+    run_pipeline,
+    stopped_by_server,
+)
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.tools import default_registry
@@ -136,7 +142,8 @@ def run_one(
     result = pipeline_runner(run, GOAL, client, specs, default_registry(), prices, **extra)
     stages = result.stages.values()
     score = score_pipeline(run.root, expected, result) if result.status != "failed" else None
-    outcome = "valid" if score else ("infra_error" if infra_down() else "agent_failure")
+    down = stopped_by_server(result) or infra_down()  # servizio senza risposta o server spento
+    outcome = "valid" if score else ("infra_error" if down else "agent_failure")
     error = None
     if result.status == "failed":
         failing = [f"{n}: {r.reason}" for n, r in result.stages.items() if r.status == "failed"]
