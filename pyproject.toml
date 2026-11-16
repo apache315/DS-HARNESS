@@ -1,7 +1,7 @@
 [project]
 name = "kdd-agents"
 version = "0.0.1"
-description = "Harness Python snello che esegue 5 agenti LLM lungo il ciclo CRISP-DM."
+description = "Harness Python snello che esegue agenti LLM locali lungo il ciclo CRISP-DM."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "pydantic>=2",

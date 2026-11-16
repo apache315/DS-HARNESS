@@ -1,4 +1,4 @@
-"""Macchina a stati deterministica: PLAN, PREPARE, MODEL, EVALUATE, REPORT, con ciclo di ritorno.
+"""Macchina a stati deterministica: PLAN, PREPARE, MODEL, [EVALUATE], REPORT, con ciclo di ritorno.
 
 L'orchestratore è codice, non un modello. Dopo ogni fase girano le verifiche di `checks.py`: un
 blocker correggibile, oppure un verdetto non approvato dell'Evaluator, rimanda il lavoro all'agente
@@ -10,8 +10,8 @@ fasi già valide e rifà tutto dalla prima non valida in poi. Un run concluso no
 Le uscite di una fase superata sono congelate: `state.json` ne tiene lo sha256 e, se un agente
 successivo le cambia, la pipeline si ferma (la ripresa rifà la fase le cui uscite sono cambiate).
 
-Esiti: `approved` (l'Evaluator ha approvato), `not_converged`, `failed` (un agente è fallito o una
-verifica non correggibile non è passata).
+Esiti: `approved` (verifiche superate e, se l'Evaluator è acceso, suo verdetto positivo),
+`not_converged`, `failed` (un agente è fallito o una verifica non correggibile non è passata).
 Interfaccia: `run_pipeline(run, goal, client, specs, registry) -> PipelineResult`.
 """
 
@@ -289,7 +289,7 @@ def run_pipeline(
     agent_runner: Callable[..., AgentResult] = run_agent,
     lessons: LessonStore | None = None,
 ) -> PipelineResult:
-    stages = stages if stages is not None else PIPELINE
+    stages = stages if stages is not None else pipeline_stages(with_evaluator=False)
     state = load_state(run) or {
         "schema_version": 2, "goal": goal, "status": "running", "stages": {},
         "iteration": 0, "history": [], "pending_feedback": {}, "outcome": None,

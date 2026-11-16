@@ -35,7 +35,13 @@ from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import read_events
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient, Usage
-from harness.orchestrator import PIPELINE, REFERENCE_DIR, PipelineResult, run_pipeline
+from harness.orchestrator import (
+    PIPELINE,
+    REFERENCE_DIR,
+    PipelineResult,
+    pipeline_stages,
+    run_pipeline,
+)
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.schemas import AgentSpec
@@ -273,7 +279,6 @@ def main(
     data = write_samples(source_loader(), args.data_dir, seeds)
     batch_id = f"evalbench-{datetime.now():%Y%m%d-%H%M%S}"
     server = describe_server(model)
-    no_evaluator = [s for s in PIPELINE if s.name != "evaluate"]
     records: list[EvalRecord] = []
     aborted = None
     started = time.monotonic()
@@ -287,7 +292,7 @@ def main(
             t0 = time.monotonic()
             result = pipeline_runner(
                 run, GOAL, client_factory(), specs, registry,
-                stages=None if with_evaluator else no_evaluator,
+                stages=pipeline_stages(with_evaluator),
                 agent_runner=ScriptedModeler(scripts[fault]),
             )  # fmt: skip
             down = result.status == "failed" and bool(failed(preflight(model, None)))

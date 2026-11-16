@@ -1,7 +1,7 @@
 """Registro dei tool (nome, descrizione, schema degli argomenti, funzione) e dispatcher.
 
 Interfaccia: `registry.subset(names)`, `registry.execute(name, args, run)`.
-Tool: read_file, write_file, list_files (M1), run_python e query_duckdb (M2).
+Tool: read_file, write_file, list_files, run_python (in sandbox), query_duckdb (sola lettura).
 """
 
 import ast

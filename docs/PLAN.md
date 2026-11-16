@@ -147,7 +147,8 @@ e della narrativa uguali a quelli calcolati.
 | Scrittura solo in `artifacts/`, `scripts/`, `tmp/` del run | Fatto, testato |
 | Rete bloccata | Fatto, testato |
 | Segnali ad altri processi | Vietati |
-| Letture nella home | Lista bianca: run e installazione di Python; `.env` vietato |
+| Letture | Lista bianca: run, installazione di Python, librerie di sistema; il resto vietato, `.env` compreso |
+| Servizi di sistema (`mach-lookup`) | Vietati: niente apertura di URL o programmi, niente appunti |
 | Ambiente | Ricostruito da zero: lo script non vede le variabili dell'harness |
 | Altri programmi, `fork`, `exec` | Vietati: niente figli che sopravvivano al timeout |
 | File speciali (FIFO, symlink, device) | Rifiutati dai tool, non creabili dagli script |
@@ -157,7 +158,7 @@ e della narrativa uguali a quelli calcolati.
 | Chiavi | Solo in `.env` (ignorato da git), mai in `.env.example` |
 
 Ogni attacco riuscito diventa un test permanente in `tests/test_security.py`. Rischi residui: `sandbox-exec` è
-deprecato e solo macOS; non è un container; memoria non limitata; letture fuori dalla home permesse; metadati dei
+deprecato e solo macOS; non è un container; memoria non limitata; metadati dei
 file visibili; il tetto di spazio è verificato dopo lo script, non durante. Docker resta l'alternativa.
 
 ## 7. Qualità e processo

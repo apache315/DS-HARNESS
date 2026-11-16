@@ -11,8 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
+from harness.checks import load_artifact
 from harness.run import Run
 from harness.schemas import Brief, Metrics, Narrative, QualityReport, Verdict
 
@@ -22,16 +21,6 @@ CSS = (
     "th,td{border:1px solid #ccc;padding:6px;text-align:left}"
     ".banner{background:#f8d7da;border:1px solid #c0392b;padding:10px;font-weight:bold}"
 )
-
-
-def _load(run: Run, name: str, schema):
-    path = run.artifacts_dir / name
-    if not path.is_file():
-        return None
-    try:
-        return schema.model_validate_json(path.read_text(encoding="utf-8"))
-    except ValidationError:
-        return None
 
 
 def _e(text: Any) -> str:
@@ -93,13 +82,13 @@ def _checks_only() -> str:
 
 
 def render_report(run: Run) -> Path:
-    narrative = _load(run, "narrative.json", Narrative)
+    narrative = load_artifact(run, "narrative.json", Narrative)
     if narrative is None:
         raise ValueError("narrative.json assente o non valido: niente da rendere")
-    brief = _load(run, "brief.json", Brief)
-    quality = _load(run, "quality_report.json", QualityReport)
-    metrics = _load(run, "metrics.json", Metrics)
-    review = _load(run, "review.json", Verdict)
+    brief = load_artifact(run, "brief.json", Brief)
+    quality = load_artifact(run, "quality_report.json", QualityReport)
+    metrics = load_artifact(run, "metrics.json", Metrics)
+    review = load_artifact(run, "review.json", Verdict)
     state_path = run.root / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
 

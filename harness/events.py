@@ -1,7 +1,8 @@
 """Log JSONL degli eventi (una riga per evento) e calcolo di costi e metriche per agente.
 
 Interfaccia: `EventLog.log(kind, **data)`, `cost_usd(...)`, `summarize(path)`.
-Eventi emessi dal loop: agent_start, model_call, tool_call, agent_end, error.
+Eventi principali: agent_start, model_call, tool_call, agent_end, error; l'orchestratore
+aggiunge quelli delle fasi (stage_start, stage_end, sent_back, pipeline_end).
 """
 
 import json

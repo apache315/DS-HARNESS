@@ -1,3 +1,3 @@
 # Lezioni apprese
 
-<!-- Riempito dall'Evaluator a partire da M5. -->
+<!-- Scritto dall'harness a fine run approvato dopo un rimando. Una riga per lezione. -->

@@ -125,6 +125,7 @@ class Stub:
 
 
 def go(run, stub, goal=GOAL, **kw):
+    kw.setdefault("stages", PIPELINE)  # questi test usano anche l'Evaluator
     return run_pipeline(
         run, goal, ReplayClient([]), SPECS, default_registry(), agent_runner=stub, **kw
     )

@@ -2,7 +2,7 @@
 
 Layout: input/ (copia in sola lettura dei dati), artifacts/ e scripts/ (scrivibili dagli agenti),
 events.jsonl. Interfaccia: `Run.create(data)`, `run.log(kind, **data)`, `run.resolve(rel, write=)`,
-`run.validate(outputs)`. I budget per run arrivano in M5.
+`run.validate(outputs)`. Un tetto di spazio per run (MAX_RUN_BYTES) lo controllano i tool.
 """
 
 import hashlib

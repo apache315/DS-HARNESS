@@ -58,7 +58,8 @@ class CheckResult:
     send_back_to: str | None = None
 
 
-def _load(run: Run, name: str, schema):
+def load_artifact(run: Run, name: str, schema):
+    """L'artefatto validato, o None se manca o non rispetta il contratto."""
     path = run.artifacts_dir / name
     if not path.is_file():
         return None
@@ -69,7 +70,7 @@ def _load(run: Run, name: str, schema):
 
 
 def check_brief(run: Run) -> list[CheckResult]:
-    brief = _load(run, "brief.json", Brief)
+    brief = load_artifact(run, "brief.json", Brief)
     if brief is None:
         return [
             CheckResult(
@@ -125,7 +126,7 @@ def check_brief(run: Run) -> list[CheckResult]:
 
 def check_scripts(run: Run) -> list[CheckResult]:
     """Ogni script citato nel rapporto esiste ed è stato eseguito con esito 0."""
-    report = _load(run, "quality_report.json", QualityReport)
+    report = load_artifact(run, "quality_report.json", QualityReport)
     if report is None:
         return []
     ok_scripts = {
@@ -153,7 +154,7 @@ def check_scripts(run: Run) -> list[CheckResult]:
 
 def check_report_columns(run: Run) -> list[CheckResult]:
     """Le colonne citate nel rapporto esistono nell'input; ogni colonna tolta è dichiarata."""
-    report = _load(run, "quality_report.json", QualityReport)
+    report = load_artifact(run, "quality_report.json", QualityReport)
     source = next(iter(sorted(run.input_dir.glob("*.csv"))), None)
     if report is None or source is None:
         return []
@@ -194,8 +195,8 @@ def check_report_columns(run: Run) -> list[CheckResult]:
 
 def check_split(run: Run) -> list[CheckResult]:
     path = run.artifacts_dir / "clean.parquet"
-    report = _load(run, "quality_report.json", QualityReport)
-    brief = _load(run, "brief.json", Brief)
+    report = load_artifact(run, "quality_report.json", QualityReport)
+    brief = load_artifact(run, "brief.json", Brief)
     f = "clean.parquet"
     if not path.is_file():
         return [CheckResult("clean.parquet presente", "blocker", False, "file mancante", f)]
@@ -296,7 +297,7 @@ def check_split(run: Run) -> list[CheckResult]:
 
 
 def check_metrics(run: Run) -> list[CheckResult]:
-    metrics = _load(run, "metrics.json", Metrics)
+    metrics = load_artifact(run, "metrics.json", Metrics)
     f = "metrics.json"
     if metrics is None:
         return [
@@ -348,7 +349,7 @@ def check_metrics(run: Run) -> list[CheckResult]:
             f,
         )
     )
-    brief = _load(run, "brief.json", Brief)
+    brief = load_artifact(run, "brief.json", Brief)
     if brief is not None:
         out.append(
             CheckResult(
@@ -359,7 +360,7 @@ def check_metrics(run: Run) -> list[CheckResult]:
                 f,
             )
         )
-    report = _load(run, "quality_report.json", QualityReport)
+    report = load_artifact(run, "quality_report.json", QualityReport)
     if report is not None and report.split is not None:
         out.append(
             CheckResult(
@@ -403,7 +404,7 @@ def check_report(run: Run) -> list[CheckResult]:
     out = [
         CheckResult("report.html presente", "blocker", True, f"{len(text)} caratteri di testo", f)
     ]
-    metrics = _load(run, "metrics.json", Metrics)
+    metrics = load_artifact(run, "metrics.json", Metrics)
     if metrics is None:
         return out
     for label, value in (
@@ -457,12 +458,12 @@ def check_narrative(run: Run) -> list[CheckResult]:
 
     La narrativa è l'unico testo di un modello nel report: i numeri veri li compone il codice.
     """
-    narrative = _load(run, "narrative.json", Narrative)
+    narrative = load_artifact(run, "narrative.json", Narrative)
     f = "artifacts/narrative.json"
     if narrative is None:
         return [CheckResult("narrative.json valido", "blocker", False, "assente o non valido", f)]
-    brief = _load(run, "brief.json", Brief)
-    metrics = _load(run, "metrics.json", Metrics)
+    brief = load_artifact(run, "brief.json", Brief)
+    metrics = load_artifact(run, "metrics.json", Metrics)
     values = _floats_in(json.loads(metrics.model_dump_json())) if metrics else []
     if brief is not None and brief.threshold is not None:
         values.append(float(brief.threshold))
@@ -532,7 +533,7 @@ def check_leakage_screen(run: Run) -> list[CheckResult]:
     Non dipende da ciò che l'agente ha dichiarato. Stessa regola del contratto: oltre la soglia del
     metodo, e fuori scala rispetto alle altre colonne (`expected_suspects`).
     """
-    brief = _load(run, "brief.json", Brief)
+    brief = load_artifact(run, "brief.json", Brief)
     path = run.artifacts_dir / "clean.parquet"
     if brief is None or not brief.target or not path.is_file():
         return []
@@ -561,7 +562,7 @@ def check_leakage_screen(run: Run) -> list[CheckResult]:
 
 def check_usefulness(run: Run) -> list[CheckResult]:
     """Il modello scelto deve distinguersi dalla baseline: assume una metrica più alta = meglio."""
-    metrics = _load(run, "metrics.json", Metrics)
+    metrics = load_artifact(run, "metrics.json", Metrics)
     if metrics is None:
         return []
     low = metrics.test.ci_low if metrics.test.ci_low is not None else metrics.test.value
@@ -580,7 +581,7 @@ def check_usefulness(run: Run) -> list[CheckResult]:
 
 
 def check_review(run: Run) -> list[CheckResult]:
-    verdict = _load(run, "review.json", Verdict)
+    verdict = load_artifact(run, "review.json", Verdict)
     f = "artifacts/review.json"
     if verdict is None:
         return [CheckResult("review.json valido", "blocker", False, "assente o non conforme", f)]

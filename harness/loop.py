@@ -1,8 +1,9 @@
 """Ciclo agentico generico: modello -> tool -> ripeti, nel rispetto di max_steps e budget di token.
 
 Interfaccia: `run_agent(spec, task, run, client, registry, prices) -> AgentResult`.
-Ogni agente parte con contesto pulito (solo il task). Gli output dichiarati vengono validati
-alla fine; il retry su output non valido arriva in M3, tool paralleli e caching in M5.
+Ogni agente parte con contesto pulito (solo il task). Gli output dichiarati si validano alla fine,
+con un ritorno all'agente se non sono validi; oltre il 60% della finestra i risultati vecchi si
+abbreviano. Guardrail: step, token, tempo.
 """
 
 import time

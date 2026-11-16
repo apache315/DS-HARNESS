@@ -125,7 +125,7 @@ def test_runner_end_to_end_with_a_fake_pipeline(tmp_path, capsys, monkeypatch):
     seen = []
 
     def fake(run, goal, client, specs, registry, stages=None, agent_runner=None, **kw):
-        with_evaluator = stages is None
+        with_evaluator = any(s.name == "evaluate" for s in stages)
         fault = next((f for f, (_, new) in FAULTS.items() if new in agent_runner.script), None)
         seen.append((fault, with_evaluator))
         (run.scripts_dir / "modello.py").write_text(FAULTS[fault][1] if fault else "ok")

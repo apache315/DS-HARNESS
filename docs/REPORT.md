@@ -147,3 +147,106 @@ modello più forte; benchmark di regressione dopo le correzioni; secondo modello
 - Se l'Evaluator può essere un modello locale piccolo o richiede un modello più forte: in M4 non si è potuto dire, perché
   nel benchmark i difetti li hanno trovati i controlli nel codice e l'Evaluator non ha sollevato issue proprie; lo
   stabilisce l'esperimento con e senza Evaluator di M6.
+
+## Appendice: storia per milestone
+
+Testo che stava nella sezione Stato di CLAUDE.md fino a M8, spostato qui il 2026-11-16.
+
+Fatto prima di M2.1 (155 test, nessuna chiamata di rete, ruff pulito): M0 (notebook su `credit-g`; riferimento per M3,
+SEED=42: baseline ROC-AUC 0.50, logistica test 0.809, IC95% 0.753-0.862), M1 (loop, tool, client locale), M2 (sandbox,
+`run_python`, `query_duckdb`, Data Engineer che calcola i numeri con script), benchmark con difetti piantati in
+`benchmarks/`. Run reali con Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento):
+su `credit_g.csv` 8-12 step, 66-84 s, report corretto.
+
+M2.1 (176 test, ruff pulito): i problemi trovati dalla revisione con attacchi eseguiti sono corretti e ognuno ha un test
+in `tests/test_security.py`, che contro il codice di prima falliva in 15 casi su 21. Sandbox: segnali verso altri
+processi vietati, letture nella home vietate salvo run e installazione di Python (lista bianca), `fork` ed `exec` di
+altri programmi vietati (niente figli, quindi niente discendenti che sopravvivano al timeout), symlink e FIFO non
+creabili, output con testa e coda reali. Tool: solo file regolari (FIFO e device rifiutati), `read_file` rifiuta file
+sopra 50 MB, `write_file` sopra 1 M caratteri, `query_duckdb` interrotta dopo 20 s, tetto di 1 GiB per run controllato
+prima e dopo ogni script. Run reale con Gemma completato con la sandbox nuova (10 step, 46 s, report corretto).
+
+M2.2 (196 test): contratto strutturato (`leakage_checks` tipizzati con AUC e Cramér's V, `duplicates_found`), controlli
+preliminari (`make doctor`), esiti `valid`/`agent_failure`/`infra_error` con arresto su errore di infrastruttura, intervalli
+di Wilson, verifica automatica del criterio, `run.json` (codice, input, spec, server, seed), un retry sull'output non
+valido, `make check` e `make bench`. Benchmark con Gemma, 25 run, 30 minuti: `leak_numeric` 5/5, `duplicates` 5/5,
+`leak_categorical` 5/5, falsi allarmi su `clean` 0/5, nessun errore di infrastruttura; `no_signal` 3 validi e 2 fallimenti
+dell'agente (satura il contesto dopo tre script falliti: motivo del budget di contesto di M3). Criterio soddisfatto
+sulle soglie. Limite del metodo: con temperatura 0 e seed fisso le 5 ripetizioni NON sono indipendenti (stessa
+traiettoria in 1-4 varianti su 5), quindi gli intervalli sovrastimano l'informazione. Residuo: secondo modello.
+
+M3 (238 test): orchestratore con `state.json` (nella radice del run, non scrivibile dagli agenti) e ripresa; Planner,
+Data Engineer (anche `clean.parquet` e split), Modeler, Reporter, ciascuno con uno script di riferimento nel prompt che un
+test esegue a catena nella sandbox; verifiche deterministiche in `checks.py` (schema, split, righe in comune tra train e
+test, baseline, seed, test usato una volta, script citati davvero eseguiti, numeri del report coerenti con `metrics.json`);
+`metrics.json` e `clean.parquet` scrivibili solo da script; budget di contesto (oltre il 60% della finestra i risultati
+vecchi si abbreviano). Run reale con Gemma su `credit-g`: 4 fasi in ~2,5 min, AUC test 0.790 dentro l'intervallo di M0
+[0.753, 0.862], CV 0.782 ± 0.032 (M0: 0.773 ± 0.029), baseline 0.50, 18 verifiche superate, report onesto sull'incertezza.
+Ripresa verificata con `kill -9` a metà della fase MODEL: `resume` ha saltato PLAN e PREPARE e ha completato.
+Limiti: un solo run riuscito (Gemma è quasi deterministico a temperatura 0, quindi ripeterlo dice poco: servono dataset
+diversi); `quality_report.json` è ancora scritto dal modello con `write_file` (da portare a script dopo aver rimisurato il
+benchmark); il benchmark di M2.2 non è stato rieseguito con il nuovo prompt del Data Engineer.
+
+Limiti permanenti: contesto massimo 8192 token (con 32768 il modello non entra in RAM). Sandbox: non è un container,
+memoria non limitata, `sandbox-exec` deprecato e solo macOS, letture fuori dalla home permesse, metadati dei file
+visibili ovunque, niente multiprocessing (`n_jobs > 1` con processi fallisce; i thread funzionano), il tetto di spazio
+è verificato dopo lo script e non durante.
+
+M4 (286 test): Evaluator con contesto pulito (rifà un modello di riferimento e confronta il test dichiarato), `Verdict`,
+ciclo di ritorno (max 3 iterazioni, esiti `approved`/`not_converged`/`failed`), screening di leakage e controllo di utilità nel
+codice, report HTML reso dal codice con il Reporter che scrive solo la narrativa. Benchmark della pipeline con Gemma (20 run,
+64 min): leakage trovato 4/5 (`leak_numeric`) e 5/5 (`leak_categorical`), `no_signal` mai approvato (5/5 `not_converged`),
+falsi allarmi su `clean` 0/5, 0 errori di infrastruttura: criterio soddisfatto. Riserve: (1) ogni blocker del benchmark viene dai
+controlli deterministici, nessuno dall'Evaluator, quindi il suo contributo non è misurato (lo misura M6 con e senza Evaluator);
+(2) `clean` 1 run su 5 fallito perché l'Evaluator ha esaurito `max_steps`; (3) su `no_signal` il ciclo ripete 3 volte lo stesso
+blocker, che il Modeler non può correggere: iterazioni sprecate, non errore; (4) temperatura 0 e seed fisso, ripetizioni non
+indipendenti; un solo modello.
+
+M5 (330 test): lezioni apprese (`harness/memory.py`, scritte dal codice solo da run approvati dopo un rimando, mai
+all'Evaluator), `--no-lessons` e `--lessons`, `benchmarks/compare_batches.py`; durata, step e token di una fase sono ora totali
+su tutti i tentativi (prima i rimandi non venivano contati); il benchmark conta le colonne tolte a torto. Misure con Gemma
+(6 run per batch, `leak_categorical`, `leak_numeric`, `clean`): token medi per run 152,7k -> 135,8k (-11%), iterazioni
+0,7 -> 0,2, tempo 243 -> 203 s (indicativo); leakage tolto 2/2 ovunque, nessuna colonna tolta a torto; su `clean` la lezione
+costa +6% di token. Riserva: su `clean` un run su 2 fallito per `max_steps` dell'Evaluator (lo stesso difetto di M4, che
+non riceve lezioni). Cache dei prefissi già usata dal server; tool in parallelo e modello per agente senza guadagno oggi.
+Errore trovato dal benchmark: un paragrafo aggiunto al prompt del Data Engineer faceva fallire `leak_numeric` 2 su 2;
+ritirato. Ogni modifica a un prompt va seguita da un benchmark.
+
+M6 (369 test): `quality_report.json` scritto solo da script (`profilo.py` lo crea, `prepara.py` lo completa, colonne da
+togliere nella lista `drop`); `check_report_columns` (colonne citate esistenti, colonne tolte dichiarate); soglie del
+leakage nel contratto (`SUSPECT_AT`); arresto anticipato quando la stessa verifica fallisce di nuovo dopo un rimando
+(`stop_reason`); `max_seconds` per agente; `write_file` segnala un contenuto identico (freno ai cicli); due verifiche in
+`check_metrics` (modello scelto in CV, test coerente con la CV). Benchmark con Gemma: pipeline 20/20 validi, leakage tolto
+10/10, ~110 s per run (M5: 165-245), `no_signal` 2 iterazioni; Data Engineer 25/25, 0 falsi allarmi. Esperimento
+sull'Evaluator (25 run, Modeler a script fisso con difetti): coglie `train_on_test` 4/5 e `select_on_test` 1/5, 0 falsi
+allarmi; le due verifiche nel codice coprono gli stessi casi. Decisione (utente, 2026-11-15): **Evaluator spento di
+default**, attivabile con `--with-evaluator`; la ripresa usa le fasi scelte alla partenza (`stage_names` in `state.json`).
+Limite: un addestramento sul test che gonfia poco (+0.04) non lo vede né il codice né l'Evaluator. Errori trovati e
+corretti strada facendo: soglia 0.6 usata da Gemma anche per l'AUC; `bool()` tolto dallo script di profilo; link
+simbolico `data` rotto in git (dati ripristinati).
+
+M7 (391 test): tre tipi di problema dal brief (`problem_kind`): binario (`roc_auc`), più classi (`f1_macro`), regressione
+(`r2`), metrica sempre "più alto è meglio" (`METRIC_FOR`) e verificata in `check_brief`. Leakage per tipo (AUC uno contro
+gli altri, Cramér's V, |Spearman|, rapporto di correlazione) con una regola relativa nel contratto (`expected_suspects`):
+oltre la soglia del metodo e fuori scala sulle altre colonne (+0.25 sulla mediana della forza), o quasi deterministica;
+motivo: su wine 6 colonne legittime superavano 0.9. Split stratificato solo per la classificazione. Script del Modeler in
+`agents/reference/modello_{binary,multiclass,regression}.py`, messo nel task dall'orchestratore; Evaluator saltato fuori
+dal binario. Dataset reali `diabetes` e `wine` (inclusi in scikit-learn) con riferimenti a mano in
+`benchmarks/expected_general/`. Misure con Gemma: diabetes R² 0.478 e wine F1 1.000, 4/4 approvati e dentro l'intervallo
+del riferimento; credit-g senza regressioni (pulito 5/5, leakage 10/10, `no_signal` 5/5 non convergente dopo la correzione
+della regola del Modeler, 66-93 s per run). Limiti: un leakage debole su un problema facile non si distingue dalle colonne
+vere; una colonna legittima che da sola spiega quasi tutto il target viene segnalata; su wine l'IC bootstrap di un test
+perfetto si riduce a [1, 1]. Incidente: `data/credit_g.csv` di nuovo perso (il vecchio link `data` ricreato da un checkout
+di `main`), ripristinato: non può ripetersi.
+
+M8 (400 test): README da utente, riassunto finale della CLI (esito, metrica con IC, baseline, soglia, modello, percorsi),
+controllo del CSV prima di partire (`check_csv`: estensione, separatore, almeno 2 colonne e 30 righe), suggerimenti "come
+risolvere" in `make doctor`, `.env` letto da `cli.py` senza sovrascrivere l'ambiente. Prova da utente nuovo da un clone pulito
+su un CSV mai visto (tumori al seno): la regola relativa segnalava 5 misure legittime a cascata; ora il leakage segnalato è al
+massimo di due colonne (`MAX_LEAKED_COLUMNS`), le quasi deterministiche restano sempre sospette; poi approvato, AUC 0.999.
+Regressioni con Gemma: Data Engineer 25/25 (0 falsi allarmi), pipeline 20/20 (leakage tolto 10/10, `no_signal` mai approvato,
+70-105 s per run), diabetes e wine 4/4. Riserve: prova da utente nuovo simulata; secondo modello rinviato.
+
+Prossimi passi (proposti, da approvare): revisione su sicurezza, ottimizzazioni e semplicità con un modello più forte, poi
+benchmark di regressione; secondo modello ed Evaluator con un modello NVIDIA (chiave in `.env` come `NVIDIA_API_KEY`, solo dati
+pubblici); mascheramento dei dati personali (es. Rizzo PII) prima di dati reali. Il progetto è uno strumento, non una tesi.

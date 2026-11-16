@@ -126,7 +126,7 @@ cp .env.example .env
 - `KDD_EXTRA_BODY`: opzioni extra della richiesta in JSON (quella di default spegne il ragionamento di
   Gemma, che altrimenti riempie il contesto); con un server che non la accetta metti `{}`.
 
-`.env` lo legge il programma da solo ed è ignorato da git. **Le chiavi vanno solo in `.env`, mai in
+`.env` lo legge il programma da solo (solo le righe `KDD_*`) ed è ignorato da git. **Le chiavi vanno solo in `.env`, mai in
 `.env.example`**, che è versionato.
 
 Il progetto è provato con Gemma; con un altro modello funziona ma i risultati vanno verificati
@@ -134,12 +134,14 @@ Il progetto è provato con Gemma; con un altro modello funziona ma i risultati v
 
 ## Sicurezza e privacy
 
-- **Locale**: i dati non escono dal computer, se usi un server locale.
+- **Locale**: i dati non escono dal computer, se usi un server locale; con un server remoto
+  `make doctor` e ogni run lo dicono prima di partire.
 - **Dati in sola lettura**: il CSV viene copiato nel run e mai modificato.
-- **Codice generato in sandbox**: gli script degli agenti non hanno rete, scrivono solo dentro il run,
-  non vedono le tue variabili d'ambiente né `.env`, non possono avviare altri programmi.
-- **Limiti della sandbox**: non è un container; la memoria non è limitata; i file fuori dalla home sono
-  leggibili. Non usarla su dati o macchine in cui questo non è accettabile.
+- **Codice generato in sandbox**: gli script degli agenti non hanno rete, leggono e scrivono solo dentro
+  il run, non vedono le tue variabili d'ambiente né `.env`, non possono avviare altri programmi né
+  usare i servizi di sistema (appunti, apertura di URL e app).
+- **Limiti della sandbox**: non è un container; la memoria non è limitata; nomi e dimensioni dei file
+  restano visibili. Non usarla su dati o macchine in cui questo non è accettabile.
 
 ## Limiti da conoscere
 

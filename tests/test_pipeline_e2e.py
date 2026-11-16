@@ -186,7 +186,9 @@ def script_runs(run):
 def test_whole_pipeline_with_real_loop_tools_sandbox_and_checks(dataset, tmp_path):
     run = Run.create(dataset, base=tmp_path / "runs", run_id="e2e")
     client = PolicyClient()
-    result = run_pipeline(run, "Prevedi i cattivi pagatori", client, specs(), default_registry())
+    result = run_pipeline(
+        run, "Prevedi i cattivi pagatori", client, specs(), default_registry(), stages=PIPELINE
+    )
     assert result.status == "approved", {n: (r.status, r.reason) for n, r in result.stages.items()}
     assert result.iterations == 0 and [r.status for r in result.stages.values()] == ["done"] * 5
 
@@ -219,7 +221,9 @@ def test_planted_leakage_is_found_by_the_code_and_fixed_by_the_data_engineer(
 ):
     data = make_dataset(tmp_path_factory, "leak")
     run = Run.create(data, base=tmp_path / "runs", run_id="leak")
-    result = run_pipeline(run, "obiettivo", PolicyClient(), specs(), default_registry())
+    result = run_pipeline(
+        run, "obiettivo", PolicyClient(), specs(), default_registry(), stages=PIPELINE
+    )
     assert result.status == "approved" and result.iterations == 1
     (h,) = result.history
     assert h["source"] == "checks" and h["sent_back_to"] == "data_engineer"
@@ -242,7 +246,7 @@ def test_a_dataset_without_signal_ends_not_converged_and_the_report_says_so(
     data = make_dataset(tmp_path_factory, "no_signal")
     run = Run.create(data, base=tmp_path / "runs", run_id="nosignal")
     client = PolicyClient()
-    result = run_pipeline(run, "obiettivo", client, specs(), default_registry())
+    result = run_pipeline(run, "obiettivo", client, specs(), default_registry(), stages=PIPELINE)
     # Il Modeler riprova una volta, il controllo fallisce di nuovo: ci si ferma senza la terza.
     assert result.status == "not_converged" and result.iterations == 2
     assert client.calls.count("modeler") >= 2 and "evaluator" not in client.calls
@@ -256,7 +260,7 @@ def test_a_dataset_without_signal_ends_not_converged_and_the_report_says_so(
 def test_crash_in_the_model_stage_then_resume_does_not_redo_finished_stages(dataset, tmp_path):
     run = Run.create(dataset, base=tmp_path / "runs", run_id="crash")
     first = PolicyClient(crash_agent="modeler")
-    result = run_pipeline(run, "obiettivo", first, specs(), default_registry())
+    result = run_pipeline(run, "obiettivo", first, specs(), default_registry(), stages=PIPELINE)
     assert result.status == "failed" and result.stopped_at == "model"
     assert "agente: error" in result.stages["model"].reason
     assert {"planner", "data_engineer"} <= set(first.calls) and "reporter" not in first.calls
@@ -264,7 +268,7 @@ def test_crash_in_the_model_stage_then_resume_does_not_redo_finished_stages(data
     parquet_before = (run.artifacts_dir / "clean.parquet").read_bytes()
 
     second = PolicyClient()
-    resumed = run_pipeline(run, "obiettivo", second, specs(), default_registry())
+    resumed = run_pipeline(run, "obiettivo", second, specs(), default_registry(), stages=PIPELINE)
     assert resumed.status == "approved"
     assert set(second.calls) == {"modeler", "evaluator", "reporter"}  # Planner e DE non ripartono
     assert (run.artifacts_dir / "brief.json").read_bytes() == brief_before
@@ -291,12 +295,16 @@ def test_a_lesson_written_in_one_run_is_applied_in_the_next(tmp_path_factory, tm
     run_args = (specs(), default_registry())
 
     first = Run.create(data, base=tmp_path / "runs", run_id="uno")
-    r1 = run_pipeline(first, "obiettivo", LearningClient(), *run_args, lessons=store)
+    r1 = run_pipeline(
+        first, "obiettivo", LearningClient(), *run_args, stages=PIPELINE, lessons=store
+    )
     assert r1.status == "approved" and r1.iterations == 1  # il controllo del codice lo rimanda
     assert store.for_agent("data_engineer") == [GUIDANCE["leakage"][1]]
 
     second = Run.create(data, base=tmp_path / "runs", run_id="due")
-    r2 = run_pipeline(second, "obiettivo", LearningClient(), *run_args, lessons=store)
+    r2 = run_pipeline(
+        second, "obiettivo", LearningClient(), *run_args, stages=PIPELINE, lessons=store
+    )
     assert r2.status == "approved" and r2.iterations == 0 and r2.history == []
     assert r2.stages["prepare"].attempts == 1  # corretto al primo colpo, senza rimando
     clean = pd.read_parquet(second.artifacts_dir / "clean.parquet")
@@ -305,7 +313,7 @@ def test_a_lesson_written_in_one_run_is_applied_in_the_next(tmp_path_factory, tm
 
     third = Run.create(data, base=tmp_path / "runs", run_id="tre")
     r3 = run_pipeline(
-        third, "obiettivo", PolicyClient(), *run_args
+        third, "obiettivo", PolicyClient(), *run_args, stages=PIPELINE
     )  # senza memoria: serve il rimando
     assert r3.iterations == 1
 
@@ -320,7 +328,13 @@ def test_a_lesson_does_not_remove_columns_from_a_dataset_without_suspects(
     data = make_dataset(tmp_path_factory, "plain")
     run = Run.create(data, base=tmp_path / "runs", run_id="pulito")
     result = run_pipeline(
-        run, "obiettivo", LearningClient(), specs(), default_registry(), lessons=store
+        run,
+        "obiettivo",
+        LearningClient(),
+        specs(),
+        default_registry(),
+        stages=PIPELINE,
+        lessons=store,
     )
     assert result.status == "approved" and result.iterations == 0
     plain = pd.read_csv(data)
@@ -362,7 +376,7 @@ def test_regression_and_multiclass_run_end_to_end_without_the_binary_only_evalua
     client = OtherProblemClient(brief, "regression" if kind == "regression" else "classification")
     run = Run.create(data, base=tmp_path / "runs", run_id=kind)
     result = run_pipeline(
-        run, "obiettivo", client, specs(), default_registry()
+        run, "obiettivo", client, specs(), default_registry(), stages=PIPELINE
     )  # Evaluator incluso
     assert result.status == "approved", result.stages
     assert "evaluator" not in client.calls  # saltato: verifica.py è solo binario

@@ -11,6 +11,7 @@ import os
 import sys
 from pathlib import Path
 
+from harness.checks import load_artifact
 from harness.events import load_prices, summarize
 from harness.loop import run_agent
 from harness.memory import LessonStore
@@ -140,17 +141,10 @@ def check_csv(path: Path) -> str | None:
     return None
 
 
-def _load(path: Path, schema):
-    try:
-        return schema.model_validate_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
 def summarize_result(run: Run, result: PipelineResult) -> str:
     """L'esito in parole: cosa è uscito, quanto è buono, dove guardare."""
-    brief = _load(run.artifacts_dir / "brief.json", Brief)
-    metrics = _load(run.artifacts_dir / "metrics.json", Metrics)
+    brief = load_artifact(run, "brief.json", Brief)
+    metrics = load_artifact(run, "metrics.json", Metrics)
     lines = ["", "Risultato"]
     if result.status == "approved":
         lines.append("  esito: approvato, il modello supera la baseline e le verifiche automatiche")
