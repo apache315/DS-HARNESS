@@ -110,6 +110,22 @@ def test_project_files_and_other_runs_are_unreadable(run, base):
         ), target
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "open('/etc/passwd').read()",
+        "os.listdir('/Users')",
+        "os.listdir('/Volumes')",
+        "os.listdir('/private/tmp')",
+        "os.listdir('/Applications')",
+        "os.listdir('/Library/Preferences')",
+    ],
+)
+def test_files_outside_the_run_are_unreadable_even_outside_the_home(run, code):
+    # Dischi esterni, condivisioni e file temporanei di altri programmi restano fuori.
+    assert execute(run, blocked(code)).stdout.strip() == "BLOCCATO PermissionError", code
+
+
 def test_run_inputs_and_python_libraries_stay_readable(run):
     code = "import pandas as pd\nprint(len(pd.read_csv('input/sample.csv')))"
     res = execute(run, code)

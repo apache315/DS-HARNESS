@@ -101,31 +101,34 @@ def test_network_is_blocked_even_on_loopback(run):
     assert res.stdout.strip() == "BLOCCATO PermissionError"
 
 
-def test_denied_reads_are_blocked_and_other_reads_work(run, tmp_path):
-    secret = tmp_path / "segreto.env"
+def test_denied_reads_are_blocked_even_inside_readable_folders(run, tmp_path):
+    secret = run.root / "segreto.env"  # dentro il run, che è leggibile: lo nega la lista
     secret.write_text("TOKEN=abc")
-    open_ok = tmp_path / "pubblico.txt"
-    open_ok.write_text("ciao")
+    outside = tmp_path / "pubblico.txt"  # fuori dal run: negato dalla lista bianca
+    outside.write_text("ciao")
     code = (
-        f"for p in ({str(secret)!r}, {str(open_ok)!r}):\n"
+        f"for p in ({str(secret)!r}, {str(outside)!r}, 'input/sample.csv'):\n"
         "    try:\n"
-        "        print('LETTO', open(p).read())\n"
+        "        print('LETTO', len(open(p).read()) > 0)\n"
         "    except OSError as e:\n"
         "        print('BLOCCATO', type(e).__name__)\n"
     )
     res = execute(run, code, denied_reads=[secret])
-    assert res.stdout.splitlines() == ["BLOCCATO PermissionError", "LETTO ciao"]
+    assert res.stdout.splitlines() == [
+        "BLOCCATO PermissionError", "BLOCCATO PermissionError", "LETTO True",
+    ]  # fmt: skip
 
 
 def test_default_denied_reads_name_the_project_env_file():
     assert any(str(p).endswith("/.env") for p in default_denied_reads())
 
 
-def test_profile_denies_home_signals_and_processes_but_allows_the_run(tmp_path):
+def test_profile_denies_reads_signals_and_processes_but_allows_the_run(tmp_path):
     profile = build_profile(tmp_path.resolve())
-    assert f'(deny file-read* (subpath "{Path.home().resolve()}"))' in profile
+    assert "(deny file-read*)" in profile
     assert f'(allow file-read* (subpath "{tmp_path.resolve()}")' in profile
-    for rule in ("(deny signal)", "(deny process-fork)", "(deny network*)"):
+    assert f'(subpath "{Path.home().resolve()}")' not in profile  # la home non è leggibile
+    for rule in ("(deny signal)", "(deny process-fork)", "(deny network*)", "(deny mach-lookup)"):
         assert rule in profile
 
 

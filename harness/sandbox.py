@@ -3,7 +3,8 @@
 Subprocess lanciato con `sandbox-exec` (macOS). Il profilo vieta:
 - rete (anche loopback);
 - scritture fuori da artifacts/, scripts/ e tmp/ del run, e creazione di symlink e FIFO;
-- letture nella home dell'utente, salvo il run e l'installazione di Python (lista bianca);
+- letture fuori dal run, dall'installazione di Python e dalle librerie di sistema (lista bianca):
+  niente home, dischi esterni, file temporanei di altri programmi, preferenze;
 - segnali verso qualunque altro processo, harness compreso;
 - servizi di sistema (`mach-lookup`: LaunchServices, appunti, WindowServer);
 - fork e avvio di programmi diversi dall'interprete: senza processi figli non esistono discendenti
@@ -11,8 +12,9 @@ Subprocess lanciato con `sandbox-exec` (macOS). Il profilo vieta:
 In più: timeout con kill del gruppo di processi, ambiente ripulito, limiti di CPU e dimensione file,
 output troncato con testa e coda reali. Conseguenza voluta: niente multiprocessing né `n_jobs > 1`
 con backend a processi (i thread funzionano). Limiti noti: la memoria non è limitata (RLIMIT_AS non
-è affidabile su macOS), `sandbox-exec` è deprecato e solo macOS, le letture fuori dalla home restano
-permesse. Non è un isolamento da container: se `sandbox-exec` manca si rifiuta di eseguire.
+è affidabile su macOS), `sandbox-exec` è deprecato e solo macOS, i metadati dei file (nomi e
+dimensioni con `stat`) restano visibili ovunque. Non è un isolamento da container: se
+`sandbox-exec` manca si rifiuta di eseguire.
 
 Interfaccia: `run_python(script, root, timeout) -> SandboxResult`.
 """
@@ -34,6 +36,11 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 WRITABLE_SUBDIRS = (*WRITABLE_DIRS, "tmp")
 MAX_FILE_BYTES = 200 * 1024 * 1024
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# Letture di sistema per interprete e librerie (dyld, framework, fuso orario, locale).
+SYSTEM_READS = ("/usr/lib", "/usr/share", "/System", "/Library/Frameworks", "/dev",
+                "/private/var/db/timezone")  # fmt: skip
+# "/" da sola (non le sottocartelle): senza, dyld non carica l'interprete.
+SYSTEM_LITERALS = ("/", "/private/etc/localtime")
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -65,9 +72,9 @@ def _q(path: Path) -> str:
 def build_profile(root: Path, extra_denied_reads: Iterable[Path] = ()) -> str:
     """Profilo SBPL. Le regole successive prevalgono sulle precedenti: l'ordine conta."""
     # I percorsi vanno risolti (/var -> /private/var), altrimenti il profilo non li riconosce.
-    home = Path.home().resolve()
     interpreter = Path(sys.executable).resolve()
     readable = [root, Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()]
+    readable += [Path(p) for p in SYSTEM_READS]
     writable = " ".join(f"(subpath {_q(root / d)})" for d in WRITABLE_SUBDIRS)
     lines = [
         "(version 1)",
@@ -76,8 +83,9 @@ def build_profile(root: Path, extra_denied_reads: Iterable[Path] = ()) -> str:
         f'(deny file-write* (require-not (require-any {writable} (literal "/dev/null"))))',
         "(deny file-write-create (vnode-type SYMLINK))",
         "(deny file-write-create (vnode-type FIFO))",
-        f"(deny file-read* (subpath {_q(home)}))",
+        "(deny file-read*)",
         "(allow file-read* " + " ".join(f"(subpath {_q(p)})" for p in readable) + ")",
+        "(allow file-read* " + " ".join(f"(literal {_q(Path(p))})" for p in SYSTEM_LITERALS) + ")",
         # Senza i metadati Python non riesce nemmeno a percorrere il path dell'interprete.
         "(allow file-read-metadata)",
         "(deny signal)",
