@@ -209,6 +209,9 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
   dati pubblici. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello. Fatta il 2026-11-16 (sezioni 9-10
   di REVISIONE_R1.md): Nemotron Ultra e Super superano i criteri come Gemma; l'Evaluator non aggiunge nulla al codice.
 - [ ] **R4 · Dati personali:** mascheramento (es. Rizzo PII) prima di usare dati reali.
+- [ ] **R5 · Dati reali difficili:** data understanding, CSV sporchi, classi rare e tempo, interfaccia locale, più
+  CSV, tabelle grandi. Piano, misure e criteri in [PIANO_R5.md](PIANO_R5.md), approvato il 2026-11-16; si fa prima
+  di R4 perché usa solo dati pubblici o sintetici.
 
 Tolti il 2026-11-13: 20 ripetizioni per cella, AutoML come riferimento, confronto tra modelli come esperimento,
 lettura di DATAGEN.
@@ -224,4 +227,4 @@ lettura di DATAGEN.
 | Istruzioni malevole nei dati | L'agente esegue ciò che legge | Sandbox e tool limitati |
 | Un solo modello misurato | "Model agnostic" non dimostrato | R3: Nemotron 3 Ultra dà gli stessi esiti di Gemma su M4 e M7 |
 | Server locale instabile | Benchmark inutilizzabili | Controlli preliminari; arresto su errore di infrastruttura |
-| Scope creep | Progetto mai concluso | Nessuna funzione oltre il lavoro approvato; interfaccia grafica fuori scope |
+| Scope creep | Progetto mai concluso | Nessuna funzione oltre il lavoro approvato; interfaccia solo locale e senza dipendenze (R5.4) |
