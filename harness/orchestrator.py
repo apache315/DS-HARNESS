@@ -25,9 +25,11 @@ from pathlib import Path
 from typing import Any
 
 from harness.checks import (
+    MIN_GAIN_OVER_BASELINE,
     CheckResult,
     blockers,
     issues_from_checks,
+    load_artifact,
     run_checks,
     write_checks,
 )
@@ -35,9 +37,9 @@ from harness.events import ModelPrice
 from harness.loop import AgentResult, run_agent
 from harness.memory import LessonStore, lessons_from_state
 from harness.models import ModelClient
-from harness.report import render_report
+from harness.report import render_report, threshold_verdict
 from harness.run import Run
-from harness.schemas import AgentSpec, Brief, Issue, Verdict, problem_kind
+from harness.schemas import AgentSpec, Brief, Issue, Metrics, QualityReport, Verdict, problem_kind
 from harness.tools import ToolRegistry
 
 SEED = 42
@@ -135,22 +137,48 @@ def _evaluate_task(goal: str, ctx: dict[str, Any]) -> str:
     )
 
 
+def _report_facts(run: Run, state: dict[str, Any]) -> str:
+    """I fatti del run in parole, dai file: il Reporter non deve cercarli (misurato in R1)."""
+    brief = load_artifact(run, "brief.json", Brief)
+    metrics = load_artifact(run, "metrics.json", Metrics)
+    quality = load_artifact(run, "quality_report.json", QualityReport)
+    review = load_artifact(run, "review.json", Verdict)
+    if state.get("outcome") == "not_converged":
+        lines = ["esito: NON CONVERGENTE, nessun modello utile da usare"]
+    else:
+        lines = ["esito: approvato dalle verifiche automatiche"]
+    if brief:
+        lines.append(f"domanda: {brief.question}")
+    if metrics:
+        low = metrics.test.ci_low if metrics.test.ci_low is not None else metrics.test.value
+        useful = low > metrics.baseline.test + MIN_GAIN_OVER_BASELINE
+        lines += [
+            f"modello scelto: {metrics.best_model}",
+            threshold_verdict(metrics.test, brief.threshold if brief else None),
+            "il modello si distingue dalla baseline" if useful
+            else "il modello NON si distingue dalla baseline: nessun segnale utile",
+        ]  # fmt: skip
+    if quality and quality.split:
+        lines.append(f"test: {quality.split.n_test} righe, un solo split train/test")
+    lines.append(
+        f"Evaluator: {'approvato' if review.approved else 'non approvato'}"
+        if review else "Evaluator: non attivo, solo le verifiche automatiche"
+    )  # fmt: skip
+    for h in state.get("history", []):
+        if h["stage"] != "report":
+            lines += [
+                f"problema trovato ({h['stage']}): {i['evidence'][:160]}" for i in h["issues"]
+            ]
+    return "\n".join(f"- {line}" for line in lines)
+
+
 def _report_task(goal: str, ctx: dict[str, Any]) -> str:
-    outcome = ctx.get("outcome")
-    extra = (
-        "\n\nESITO: NON CONVERGENTE. Il risultato non è stato approvato (lo stesso problema si "
-        "è ripetuto dopo un rimando, oppure le iterazioni sono finite). "
-        "Dichiaralo chiaramente: non c'è un modello utile da usare. Spiega perché con le issue in "
-        "state.json. Alcuni artefatti possono mancare."
-        if outcome == "not_converged"
-        else ""
-    )
     return (
         _intro(goal)
-        + "Leggi artifacts/metrics.json, artifacts/review.json e state.json (esito e storia delle "
-        "iterazioni). Scrivi artifacts/narrative.json: la risposta alla domanda e le note, "
-        "SENZA numeri con decimali. Tabelle, metriche e limiti li compone il codice."
-        + extra
+        + "FATTI del run, calcolati dal codice (bastano, non serve leggere file):\n"
+        + (ctx.get("facts") or "- nessuno")
+        + "\n\nScrivi subito artifacts/narrative.json con write_file: la risposta alla domanda e "
+        "le note, SENZA numeri con decimali. Tabelle, metriche e limiti li compone il codice."
         + _feedback(ctx)
     )
 
@@ -328,6 +356,7 @@ def run_pipeline(
             "outcome": state["outcome"],
             "lessons": known,
             "reference": _reference(run) if stage.name == "model" else None,
+            "facts": _report_facts(run, state) if stage.name == "report" else None,
         }
         run.log(
             "stage_start", stage=stage.name, agent=stage.agent, feedback=bool(ctx["feedback"]),

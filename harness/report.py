@@ -13,7 +13,7 @@ from typing import Any
 
 from harness.checks import load_artifact
 from harness.run import Run
-from harness.schemas import Brief, Metrics, Narrative, QualityReport, Verdict
+from harness.schemas import Brief, Metrics, Narrative, QualityReport, TestScore, Verdict
 
 CSS = (
     "body{font-family:sans-serif;line-height:1.5;max-width:820px;margin:auto;padding:16px}"
@@ -31,12 +31,18 @@ def _items(lines: list[str]) -> str:
     return "".join(f"<li>{_e(x)}</li>" for x in lines) or "<li>nessuno</li>"
 
 
+def threshold_verdict(t: TestScore, threshold: float | None) -> str:
+    """La soglia in parole; se l'intervallo la contiene il risultato non è conclusivo."""
+    if threshold is None:
+        return "nessuna soglia fissata nel brief"
+    if t.ci_low is not None and t.ci_high is not None and t.ci_low <= threshold <= t.ci_high:
+        return f"soglia {threshold}: non conclusivo, l'intervallo la contiene"
+    return f"soglia {threshold}: {'raggiunta' if t.value >= threshold else 'non raggiunta'}"
+
+
 def _results(m: Metrics, threshold: float | None) -> str:
     t = m.test
-    if threshold is None:
-        verdict = "nessuna soglia fissata nel brief"
-    else:
-        verdict = f"soglia {threshold}: {'raggiunta' if t.value >= threshold else 'non raggiunta'}"
+    verdict = threshold_verdict(t, threshold)
     interval = ""
     if t.ci_low is not None and t.ci_high is not None:
         interval = f" (IC95% {t.ci_low:.3f}-{t.ci_high:.3f})"

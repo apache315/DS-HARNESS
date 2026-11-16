@@ -579,3 +579,26 @@ def test_resume_after_a_change_upstream_redoes_the_stage_whose_output_changed(ru
 def test_a_send_back_lets_the_stage_rewrite_its_own_outputs(run):
     stub = Stub({"data_engineer": [lambda r: write_prepare(r, leaky=True), write_prepare]})
     assert go(run, stub).status == "approved"
+
+
+# --- fatti nel task del Reporter --------------------------------------------------------------
+
+
+def test_the_reporter_gets_the_facts_in_words_and_no_files_to_hunt_for(run):
+    stub = Stub()
+    go(run, stub, stages=[s for s in PIPELINE if s.name != "evaluate"])
+    task = stub.tasks["reporter"][0]
+    assert "FATTI" in task and "esito: approvato" in task
+    assert "modello scelto: logistic" in task
+    assert "soglia 0.75: non conclusivo" in task  # test 0.812, IC 0.750-0.860
+    assert "si distingue dalla baseline" in task and "Evaluator: non attivo" in task
+    assert "state.json" not in task and "review.json" not in task
+
+
+def test_a_not_converged_reporter_task_lists_the_problems(run):
+    stub = Stub({"modeler": [lambda r: write_model(r, weak=True)] * 3})
+    result = go(run, stub, stages=[s for s in PIPELINE if s.name != "evaluate"])
+    assert result.status == "not_converged"
+    task = stub.tasks["reporter"][0]
+    assert "esito: NON CONVERGENTE" in task and "NON si distingue dalla baseline" in task
+    assert "il modello è distinguibile dalla baseline" in task  # la verifica fallita, dalla storia

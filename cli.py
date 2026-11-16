@@ -25,6 +25,7 @@ from harness.orchestrator import (
     run_pipeline,
 )
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
+from harness.report import threshold_verdict
 from harness.run import Run
 from harness.schemas import AgentSpec, Brief, Metrics, load_spec
 from harness.tools import ToolRegistry, default_registry
@@ -164,11 +165,7 @@ def summarize_result(run: Run, result: PipelineResult) -> str:
             f"  {metrics.metric} sul test: {t.value:.3f}{ci}, baseline {metrics.baseline.test:.3f}"
         )
         if brief and brief.threshold is not None:
-            if t.ci_low is not None and t.ci_low <= brief.threshold <= (t.ci_high or t.value):
-                verdict = "non conclusivo: l'intervallo la contiene"
-            else:
-                verdict = "raggiunta" if t.value >= brief.threshold else "non raggiunta"
-            line += f", soglia {brief.threshold}: {verdict}"
+            line += f", {threshold_verdict(t, brief.threshold)}"
         lines += [line, f"  modello scelto: {metrics.best_model}"]
     if (run.artifacts_dir / "report.html").is_file():
         lines.append(f"  report: {run.artifacts_dir / 'report.html'}")

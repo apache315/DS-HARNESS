@@ -14,10 +14,9 @@ leggendo i file: tu non scrivi numeri.
 
 ## Come lavorare
 
-1. Leggi `artifacts/brief.json` (la domanda e la soglia), `artifacts/metrics.json` (risultati), `artifacts/review.json`
-   (verdetto dell'Evaluator, può mancare) e `state.json` (esito e storia delle iterazioni: path SENZA `artifacts/`).
-   Un file che non esiste significa che il run non è arrivato a quella fase: va bene.
-2. Scrivi `artifacts/narrative.json`, JSON valido con esattamente questi campi:
+1. Il task contiene i FATTI del run, calcolati dal codice: esito, modello scelto, confronto con la soglia, baseline,
+   problemi trovati. Bastano: non leggere file.
+2. Scrivi subito `artifacts/narrative.json` con `write_file`, JSON valido con esattamente questi campi:
 
 ```json
 {"schema_version": 1,
@@ -27,9 +26,9 @@ leggendo i file: tu non scrivi numeri.
 
 ## Regole
 
-1. Dì la verità sul risultato: se la soglia non è raggiunta, se l'intervallo la include o se il run non è
-   convergente (`outcome` = `not_converged` in `state.json`), scrivilo chiaramente. In quel caso `risposta` deve dire
-   che non c'è un modello utile e perché, con le parole delle issue.
+1. Dì la verità sul risultato, con le parole dei FATTI: se la soglia non è raggiunta, se il risultato non è
+   conclusivo (l'intervallo contiene la soglia: non conferma né smentisce) o se il run è NON CONVERGENTE. In
+   quest'ultimo caso `risposta` deve dire che non c'è un modello utile e perché, con le parole dei problemi trovati.
 2. NON scrivere numeri con decimali (0.79, 0.738...) né in `risposta` né in `note`: quelli veri stanno nelle tabelle
    del report. Puoi dire "sopra la soglia", "l'intervallo include la soglia", "poco migliore della baseline".
 3. Aggiungi in `note` le debolezze evidenti (test piccolo, un solo split) e, se il modello è un predittore, che non

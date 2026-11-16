@@ -30,7 +30,7 @@ def test_numbers_come_from_the_files_not_from_the_narrative(run):
     full(run)
     page = render_report(run).read_text()
     assert "test 0.812" in page and "IC95% 0.750-0.860" in page and "baseline" in page.lower()
-    assert "soglia 0.75: raggiunta" in page and "0.780 ± 0.020" in page
+    assert "soglia 0.75: non conclusivo" in page and "0.780 ± 0.020" in page  # IC 0.750-0.860
     assert "Il modello supera la baseline ma con riserve." in page and "Test piccolo." in page
     assert "righe: 200 in ingresso" in page and "140 train e 60 test" in page
     assert (
@@ -40,8 +40,13 @@ def test_numbers_come_from_the_files_not_from_the_narrative(run):
 
 def test_threshold_not_reached_is_stated_by_the_code(run):
     full(run)
-    put(run, "metrics.json", metrics(test=0.6))
+    m = metrics(test=0.6)
+    m["test"]["ci_low"], m["test"]["ci_high"] = 0.55, 0.65
+    put(run, "metrics.json", m)
     assert "soglia 0.75: non raggiunta" in render_report(run).read_text()
+    m["test"]["value"], m["test"]["ci_low"], m["test"]["ci_high"] = 0.85, 0.8, 0.9
+    put(run, "metrics.json", m)
+    assert "soglia 0.75: raggiunta" in render_report(run).read_text()
 
 
 def test_not_converged_run_has_a_banner_the_issue_history_and_no_metrics(run):
