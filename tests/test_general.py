@@ -74,7 +74,7 @@ def test_runner_end_to_end_with_a_fake_pipeline(general, tmp_path, capsys, monke
         pipeline_runner=fake,
     )  # fmt: skip
     out = capsys.readouterr().out
-    assert code == 0 and goals == [DATASETS[n]["goal"] for n in sorted(DATASETS)]
+    assert code == 0 and goals == [DATASETS[n]["goal"] for n in sorted(DATASETS) for _ in "12"]
     assert "[ok] diabetes" in out and "[ok] wine" in out
     (f,) = (tmp_path / "out").glob("general-*.json")
     assert all(r["passed"] for r in json.loads(f.read_text())["records"])
