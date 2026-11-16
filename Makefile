@@ -1,4 +1,4 @@
-.PHONY: check doctor data bench pipeline bench-pipeline bench-evaluator bench-general
+.PHONY: check doctor data bench pipeline bench-pipeline bench-evaluator bench-general bench-real
 
 check:
 	uv run ruff check .
@@ -26,3 +26,7 @@ bench-evaluator:
 bench-general:
 	uv run python -m benchmarks.make_general
 	uv run python -m benchmarks.run_general
+
+bench-real:
+	uv run python -m benchmarks.make_real
+	uv run python -m benchmarks.run_real

@@ -69,8 +69,31 @@ Come scrivere l'obiettivo (`--goal`):
 - se hai una **soglia di successo**, scrivila; se no la propone il Planner, prudente, e lo dichiara;
 - la metrica non serve indicarla: è fissata dal tipo di problema (tabella sopra).
 
-Prima di partire il programma controlla il file: deve essere un `.csv` con la virgola come separatore,
-almeno due colonne e almeno 30 righe. Se no, ti dice cosa non va.
+Prima di partire il codice legge il file e lo rende uniforme, senza indovinare:
+
+- **gestisce** i casi noti e non ambigui: separatore `;` o tab, BOM, numeri come `1.234,5` o `12 €`,
+  mancanti scritti `?`, `n.d.`, `-` in una colonna numerica;
+- **toglie e dichiara** le colonne che non servono: costanti, vuote, date, testo con quasi tutti i
+  valori diversi (codici, note);
+- **segnala senza toccare** ciò che solo tu puoi giudicare: valori come `-999`, interi tutti diversi
+  (forse un identificativo), righe duplicate;
+- **si ferma** con la causa e il rimedio quando un'ambiguità cambierebbe i risultati: codifica non UTF-8,
+  `1.169` che può valere 1,169 o 1169, una colonna quasi tutta numerica con qualche valore strano, righe
+  con un numero diverso di colonne. Nessun agente parte.
+
+Il file originale resta in `runs/<id>/source/`; cosa è stato fatto è in `ingest.json` e nel report. Per
+superare un rifiuto dichiari ciò che il codice non può sapere in un file YAML e rilanci con `--spec`:
+
+```yaml
+encoding: cp1252          # codifica del file (Excel su Windows)
+delimiter: ";"            # separatore, se ambiguo
+decimal: ","              # separatore dei decimali, se ambiguo
+na_values: ["unknown", "-999"]   # altri modi in cui il file scrive un valore mancante
+exclude: [customer_id]    # colonne da non usare
+date_format: "%d/%m/%Y"   # formato delle date, se ambiguo
+```
+
+Limiti di questa versione: al più 100.000 righe e 500 colonne, almeno 30 righe, un solo file.
 
 Esempi pronti con dati pubblici (inclusi in scikit-learn, niente da scaricare):
 
@@ -98,6 +121,7 @@ I tre esiti possibili:
 |---|---|
 | **approvato** | il modello supera la baseline e tutte le verifiche automatiche |
 | **non convergente** | dopo i tentativi di correzione non c'è un modello utile: spesso i dati non contengono segnale. È un risultato, non un errore |
+| **dati non accettati** | l'ingresso si è fermato su un'ambiguità: il riassunto dice cosa dichiarare con `--spec` |
 | **interrotto** | un agente non è riuscito a finire; il riassunto dice dove e il comando per riprendere: `uv run python cli.py resume --run runs/<id>` |
 
 Le verifiche automatiche, sempre attive: split tra train e test senza righe in comune, colonne che
@@ -108,6 +132,7 @@ sul test, test coerente con la validazione, numeri del report uguali a quelli ca
 
 | Opzione | Effetto |
 |---|---|
+| `--spec FILE.yaml` | dichiarazioni sui dati: codifica, separatori, mancanti, colonne escluse, formato delle date |
 | `--with-evaluator` | aggiunge un quinto agente che rilegge il lavoro (solo per due classi; più lento, di solito non necessario: vedi `docs/decisions.md`) |
 | `--runs-dir CARTELLA` | dove salvare i run (default `runs/`) |
 
@@ -161,6 +186,7 @@ modello verifica i risultati (`make bench-pipeline` misura il comportamento su d
 make check            # ruff e test (nessuna chiamata al modello)
 make bench-pipeline   # pipeline su dati con difetti piantati (Gemma, ~11 min)
 make bench-general    # diabetes e wine contro riferimenti fatti a mano (~6 min)
+make bench-real       # CSV sporchi e ambigui: gestiti, oppure rifiutati e poi dichiarati (~15 min)
 ```
 
 Piano e architettura: [docs/PLAN.md](docs/PLAN.md). Storia e risultati: [docs/REPORT.md](docs/REPORT.md).

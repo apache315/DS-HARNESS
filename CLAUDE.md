@@ -71,15 +71,16 @@ uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di
 uv run python cli.py run --data X.csv --goal "..." --with-evaluator   # aggiunge l'Evaluator (spento di default)
 make bench-evaluator                      # esperimento con difetti nel Modeler, con e senza Evaluator (~45 min)
 make bench-general                        # criterio di M7: diabetes (regressione) e wine (3 classi) contro riferimenti a mano (~6 min)
+make bench-real                           # R5: CSV sporchi e ambigui (gestiti, rifiutati, poi dichiarati con --spec)
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
-`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `profile`, `orchestrator`,
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `profile`, `orchestrator`,
 `report`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `make_general`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/` versionato; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/` ed `expected_real/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).

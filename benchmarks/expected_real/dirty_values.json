@@ -1,0 +1,25 @@
+{
+  "dataset": "dirty_values",
+  "target": "class",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {
+    "duration": "handled",
+    "credit_amount": "handled",
+    "branch": "excluded",
+    "customer_code": "excluded",
+    "application_date": "excluded",
+    "notes": "excluded"
+  },
+  "description": "credit-g sporcato: mancanti codificati, importi all'italiana, colonne inutili, 300 negozi",
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.7717,
+    "test": 0.809,
+    "ci_low": 0.7539,
+    "ci_high": 0.862,
+    "n_test": 300
+  }
+}

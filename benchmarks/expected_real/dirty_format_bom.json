@@ -1,0 +1,18 @@
+{
+  "dataset": "dirty_format_bom",
+  "target": "class",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {},
+  "description": "credit-g con il BOM UTF-8",
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.7736,
+    "test": 0.8092,
+    "ci_low": 0.7525,
+    "ci_high": 0.8621,
+    "n_test": 300
+  }
+}

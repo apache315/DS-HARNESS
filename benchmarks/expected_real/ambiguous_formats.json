@@ -1,0 +1,22 @@
+{
+  "dataset": "ambiguous_formats",
+  "target": "class",
+  "metric": "roc_auc",
+  "outcome": "rejected",
+  "cause": "formati diversi",
+  "fix": {
+    "exclude": [
+      "credit_amount"
+    ]
+  },
+  "planted": {},
+  "description": "importi in due formati nella stessa colonna ('1.234,50' e '1,234.50')",
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.7758,
+    "test": 0.7991,
+    "ci_low": 0.7419,
+    "ci_high": 0.8519,
+    "n_test": 300
+  }
+}
