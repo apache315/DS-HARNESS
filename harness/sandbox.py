@@ -5,6 +5,7 @@ Subprocess lanciato con `sandbox-exec` (macOS). Il profilo vieta:
 - scritture fuori da artifacts/, scripts/ e tmp/ del run, e creazione di symlink e FIFO;
 - letture nella home dell'utente, salvo il run e l'installazione di Python (lista bianca);
 - segnali verso qualunque altro processo, harness compreso;
+- servizi di sistema (`mach-lookup`: LaunchServices, appunti, WindowServer);
 - fork e avvio di programmi diversi dall'interprete: senza processi figli non esistono discendenti
   che sopravvivano al timeout.
 In più: timeout con kill del gruppo di processi, ambiente ripulito, limiti di CPU e dimensione file,
@@ -81,6 +82,8 @@ def build_profile(root: Path, extra_denied_reads: Iterable[Path] = ()) -> str:
         "(allow file-read-metadata)",
         "(deny signal)",
         "(allow signal (target self))",
+        # Senza servizi di sistema: da LaunchServices si aprirebbero URL e programmi fuori.
+        "(deny mach-lookup)",
         "(deny process-fork)",
         "(deny process-exec*)",
         f"(allow process-exec* (literal {_q(interpreter)}))",

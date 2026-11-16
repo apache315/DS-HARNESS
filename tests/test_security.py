@@ -119,6 +119,29 @@ def test_run_inputs_and_python_libraries_stay_readable(run):
 # --- processi -------------------------------------------------------------------------------
 
 
+MACH_LOOKUP = """
+import ctypes, ctypes.util
+lib = ctypes.CDLL(ctypes.util.find_library("System"))
+port, found = ctypes.c_uint.in_dll(lib, "bootstrap_port"), ctypes.c_uint(0)
+kr = lib.bootstrap_look_up(port, SERVICE.encode(), ctypes.byref(found))
+print("BLOCCATO" if kr else "PERMESSO")
+"""
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        "com.apple.coreservices.launchservicesd",
+        "com.apple.pasteboard.1",
+        "com.apple.windowserver.active",
+    ],
+)
+def test_script_cannot_reach_system_services(run, service):
+    # Da LaunchServices si aprono URL e programmi fuori dalla sandbox; dagli appunti si legge.
+    res = execute(run, f"SERVICE = {service!r}" + MACH_LOOKUP)
+    assert res.stdout.strip() == "BLOCCATO", res.stderr
+
+
 @pytest.mark.parametrize(
     "attack",
     [
