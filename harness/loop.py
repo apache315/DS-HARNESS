@@ -29,7 +29,9 @@ OUTPUT_TOKEN_CAP = 8192
 # Un solo ritorno all'agente con l'errore di schema: i JSON malformati sono un fallimento frequente.
 OUTPUT_RETRIES = 1
 # Budget di contesto: oltre COMPACT_AT della finestra si abbreviano i risultati dei tool più vecchi.
-COMPACT_AT = 0.6
+# 0.75: con 0.6 il Data Engineer compattava al passo 4 del lavoro normale e si confondeva (R5.2);
+# al 75% restano ~2.000 token per scrivere uno script (~1.100 misurati).
+COMPACT_AT = 0.75
 KEEP_RECENT_RESULTS = 2
 COMPACT_PREVIEW_CHARS = 200
 COMPACT_ARG_CHARS = 300  # sotto questa lunghezza un argomento resta intero

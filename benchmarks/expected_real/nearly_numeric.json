@@ -10,7 +10,7 @@
     ]
   },
   "planted": {},
-  "description": "durata numerica con il 3% di valori 'unknown', non nell'elenco dei mancanti",
+  "description": "durata con il 3% di valori 'unknown', che non è nell'elenco dei mancanti",
   "reference": {
     "model": "logistic",
     "cv_mean": 0.7731,

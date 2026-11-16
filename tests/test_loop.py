@@ -318,25 +318,25 @@ def test_loop_compacts_when_the_window_is_nearly_full_and_shrinks_the_output_roo
     read = tool_call("read_file", "b", path="artifacts/big.txt")
     ls = tool_call("list_files", "c", path="input")
     replies = [
-        reply(calls=(big,), in_tokens=700),
-        reply(calls=(read,), in_tokens=700),
-        reply(calls=(ls,), in_tokens=700),
-        reply(calls=(ls,), in_tokens=700),
-        reply(calls=(WRITE_REPORT,), in_tokens=700),
-        reply("fatto", in_tokens=700),
+        reply(calls=(big,), in_tokens=800),
+        reply(calls=(read,), in_tokens=800),
+        reply(calls=(ls,), in_tokens=800),
+        reply(calls=(ls,), in_tokens=800),
+        reply(calls=(WRITE_REPORT,), in_tokens=800),
+        reply("fatto", in_tokens=800),
     ]
     client = ReplayClient(replies)
     result = go(run, client, max_context=1000)
     assert result.status == "completed"
 
     events = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "context_compacted"]
-    assert events and events[0]["saved_chars"] > 1000 and events[0]["input_tokens"] == 700
+    assert events and events[0]["saved_chars"] > 1000 and events[0]["input_tokens"] == 800
     last = client.calls[-1]
     old_read = next(m for m in last.messages if m.tool_results and m.tool_results[0].call_id == "b")
     assert old_read.tool_results[0].content.startswith("[abbreviato]")
     old_write = next(m for m in last.messages if m.tool_calls and m.tool_calls[0].id == "a")
     assert old_write.tool_calls[0].args["content"].startswith("[abbreviato]")
-    # finestra 1000, input 700: restano 236 token, ma non meno di 256
+    # finestra 1000, input 800: restano 136 token, ma non meno di 256
     assert client.calls[1].max_tokens == 256 and client.calls[0].max_tokens == 1000 - 64
 
 
