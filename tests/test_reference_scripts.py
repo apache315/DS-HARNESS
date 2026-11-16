@@ -289,3 +289,23 @@ def test_reference_scripts_handle_numeric_target_constant_and_many_categories(tm
     assert metrics.test.value > 0.7
     model = run_checks(run, "model")
     assert all(r.ok for r in model), [r for r in model if not r.ok]
+
+
+def test_binary_reference_switches_to_histogram_model_on_large_data(dataset, tmp_path):
+    """Sopra 50.000 righe di train la foresta non sta nei tempi: il ramo va eseguito davvero."""
+    run = Run.create(dataset, base=tmp_path / "runs", run_id="big")
+    brief = {
+        "question": "Chi è un cattivo pagatore?", "task_type": "classification", "target": "class",
+        "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7,
+    }  # fmt: skip
+    (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
+    de = python_blocks("data_engineer")
+    execute(run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    code = reference("binary")
+    assert "len(X_tr) > 50_000" in code
+    execute(run, "modello.py", code.replace("len(X_tr) > 50_000", "len(X_tr) > 100"), timeout=240)
+    metrics = Metrics.model_validate_json((run.artifacts_dir / "metrics.json").read_text())
+    assert [m.name for m in metrics.models] == ["logistic", "hist_gradient_boosting"]
+    model = run_checks(run, "model")
+    assert all(r.ok for r in model), [r for r in model if not r.ok]

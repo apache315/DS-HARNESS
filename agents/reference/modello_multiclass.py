@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
@@ -20,20 +20,22 @@ X_tr, X_te = train.drop(columns=[target, "split"]), test.drop(columns=[target, "
 y_tr, y_te = train[target].astype(str), test[target].astype(str)
 num = X_tr.select_dtypes("number").columns.tolist()
 cat = [c for c in X_tr.columns if c not in num]
+big = len(X_tr) > 50_000   # oltre, la foresta in CV non sta nei tempi: modello a istogrammi
 
 
 def make(est):
     pre = ColumnTransformer([
         ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", StandardScaler())]), num),
         ("cat", Pipeline([("i", SimpleImputer(strategy="most_frequent")),
-                          ("o", OneHotEncoder(handle_unknown="ignore"))]), cat)])
+                          ("o", OneHotEncoder(handle_unknown="ignore", sparse_output=not big))]), cat)])
     return Pipeline([("pre", pre), ("clf", est)])
 
 
-cands = {
-    "logistic": LogisticRegression(C=0.1, max_iter=1000),
-    "random_forest": RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED),
-}
+cands = {"logistic": LogisticRegression(C=0.1, max_iter=1000)}
+if big:
+    cands["hist_gradient_boosting"] = HistGradientBoostingClassifier(random_state=SEED)
+else:
+    cands["random_forest"] = RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED)
 base = DummyClassifier(strategy="most_frequent")
 cv = StratifiedKFold(5, shuffle=True, random_state=SEED)
 cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, scoring="f1_macro") for n, e in {**cands, "base": base}.items()}
