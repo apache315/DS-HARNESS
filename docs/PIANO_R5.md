@@ -491,3 +491,14 @@ Regressione con Gemma (2 ripetizioni), confronto con R2 (`pbench-20261116-130326
 
 Riserve: i secondi per run non contano (il Mac è andato in stop durante `bench`: due attese di 10-15 minuti fuori
 dal codice); `bench-general` ha ora 2 ripetizioni di default, come gli altri benchmark (decisione di R1).
+
+### Possibilità aperte (non decise)
+
+- **Leakage tolto dallo script, non dal modello** (2026-11-17, da decidere). Nel benchmark di R5.2 dopo la
+  correzione della compattazione il Data Engineer non toglie più al primo tentativo la colonna che `profilo.py`
+  marca come sospetta (3 run di leakage su 4): la trova il controllo del codice e gliela rimanda, al secondo giro
+  la toglie. Esito finale corretto, un giro in più (~30-40 s e qualche migliaio di token). Causa: il prompt dice
+  di togliere solo le colonne "segnalate" senza dire se basta lo script o serve il controllo, e Gemma cambia
+  lettura con piccole differenze di contesto. Proposta: in `prepara.py`
+  `drop = [c["column"] for c in report["leakage_checks"] if c["suspect"]]`, stessa regola del controllo, quindi
+  stesso esito senza il giro. Tocca il prompt: serve un benchmark dopo.
