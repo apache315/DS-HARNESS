@@ -86,8 +86,13 @@ class RetryPolicy(BaseModel):
     max_retries: int = 5
     base_delay: float = 1.0
     max_delay: float = 30.0
+    # 429 senza Retry-After: un servizio sovraccarico ha bisogno di minuti, non di secondi.
+    rate_limit_delay: float = 15.0
+    max_rate_limit_delay: float = 120.0
 
-    def delay(self, attempt: int) -> float:
+    def delay(self, attempt: int, rate_limited: bool = False) -> float:
+        if rate_limited:
+            return min(self.max_rate_limit_delay, self.rate_limit_delay * 2**attempt)
         return min(self.max_delay, self.base_delay * 2**attempt)
 
 
@@ -286,16 +291,17 @@ class OpenAICompatClient:
                     body = e.read().decode("utf-8", "replace")[:300]
                     raise ModelError(f"HTTP {e.code}: {body}") from e
                 err: Exception = e
-                asked = _retry_after(e)
+                asked = _retry_after(e) if e.code == 429 else 0.0
+                limited = e.code == 429
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                err, asked = e, 0.0
+                err, asked, limited = e, 0.0, False
             else:
                 return from_openai_response(data)
             if attempt == self._retry.max_retries:
                 raise ServerUnavailableError(
                     f"retry esauriti ({type(err).__name__}): {err}"
                 ) from err
-            delay = max(self._retry.delay(attempt), asked)
+            delay = asked or self._retry.delay(attempt, rate_limited=limited)
             log.warning("%s, nuovo tentativo tra %.1fs", type(err).__name__, delay)
             self._sleep(delay)
         raise AssertionError("irraggiungibile")

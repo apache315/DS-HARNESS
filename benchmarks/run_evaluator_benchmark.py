@@ -261,6 +261,10 @@ def main(
     p.add_argument("--data-dir", type=Path, default=ROOT / "data" / "evaluator")
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     p.add_argument("--out-dir", type=Path, default=ROOT / "results")
+    p.add_argument(
+        "--pause", type=float, default=0.0,
+        help="secondi di pausa dopo ogni run: con un servizio remoto gratuito evita i 429",
+    )  # fmt: skip
     args = p.parse_args(argv)
     cells = [c for c in CELLS if not args.cells or c[0] in args.cells]
     if not cells:
@@ -301,6 +305,7 @@ def main(
             )
             rec = score(run, cell, seed, result, down, time.monotonic() - t0)
             records.append(rec)
+            time.sleep(args.pause)
             print(
                 f"[s{seed} {name}] {rec.outcome} ({rec.status}, colto={rec.caught}) "
                 f"{rec.duration_s}s",

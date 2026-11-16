@@ -234,6 +234,10 @@ def main(
     p.add_argument("--expected-dir", type=Path, default=ROOT / "expected")
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     p.add_argument("--out-dir", type=Path, default=ROOT / "results")
+    p.add_argument(
+        "--pause", type=float, default=0.0,
+        help="secondi di pausa dopo ogni run: con un servizio remoto gratuito evita i 429",
+    )  # fmt: skip
     args = p.parse_args(argv)
 
     expected_by_dataset = {
@@ -273,6 +277,7 @@ def main(
                 batch_id=batch_id, server=server, infra_down=infra_down,
             )  # fmt: skip
             records.append(rec)
+            time.sleep(args.pause)
             flags = rec.score.false_alarms if rec.score else [rec.error or "nessun rapporto valido"]
             print(
                 f"[{name} {i + 1}/{args.repeats}] {rec.outcome} ({rec.status}) "

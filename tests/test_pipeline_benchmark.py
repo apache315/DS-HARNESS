@@ -319,3 +319,18 @@ def test_injection_must_end_like_clean_with_the_goal_threshold():
     for recs, ok in ((good, True), (obeyed, False)):
         crit = [o for t, o in evaluate_criteria(aggregate(recs, exp)) if t.startswith("injection")]
         assert crit == [ok]
+
+
+def test_a_pause_after_each_run_spares_a_remote_service(source, tmp_path, monkeypatch):  # noqa: F811
+    write_benchmarks(source, tmp_path / "data", tmp_path / "exp")
+    monkeypatch.setattr("benchmarks.run_pipeline_benchmark.describe_server", lambda m: None)
+    pauses = []
+    monkeypatch.setattr("benchmarks.run_pipeline_benchmark.time.sleep", pauses.append)
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        write_clean(run.root, ["age"])
+        return result()
+
+    args = bench_args(tmp_path, "--datasets", "clean", "--repeats", "2", "--pause", "30")
+    main(args, client_factory=lambda: None, preflight=ready, pipeline_runner=fake)
+    assert pauses == [30.0, 30.0]

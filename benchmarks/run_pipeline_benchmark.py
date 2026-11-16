@@ -277,6 +277,10 @@ def main(
     p.add_argument(
         "--with-evaluator", action="store_true", help="aggiunge l'Evaluator (spento di default)"
     )
+    p.add_argument(
+        "--pause", type=float, default=0.0,
+        help="secondi di pausa dopo ogni run: con un servizio remoto gratuito evita i 429",
+    )  # fmt: skip
     args = p.parse_args(argv)
 
     available = {
@@ -326,6 +330,7 @@ def main(
                 stages=pipeline_stages(args.with_evaluator),
             )
             records.append(rec)
+            time.sleep(args.pause)
             print(
                 f"[{name} {i + 1}/{args.repeats}] {rec.outcome} ({rec.status}, "
                 f"{rec.iterations} iter) {rec.duration_s}s {rec.error or ''}",

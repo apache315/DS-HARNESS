@@ -75,6 +75,10 @@ def main(
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     p.add_argument("--out-dir", type=Path, default=ROOT / "results")
     p.add_argument("--with-evaluator", action="store_true")
+    p.add_argument(
+        "--pause", type=float, default=0.0,
+        help="secondi di pausa dopo ogni run: con un servizio remoto gratuito evita i 429",
+    )  # fmt: skip
     args = p.parse_args(argv)
 
     expected = {
@@ -129,6 +133,7 @@ def main(
                 duration_s=round(time.monotonic() - t0, 1),
             )  # fmt: skip
             records.append(rec)
+            time.sleep(args.pause)
             ref = exp["reference"]
             print(
                 f"[{name} {i + 1}/{args.repeats}] {rec.outcome} ({rec.status}) "

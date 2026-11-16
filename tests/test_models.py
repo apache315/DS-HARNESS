@@ -166,10 +166,17 @@ def test_request_omits_tools_seed_and_auth_by_default():
 
 def test_retries_server_errors_and_connection_errors():
     c, t, sleeps = client(
-        [http_error(503), urllib.error.URLError("rifiutata"), http_error(429), ok_response()]
+        [http_error(503), urllib.error.URLError("rifiutata"), http_error(502), ok_response()]
     )
     complete(c)
     assert len(t.calls) == 4 and sleeps == [1.0, 2.0, 4.0]
+
+
+def test_too_many_requests_without_a_hint_waits_much_longer():
+    # Un servizio gratuito sovraccarico (NVIDIA, R3) non dice quanto aspettare: ~6 minuti in tutto.
+    c, t, sleeps = client([http_error(429)] * 5 + [ok_response()])
+    complete(c)
+    assert sleeps == [15.0, 30.0, 60.0, 120.0, 120.0]
 
 
 def test_timeout_is_retried():
