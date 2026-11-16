@@ -621,3 +621,13 @@ def test_a_single_dominant_column_among_noise_is_flagged_even_if_real(run):
     put_parquet(run, df)
     (r,) = check_leakage_screen(run)
     assert not r.ok and "x (|Spearman|" in r.detail
+
+
+def test_a_check_that_cannot_run_is_a_blocker_for_the_stage_not_a_crash(run):
+    put(run, "brief.json", BRIEF)
+    put(run, "quality_report.json", quality())
+    (run.artifacts_dir / "clean.parquet").write_text("a,b\n1,2\n")  # non è un parquet
+    results = run_checks(run, "prepare")
+    broken = [r for r in results if r.name.startswith("verifica non eseguibile")]
+    assert broken and all(r.severity == "blocker" and not r.ok for r in broken)
+    assert broken[0].send_back_to == "data_engineer"

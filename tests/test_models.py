@@ -196,3 +196,12 @@ def test_client_errors_are_not_retried_and_show_the_body():
 def test_backoff_is_exponential_and_capped():
     p = RetryPolicy(base_delay=1.0, max_delay=5.0)
     assert [p.delay(i) for i in range(5)] == [1.0, 2.0, 4.0, 5.0, 5.0]
+
+
+@pytest.mark.parametrize(
+    "body", [{"error": {"message": "rate limit"}}, {"choices": []}, {"choices": [{}]}]
+)
+def test_a_response_without_a_message_is_a_model_error_not_a_crash(body):
+    c, _, _ = client([body])
+    with pytest.raises(ModelError, match="risposta del server senza messaggio"):
+        complete(c)

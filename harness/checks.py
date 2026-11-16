@@ -617,10 +617,19 @@ SEND_BACK = {
 STAGE_CATEGORY = {"plan": "other", "prepare": "validation", "model": "validation"}
 
 
+def _safely(fn, run: Run) -> list[CheckResult]:
+    # Un artefatto rotto non deve far cadere l'harness: la fase non passa e l'agente lo rifà.
+    try:
+        return fn(run)
+    except Exception as e:  # confine verifica/artefatto, come per i tool
+        detail = f"{type(e).__name__}: {str(e)[:200]}"
+        return [CheckResult(f"verifica non eseguibile: {fn.__name__}", "blocker", False, detail)]
+
+
 def run_checks(run: Run, stage: str) -> list[CheckResult]:
     results = []
     for fn in STAGE_CHECKS[stage]:
-        for r in fn(run):
+        for r in _safely(fn, run):
             category = r.category if r.category != "other" else STAGE_CATEGORY.get(stage, "other")
             results.append(
                 dataclasses.replace(r, category=category, send_back_to=SEND_BACK.get(stage))

@@ -134,8 +134,12 @@ def to_openai_tools(tools: list[ToolSpec]) -> list[dict[str, Any]]:
 
 
 def from_openai_response(data: dict[str, Any]) -> ModelResponse:
-    choice = data["choices"][0]
-    msg = choice["message"]  # reasoning_content (se presente) viene ignorato di proposito
+    choices = data.get("choices") or [{}]
+    choice = choices[0] if isinstance(choices[0], dict) else {}
+    msg = choice.get("message")  # reasoning_content (se presente) viene ignorato di proposito
+    if not isinstance(msg, dict):
+        # Un provider remoto risponde con un errore in JSON (es. limite di richieste).
+        raise ModelError(f"risposta del server senza messaggio: {json.dumps(data)[:300]}")
     calls: list[ToolCall] = []
     for i, tc in enumerate(msg.get("tool_calls") or []):
         raw = tc["function"].get("arguments") or "{}"
