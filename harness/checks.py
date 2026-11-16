@@ -176,8 +176,9 @@ def check_report_columns(run: Run) -> list[CheckResult]:
         except (OSError, ValueError):
             return out  # lo segnala check_split
         removed = [c for c in header if c not in kept]
-        undeclared = [
-            c for c in removed if not any(c in t.description for t in report.transformations)
+        said = " ".join(t.description for t in report.transformations)
+        undeclared = [  # a parola intera: "mileage" non dichiara "age"
+            c for c in removed if not re.search(rf"(?<!\w){re.escape(c)}(?!\w)", said)
         ]
         out.append(
             CheckResult(

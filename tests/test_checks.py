@@ -631,3 +631,16 @@ def test_a_check_that_cannot_run_is_a_blocker_for_the_stage_not_a_crash(run):
     broken = [r for r in results if r.name.startswith("verifica non eseguibile")]
     assert broken and all(r.severity == "blocker" and not r.ok for r in broken)
     assert broken[0].send_back_to == "data_engineer"
+
+
+def test_a_dropped_column_counts_as_declared_only_by_its_whole_name(run):
+    df = frame()
+    put_input(run, df.assign(age=1.0, mileage=2.0).drop(columns="split"))
+    put_parquet(run, df, keep_input=True)  # tolte age e mileage
+    report = quality()
+    report["transformations"] = [
+        {"description": "Rimossa la colonna mileage: leakage", "reason": "r", "script": "s"}
+    ]
+    put(run, "quality_report.json", report)
+    dropped = by_name(check_report_columns(run))["colonne tolte dichiarate nel rapporto"]
+    assert not dropped.ok and dropped.detail.endswith("age")  # "mileage" non dichiara "age"
