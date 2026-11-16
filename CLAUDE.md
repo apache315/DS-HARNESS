@@ -76,7 +76,7 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 
 ## Struttura
 
-`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`,
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `profile`, `orchestrator`,
 `report`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
 `benchmarks/` (`make_benchmarks`, `make_general`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/` versionato; `expected/` versionato, `data/` e `results/`

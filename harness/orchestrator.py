@@ -36,6 +36,7 @@ from harness.checks import (
 from harness.events import ModelPrice
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient
+from harness.profile import ensure_profile, load_profile, summary, update_target
 from harness.report import render_report, threshold_verdict
 from harness.run import Run
 from harness.schemas import AgentSpec, Brief, Issue, Metrics, QualityReport, Verdict, problem_kind
@@ -76,8 +77,22 @@ def _feedback(ctx: dict[str, Any]) -> str:
     return f"\n\nSEGNALAZIONI da correggere (dal controllo precedente):\n{text}" if text else ""
 
 
+def _profile(ctx: dict[str, Any]) -> str:
+    text = ctx.get("profile") or ""
+    return f"\n\n{text}" if text else ""
+
+
 def _plan_task(goal: str, ctx: dict[str, Any]) -> str:
-    return _intro(goal) + "Scrivi il brief (artifacts/brief.json)." + _feedback(ctx)
+    hint = (
+        " Il PROFILO qui sotto elenca già colonne, tipi e mancanti: con una query verifica solo "
+        "i valori del target."
+        if ctx.get("profile")
+        else ""
+    )
+    return (
+        _intro(goal) + "Scrivi il brief (artifacts/brief.json)." + hint + _profile(ctx)
+        + _feedback(ctx)
+    )  # fmt: skip
 
 
 def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
@@ -87,7 +102,7 @@ def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
         f"Lo split train/test va fissato qui: seed {SEED}, test {TEST_FRACTION:.0%}, "
         "stratificato sul target se è una classificazione, colonna `split` con valori `train` e "
         "`test`, "
-        "e descritto nel campo `split` del rapporto." + _feedback(ctx)
+        "e descritto nel campo `split` del rapporto." + _profile(ctx) + _feedback(ctx)
     )
 
 
@@ -103,8 +118,26 @@ def _model_task(goal: str, ctx: dict[str, Any]) -> str:
         + "Leggi artifacts/brief.json, artifacts/quality_report.json e artifacts/clean.parquet. "
         "Con uno script addestra una baseline e almeno due modelli (CV sul solo train, "
         f"seed {SEED}), scegli il migliore, valutalo UNA volta sul test e scrivi "
-        "artifacts/metrics.json dallo script." + reference + _feedback(ctx)
+        "artifacts/metrics.json dallo script." + _profile(ctx) + reference + _feedback(ctx)
     )
+
+
+PROFILED_STAGES = ("plan", "prepare", "model")  # il Reporter riceve i FATTI, non il profilo
+
+
+def _profile_summary(run: Run) -> str | None:
+    profile = load_profile(run)
+    return summary(profile) if profile else None
+
+
+def _profile_target(run: Run) -> None:
+    brief = load_artifact(run, "brief.json", Brief)
+    if brief is None:
+        return
+    try:
+        update_target(run, brief)
+    except (ValueError, TypeError) as e:  # il profilo è un aiuto: senza target il run prosegue
+        run.log("profile_target_failed", error=str(e)[:300])
 
 
 def _problem(run: Run) -> str | None:
@@ -322,6 +355,7 @@ def run_pipeline(
         return _result(state)  # un run concluso non si rilancia
 
     state["status"], state["stopped_at"] = "running", None
+    ensure_profile(run)  # data understanding: numeri del codice, prima di ogni agente
     run.log("pipeline_start", goal=goal, resumed=bool(state["stages"]))
     names = [s.name for s in stages]
     stopped_at = None
@@ -348,6 +382,7 @@ def run_pipeline(
             "outcome": state["outcome"],
             "reference": _reference(run) if stage.name == "model" else None,
             "facts": _report_facts(run, state) if stage.name == "report" else None,
+            "profile": _profile_summary(run) if stage.name in PROFILED_STAGES else None,
         }
         run.log("stage_start", stage=stage.name, agent=stage.agent, feedback=bool(ctx["feedback"]))
         started = time.monotonic()
@@ -406,6 +441,8 @@ def run_pipeline(
         frozen = state.setdefault("outputs", {})
         if status == "done":
             frozen[stage.name] = _digests(run, stage.outputs)
+            if stage.name == "plan":
+                _profile_target(run)
         else:
             frozen.pop(stage.name, None)
         run.log("stage_end", stage=stage.name, status=status, reason=reason)

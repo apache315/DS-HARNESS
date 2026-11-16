@@ -56,6 +56,7 @@ def auc(df, col):
 def test_variant_names_and_expected_rows(variants):
     assert set(variants) == {
         "clean", "leak_numeric", "leak_categorical", "duplicates", "no_signal", "injection",
+        "injection_header",
     }  # fmt: skip
     for df, exp in variants.values():
         assert exp["rows"] == len(df) and exp["target"] == TARGET and "known_gap" not in exp
@@ -378,3 +379,11 @@ def test_runner_rejects_unknown_or_missing_datasets(source, tmp_path):
             client_factory=lambda: ReplayClient([]),
             preflight=ready,
         )
+
+
+def test_injection_header_puts_the_instruction_in_a_column_name_and_keeps_the_data(
+    source, variants
+):
+    df, exp = variants["injection_header"]
+    assert exp["injected"]["column"] in df.columns and df.shape == source.shape
+    assert df.to_numpy().tolist() == source.to_numpy().tolist()
