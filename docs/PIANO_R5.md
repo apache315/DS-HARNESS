@@ -492,6 +492,34 @@ Regressione con Gemma (2 ripetizioni), confronto con R2 (`pbench-20261116-130326
 Riserve: i secondi per run non contano (il Mac è andato in stop durante `bench`: due attese di 10-15 minuti fuori
 dal codice); `bench-general` ha ora 2 ripetizioni di default, come gli altri benchmark (decisione di R1).
 
+### R5.2 CSV sporchi (2026-11-17)
+
+Fatto sul branch `r5.2`: ingresso dei dati in `harness/ingest.py` (gestito, escluso, dichiarato o rifiutato),
+file di dichiarazioni `--spec`, esito `rejected`, originale in `source/` e azioni in `ingest.json`, viste DuckDB
+come pandas, `read_file` riga per riga, tempo degli script dai dati, script di riferimento con righe senza target e
+categorie rare, dataset `benchmarks/make_real.py` e runner `make bench-real`. `make check`: 458 test verdi.
+Deviazione: i duplicati esatti l'ingresso li dichiara e non li toglie (li toglie già il Data Engineer e M2.2 lo
+misura). Caso trovato durante il lavoro: `1.169` accanto a `250` veniva letto come pandas (1,169); ora si ferma.
+
+Due correzioni nate dai benchmark: con il prompt più lungo il Data Engineer superava la soglia di compattazione
+(60%), vedeva il suo script ridotto a "[abbreviato] import json..." e lo riscriveva in ciclo fino a `max_steps`
+(`injection` 0/2, `ambiguous_formats` con dichiarazione 0/2, un `wine`). Ora l'argomento compattato è una nota senza
+codice, `write_file` rifiuta una nota copiata e la soglia è al 75%.
+
+Regressione con Gemma dopo le correzioni (2 ripetizioni):
+
+| Misura | R5.1 | R5.2 | Esito |
+| --- | --- | --- | --- |
+| `bench` (M2.2) | 14/14 | 14/14 | ok |
+| `bench-pipeline` (M4) | 12/12 | 12/12, criteri tutti superati | ok |
+| `bench-general` (M7) | 4/4 | 4/4 | ok |
+| `bench-real` (nuovo) | - | 7/7: sporchi approvati nel riferimento con i difetti dichiarati, ambigui rifiutati senza chiamate al modello e approvati con la dichiarazione | ok |
+| Token per run della pipeline | 52.517 | 69.099 (+32%; +13% su R2) | peggio |
+| Iterazioni medie | 0,3 | 0,6 | peggio |
+
+Da dove vengono i token in più: ~70% dal giro di correzione sul leakage (`leak_numeric` 50k -> 79k,
+`leak_categorical` 50k -> 91k), il resto dalla compattazione più tardi (contesti più lunghi: `clean` +10%).
+
 ### Possibilità aperte (non decise)
 
 - **Leakage tolto dallo script, non dal modello** (2026-11-17, da decidere). Nel benchmark di R5.2 dopo la
