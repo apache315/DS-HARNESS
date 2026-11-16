@@ -205,3 +205,26 @@ def test_a_response_without_a_message_is_a_model_error_not_a_crash(body):
     c, _, _ = client([body])
     with pytest.raises(ModelError, match="risposta del server senza messaggio"):
         complete(c)
+
+
+def test_a_call_that_never_ends_is_cut_at_the_total_deadline_and_retried():
+    import threading
+    import time
+
+    release = threading.Event()
+    calls = []
+
+    def stuck_then_ok(url, payload, headers, timeout):
+        calls.append(time.monotonic())
+        if len(calls) == 1:
+            release.wait(5)  # una risposta che arriva a gocce: il timeout del socket non scatta
+        return ok_response()
+
+    c = OpenAICompatClient(
+        "http://h/v1", timeout=0.2, transport=stuck_then_ok, sleep=lambda s: None,
+        retry=RetryPolicy(max_retries=1),
+    )  # fmt: skip
+    started = time.monotonic()
+    assert complete(c).message.text == "ciao"
+    assert time.monotonic() - started < 2 and len(calls) == 2
+    release.set()

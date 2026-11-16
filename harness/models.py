@@ -9,6 +9,7 @@ Interfaccia: `ModelClient.complete(model, system, messages, tools, max_tokens) -
 
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -184,6 +185,27 @@ def _urllib_transport(
         return json.loads(resp.read())
 
 
+def _within(seconds: float, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Esegue fn con una scadenza totale. Il timeout di urllib vale per ogni lettura dal socket:
+    una risposta che arriva a gocce lo rinnova all'infinito (visto con un provider remoto, R3)."""
+    box: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # riportata al chiamante, nel suo thread
+            box["error"] = e
+
+    worker = threading.Thread(target=target, daemon=True)  # se resta appeso non blocca l'uscita
+    worker.start()
+    worker.join(seconds)
+    if worker.is_alive():
+        raise TimeoutError(f"nessuna risposta completa entro {seconds:g} s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
 class OpenAICompatClient:
     def __init__(
         self,
@@ -243,7 +265,10 @@ class OpenAICompatClient:
 
         for attempt in range(self._retry.max_retries + 1):
             try:
-                data = self._transport(self._url, payload, self._headers, self._timeout)
+                data = _within(
+                    self._timeout,
+                    lambda: self._transport(self._url, payload, self._headers, self._timeout),
+                )
             except urllib.error.HTTPError as e:
                 if e.code != 429 and e.code < 500:
                     body = e.read().decode("utf-8", "replace")[:300]
