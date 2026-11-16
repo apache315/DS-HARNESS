@@ -94,5 +94,5 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0
 le ripetizioni non sono indipendenti; ogni modifica a un prompt va seguita da un benchmark; Evaluator spento di
 default; la chiave NVIDIA è in `.env` come `NVIDIA_API_KEY` (non caricata: `cli.py` legge solo le righe `KDD_*`), solo
-per dati pubblici. R3 in parte fatto con `nvidia/nemotron-3-ultra-550b-a55b` (stessi esiti di Gemma su M4 e M7); restano
-il benchmark del Data Engineer e l'esperimento sull'Evaluator, fermati dal limite di richieste del piano gratuito.
+per dati pubblici. R3 fatto: Gemma, Nemotron Ultra e Nemotron Super danno gli stessi esiti su M2.2, M4 e M7;
+l'Evaluator non aggiunge nulla alle verifiche del codice (sezioni 9-10 di `docs/REVISIONE_R1.md`). Resta R4.

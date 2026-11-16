@@ -205,10 +205,9 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
   2026-11-16: [REVISIONE_R1.md](REVISIONE_R1.md).
 - [x] **R2 · Regressione** dopo R1: `make bench`, `make bench-pipeline`, `make bench-general` senza peggioramenti.
   Fatta il 2026-11-16 (sezioni 6-8 di REVISIONE_R1.md).
-- [ ] **R3 · Secondo modello** (riserva di M2.2 e M8) ed Evaluator con un modello più forte via API NVIDIA, solo su
-  dati pubblici, con un tetto di spesa. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello.
-  In parte (2026-11-16, sezione 9 di REVISIONE_R1.md): Nemotron 3 Ultra supera i criteri di M4 e M7; restano il
-  benchmark del Data Engineer e l'esperimento sull'Evaluator, fermati dal limite di richieste del piano gratuito.
+- [x] **R3 · Secondo modello** (riserva di M2.2 e M8) ed Evaluator con un modello più forte via API NVIDIA, solo su
+  dati pubblici. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello. Fatta il 2026-11-16 (sezioni 9-10
+  di REVISIONE_R1.md): Nemotron Ultra e Super superano i criteri come Gemma; l'Evaluator non aggiunge nulla al codice.
 - [ ] **R4 · Dati personali:** mascheramento (es. Rizzo PII) prima di usare dati reali.
 
 Tolti il 2026-11-13: 20 ripetizioni per cella, AutoML come riferimento, confronto tra modelli come esperimento,

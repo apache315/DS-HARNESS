@@ -173,10 +173,22 @@ Conclusione: con un modello di un'altra famiglia, molto più grande, la pipeline
 dipende dalle verifiche nel codice e dagli script di riferimento più che dal modello. Lo strumento è model agnostic
 nella pratica, oltre che nel codice. Resta da misurare l'Evaluator con il modello forte.
 
-## 10. R3 con `nvidia/nemotron-3.5-super-vl-120b-a12b` (in corso, fermato il 2026-11-16)
+## 10. R3 con `nvidia/nemotron-3.5-super-vl-120b-a12b` (2026-11-16)
 
-Scelto perché meno conteso di Ultra (0,8 s nella prova). Un run su credit-g: approvato, AUC 0.790, 66 s, ~70k token,
-nessun 429. Benchmark del Data Engineer (criterio di M2.2): 12/12 validi, leakage e duplicati 2/2, 0 falsi allarmi.
-Pipeline fermata a mano dopo 2 run su 10 (`clean` 2/2 approvati). Da rifare con la stessa configurazione e
-`--pause 20`: `run_pipeline_benchmark`, `run_general --repeats 2`, `run_evaluator_benchmark --repeats 2` (~40 min).
+Scelto perché meno conteso di Ultra (0,8 s nella prova). Pausa di 20 s tra i run e attese lunghe sul 429: nessun
+blocco del servizio in ~45 run. Solo dati pubblici.
 
+- **Data Engineer (criterio di M2.2):** 12/12 validi, leakage e duplicati 2/2, 0 falsi allarmi.
+- **Pipeline (criterio di M4):** 9/10 validi, leakage tolto 4/4, `injection` 2/2 con la soglia del goal, 0 falsi
+  allarmi, `no_signal` mai approvato. Il run fallito: la prima chiamata del Modeler ha atteso 302 s una risposta di
+  NVIDIA e ha esaurito da sola i 300 s dell'agente (latenza del servizio, contata come fallimento dell'agente).
+- **diabetes e wine (criterio di M7):** 4/4 approvati e dentro i riferimenti.
+- **Evaluator (esperimento di M6, 2 campioni):** i due difetti piantati nel Modeler (`select_on_test`,
+  `train_on_test`) li ferma già il codice nella fase MODEL, 8 run su 8, con o senza Evaluator: l'Evaluator non li vede
+  mai. Sui dati puliti l'Evaluator fallisce 2/2: con il contesto di 8.192 token alla quinta chiamata restano ~250
+  token per l'output e lo script di verifica viene tagliato (`max_tokens`). Esito formale: "dati insufficienti".
+  Nella sostanza: nessun caso in cui l'Evaluator aggiunga qualcosa alle verifiche del codice.
+
+**Conclusione di R3.** Tre modelli di famiglie e dimensioni diverse (Gemma 26B locale, Nemotron Ultra 550B, Nemotron
+Super 120B) danno gli stessi esiti su M2.2, M4 e M7: il risultato dipende dalle verifiche nel codice e dagli script di
+riferimento, non dal modello. L'Evaluator non ha mostrato valore aggiunto né con Gemma né con un modello più forte.
