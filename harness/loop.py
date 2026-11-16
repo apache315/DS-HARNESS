@@ -22,7 +22,7 @@ from harness.models import (
 )
 from harness.run import Run
 from harness.schemas import DATASET_INPUT, AgentSpec
-from harness.tools import ToolRegistry
+from harness.tools import COMPACT_MARK, ToolRegistry
 
 # Tetto di output per chiamata; il budget totale (spec.max_tokens) può restringerlo.
 OUTPUT_TOKEN_CAP = 8192
@@ -32,8 +32,7 @@ OUTPUT_RETRIES = 1
 COMPACT_AT = 0.6
 KEEP_RECENT_RESULTS = 2
 COMPACT_PREVIEW_CHARS = 200
-COMPACT_ARG_CHARS = 300
-COMPACT_MARK = "[abbreviato] "
+COMPACT_ARG_CHARS = 300  # sotto questa lunghezza un argomento resta intero
 ARG_PREVIEW_CHARS = 300
 RESULT_PREVIEW_CHARS = 200
 
@@ -90,8 +89,12 @@ def compact_messages(messages: list[Message], keep_recent: int = KEEP_RECENT_RES
                         and len(v) > COMPACT_ARG_CHARS + 100
                         and not v.startswith(COMPACT_MARK)
                     ):
-                        head = v[:COMPACT_ARG_CHARS]
-                        short = f"{COMPACT_MARK}{head}... (troncato: {len(v)} caratteri)"
+                        # Senza l'inizio del testo: con l'inizio di uno script, Gemma lo credeva
+                        # troncato e lo riscriveva in ciclo, copiando anche la marca (R5.2).
+                        short = (
+                            f"{COMPACT_MARK}{len(v)} caratteri già inviati con questa chiamata, "
+                            "omessi per spazio: il file è stato scritto, non va riscritto"
+                        )
                         saved += len(v) - len(short)
                         v = short
                     args[k] = v

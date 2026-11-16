@@ -371,3 +371,15 @@ def test_every_agent_declares_a_time_limit():
         assert "\nmax_seconds:" in text.split("---")[1], path.name
         spec = load_spec(path, default_registry().names())
         assert 0 < spec.max_seconds <= 900
+
+
+def test_compacted_scripts_carry_no_code_to_copy_and_cannot_be_written_back(run):
+    from harness.loop import COMPACT_MARK, compact_messages
+    from harness.tools import default_registry
+
+    msgs = long_turns(4)
+    compact_messages(msgs, keep_recent=2)
+    old = msgs[1].tool_calls[0].args["content"]
+    assert old.startswith(COMPACT_MARK) and "x" not in old and "non va riscritto" in old
+    out = default_registry().execute("write_file", {"path": "scripts/s0.py", "content": old}, run)
+    assert out.is_error and "nota di contesto" in out.content

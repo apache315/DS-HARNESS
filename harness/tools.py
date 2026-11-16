@@ -33,6 +33,7 @@ SCRIPT_ONLY_ARTIFACTS = {"metrics.json", "clean.parquet", "quality_report.json"}
 # Scritto solo dall'harness: decide se una fase è superata.
 HARNESS_ARTIFACTS = {"checks.json"}
 QUERY_TIMEOUT_S = 20.0
+COMPACT_MARK = "[abbreviato] "  # marca del contesto compattato dal loop (loop.py)
 MAX_SCRIPT_S = 300
 ROWS_PER_EXTRA_SECOND = 500  # misurato in R5: foresta in CV ~1,5 s ogni 1.000 righe di train
 
@@ -200,6 +201,11 @@ def _write_file(run: Run, a: WriteFileArgs) -> str:
             raise ToolError(f"{target.name} è scritto solo dall'harness")
     if target.exists() and not target.is_file():
         raise ToolError(f"{a.path} esiste e non è un file regolare")
+    if a.content.startswith(COMPACT_MARK):
+        raise ToolError(
+            "il contenuto è una nota di contesto abbreviato, non un file: se lo hai già scritto ed "
+            "eseguito vai avanti con il passo successivo, altrimenti scrivi il contenuto completo"
+        )
     # Un modello piccolo che ha perso il contesto riscrive lo stesso file in ciclo: glielo si dice.
     if target.is_file() and target.read_text(encoding="utf-8", errors="replace") == a.content:
         return (
