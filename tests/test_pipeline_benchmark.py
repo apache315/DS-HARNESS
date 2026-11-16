@@ -200,7 +200,7 @@ def bench_args(tmp_path, *extra):
         "--data-dir": "data", "--expected-dir": "exp", "--runs-dir": "runs", "--out-dir": "res",
     }  # fmt: skip
     flat = [x for k, v in paths.items() for x in (k, str(tmp_path / v))]
-    return ["--repeats", "2", *flat, *extra]
+    return [*flat, *extra]  # senza --repeats: vale il default, 2
 
 
 def test_runner_end_to_end_with_a_fake_pipeline(source, tmp_path, capsys, monkeypatch):  # noqa: F811

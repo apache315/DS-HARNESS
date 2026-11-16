@@ -157,7 +157,7 @@ Il progetto è provato con Gemma; con un altro modello funziona ma i risultati v
 
 ```bash
 make check            # ruff e test (nessuna chiamata al modello)
-make bench-pipeline   # pipeline su dati con difetti piantati (Gemma, ~40 min)
+make bench-pipeline   # pipeline su dati con difetti piantati (Gemma, ~11 min)
 make bench-general    # diabetes e wine contro riferimenti fatti a mano (~6 min)
 ```
 

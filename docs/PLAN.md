@@ -183,8 +183,8 @@ motivo e alternative scartate.
 
 | Comando | Cosa misura | Durata con Gemma |
 | --- | --- | --- |
-| `make bench` | Data Engineer su 5 dataset con difetti piantati (leakage numerico e categorico, duplicati, nessun segnale, pulito) | ~10 min |
-| `make bench-pipeline` | Pipeline completa sugli stessi dataset: leakage trovato e tolto, falsi allarmi, `no_signal` mai approvato | ~30 min |
+| `make bench` | Data Engineer su 5 dataset con difetti piantati (leakage numerico e categorico, duplicati, nessun segnale, pulito) | ~3 min (2 ripetizioni) |
+| `make bench-pipeline` | Pipeline completa sugli stessi dataset: leakage trovato e tolto, falsi allarmi, `no_signal` mai approvato | ~11 min (2 ripetizioni) |
 | `make bench-general` | diabetes (regressione) e wine (tre classi) contro riferimenti fatti a mano | ~6 min |
 | `make bench-evaluator` | Difetti piantati nel Modeler, con e senza Evaluator | ~45 min |
 | `compare_batches` | Prima e dopo una modifica: token e iterazioni decidono, il tempo è indicativo | - |

@@ -59,14 +59,14 @@ uv run ruff check . && uv run ruff format --check .      # oppure: make check (l
 make doctor                               # sandbox, server, modello, contesto: tutto pronto?
 uv run jupyter nbconvert --to notebook --execute --inplace notebooks/m0_manual_pipeline.ipynb   # "Run All"
 cp .env.example .env                      # facoltativo: cambia server/modello; cli.py lo legge da sé, senza sovrascrivere l'ambiente (ignorato da git)
-# benchmark con difetti piantati (genera i dataset, poi ~30 min in locale con 5 ripetizioni):
+# benchmark con difetti piantati (genera i dataset, poi ~3 min in locale con 2 ripetizioni; --repeats 5 a richiesta):
 uv run python -m benchmarks.make_benchmarks && uv run python -m benchmarks.run_benchmark
 # Gemma locale (Unsloth Studio aperto, modello caricato con contesto 8192, API su :8888):
 make pipeline                             # pipeline completa su credit-g (~3 min): PLAN, PREPARE, MODEL, EVALUATE, REPORT
 uv run python cli.py run --data X.csv --goal "Prevedi ... Metrica ROC-AUC, soglia 0.75."
 uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
-make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~65 min, 20 run)
+make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~11 min, 8 run)
 uv run python -m benchmarks.run_pipeline_benchmark --datasets leak_numeric clean --repeats 2 --lessons benchmarks/results/bench_lessons.md   # con lezioni apprese
 uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di M5: token e iterazioni giù, tassi non peggiori
 uv run python cli.py run --data X.csv --goal "..." --no-lessons   # senza leggere né scrivere memory/lessons.md
