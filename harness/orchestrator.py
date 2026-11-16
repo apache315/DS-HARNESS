@@ -159,7 +159,10 @@ def _report_facts(run: Run, state: dict[str, Any]) -> str:
             else "il modello NON si distingue dalla baseline: nessun segnale utile",
         ]  # fmt: skip
     if quality and quality.split:
-        lines.append(f"test: {quality.split.n_test} righe, un solo split train/test")
+        lines.append(
+            f"test: {quality.split.n_test} righe, un solo split train/test; modello scelto con la "
+            "validazione incrociata sul solo train"
+        )
     lines.append(
         f"Evaluator: {'approvato' if review.approved else 'non approvato'}"
         if review else "Evaluator: non attivo, solo le verifiche automatiche"

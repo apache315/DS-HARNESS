@@ -109,3 +109,22 @@ Fatti sul branch `r1-revisione`, un commit per passo; 419 test verdi (erano 400)
   token (`clean`: secondi di modello per run 68 → 84); la sandbox nuova aggiunge ~0,5 s per script (2,7 → 3,2 s),
   circa 1,5 s per run. Il tempo resta indicativo (decisione di M5): da ricontrollare in R2 parte B a macchina scarica.
 
+## 7. Esito del passo 10 (2026-11-16)
+
+Il Reporter riceve nel task i fatti del run, in parole e calcolati dal codice (esito, modello, soglia, baseline,
+Evaluator, problemi trovati); una sola formulazione della soglia per report, CLI e Reporter, con "non conclusivo"
+quando l'intervallo la contiene (prima il report diceva "raggiunta" dove la CLI diceva "non conclusivo"). R2 parte B
+con Gemma, 2 ripetizioni:
+
+- Pipeline 8/8 validi: leakage trovato e tolto 4/4, `no_signal` mai approvato, 0 falsi allarmi; diabetes e wine 4/4
+  dentro i riferimenti.
+- Reporter: 2 step invece di 6-7, nessun retry (prima 15 su 15), ~2.400 token invece di 9-18k.
+- Token medi per run: `clean` 69,0k → 56,2k (-19%), `leak_categorical` 64,0k → 56,9k (-11%), `no_signal` 98,9k →
+  83,1k (-16%), diabetes e wine 66,5k → 55,4k (-17%). Secondi per run: `clean` 94 → 76, `no_signal` 120 → 94.
+- Narrative più corrette: prima "l'intervallo include la soglia, confermando l'efficacia"; ora "il risultato non è
+  conclusivo poiché l'intervallo include la soglia". Un fatto ("un solo split") faceva scrivere "senza
+  cross-validation" su wine: precisato che il modello è scelto in CV sul train, verificato su wine e diabetes.
+
+Rilievo 12 (colonne e brief nei task di Planner e Modeler) non fatto: il risparmio stimato (~12 s per run) non vale
+un'altra modifica ai prompt adesso.
+
