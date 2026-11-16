@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyRegressor
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import r2_score
@@ -20,20 +20,22 @@ X_tr, X_te = train.drop(columns=[target, "split"]), test.drop(columns=[target, "
 y_tr, y_te = train[target].astype(float), test[target].astype(float)
 num = X_tr.select_dtypes("number").columns.tolist()
 cat = [c for c in X_tr.columns if c not in num]
+big = len(X_tr) > 50_000   # oltre, la foresta in CV non sta nei tempi: modello a istogrammi
 
 
 def make(est):
     pre = ColumnTransformer([
         ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", StandardScaler())]), num),
         ("cat", Pipeline([("i", SimpleImputer(strategy="most_frequent")),
-                          ("o", OneHotEncoder(handle_unknown="ignore"))]), cat)])
+                          ("o", OneHotEncoder(handle_unknown="ignore", sparse_output=not big))]), cat)])
     return Pipeline([("pre", pre), ("clf", est)])
 
 
-cands = {
-    "ridge": Ridge(alpha=1.0),
-    "random_forest": RandomForestRegressor(n_estimators=300, min_samples_leaf=5, random_state=SEED),
-}
+cands = {"ridge": Ridge(alpha=1.0)}
+if big:
+    cands["hist_gradient_boosting"] = HistGradientBoostingRegressor(random_state=SEED)
+else:
+    cands["random_forest"] = RandomForestRegressor(n_estimators=300, min_samples_leaf=5, random_state=SEED)
 base = DummyRegressor()   # predice la media del train
 cv = KFold(5, shuffle=True, random_state=SEED)
 cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, scoring="r2") for n, e in {**cands, "base": base}.items()}

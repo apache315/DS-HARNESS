@@ -12,15 +12,34 @@ from pathlib import Path
 from typing import Any
 
 from harness.checks import load_artifact
+from harness.profile import load_profile
 from harness.run import Run
-from harness.schemas import Brief, Metrics, Narrative, QualityReport, TestScore, Verdict
+from harness.schemas import (
+    SUSPECT_AT,
+    Brief,
+    DataProfile,
+    Metrics,
+    Narrative,
+    QualityReport,
+    TestScore,
+    Verdict,
+    strength,
+)
 
 CSS = (
     "body{font-family:sans-serif;line-height:1.5;max-width:820px;margin:auto;padding:16px}"
     "table{border-collapse:collapse;width:100%;margin:12px 0}"
     "th,td{border:1px solid #ccc;padding:6px;text-align:left}"
     ".banner{background:#f8d7da;border:1px solid #c0392b;padding:10px;font-weight:bold}"
+    "svg{display:block;margin:8px 0}svg text{font:12px sans-serif;fill:#222}"
+    ".bar{fill:#4a78a8}.hot{fill:#c0392b}.small{font-size:13px;color:#555}"
 )
+CHART_ROWS = 15
+TABLE_ROWS = 30
+KIND_LABEL = {
+    "numeric": "numerica", "categorical": "categorica", "text": "testo", "date": "data",
+    "constant": "costante", "empty": "vuota",
+}  # fmt: skip
 
 
 def _e(text: Any) -> str:
@@ -71,6 +90,89 @@ def _data(q: QualityReport) -> str:
     return f"<h2>Dati</h2><ul>{_items(lines)}</ul>"
 
 
+def _bars(title: str, items: list[tuple[str, float, str, bool]], top: float) -> str:
+    """Grafico a barre orizzontali in SVG: (etichetta, valore, testo del valore, evidenziata)."""
+    label_w, bar_w, row_h = 220, 420, 20
+    height = row_h * len(items) + 8
+    rows = []
+    for i, (label, value, shown, hot) in enumerate(items):
+        y = 4 + i * row_h
+        w = 0 if top <= 0 else max(1.0, bar_w * value / top)
+        short = label if len(label) <= 32 else label[:31] + "…"
+        rows.append(
+            f"<text x='{label_w - 6}' y='{y + 14}' text-anchor='end'>{_e(short)}</text>"
+            f"<rect class='{'hot' if hot else 'bar'}' x='{label_w}' y='{y + 3}' width='{w:.1f}' "
+            f"height='{row_h - 6}'/>"
+            f"<text x='{label_w + w + 6:.1f}' y='{y + 14}'>{_e(shown)}</text>"
+        )
+    return (
+        f"<h3>{_e(title)}</h3><svg role='img' width='{label_w + bar_w + 90}' height='{height}' "
+        f"viewBox='0 0 {label_w + bar_w + 90} {height}'><title>{_e(title)}</title>"
+        f"{''.join(rows)}</svg>"
+    )
+
+
+def _num(x: float | None) -> str:
+    return "" if x is None else f"{x:.4g}"
+
+
+def _understanding(p: DataProfile) -> str:
+    """Data understanding: grafici e tabelle dal profilo calcolato dal codice."""
+    parts = [
+        "<h2>Comprensione dei dati</h2>",
+        f"<p>{p.rows} righe, {p.columns} colonne, {p.duplicates} duplicati esatti. Numeri "
+        "calcolati dal codice sul file di ingresso, prima del lavoro degli agenti.</p>",
+    ]
+    t = p.target
+    if t and t.counts:
+        total = sum(t.counts.values())
+        items = [(k, v, f"{v} ({v / total:.0%})", False) for k, v in t.counts.items()]
+        parts.append(_bars(f"Target {t.name}: righe per classe", items, max(t.counts.values())))
+    elif t and t.histogram:
+        items = [(f"{_num(a)} – {_num(b)}", k, str(k), False) for a, b, k in t.histogram]
+        parts.append(
+            _bars(f"Target {t.name}: distribuzione", items, max(k for *_, k in t.histogram))
+        )
+    missing = sorted((c for c in p.column_profiles if c.missing), key=lambda c: -c.missing)
+    if missing:
+        items = [
+            (c.name, c.missing, f"{c.missing} ({c.missing / p.rows:.0%})", False)
+            for c in missing[:CHART_ROWS]
+        ]
+        parts.append(_bars("Valori mancanti per colonna", items, missing[0].missing))
+    else:
+        parts.append("<p>Nessun valore mancante.</p>")
+    if t and t.association:
+        top = t.association[:10]
+        items = [
+            (a.column, strength(a.method, a.value), f"{a.value:.3f} ({a.method})",
+             a.value >= SUSPECT_AT[a.method])
+            for a in top
+        ]  # fmt: skip
+        parts.append(
+            _bars("Associazione con il target (in rosso: oltre la soglia del leakage)", items, 1.0)
+        )
+    rows = "".join(
+        f"<tr><td>{_e(c.name)}</td><td>{KIND_LABEL[c.kind]}</td><td>{c.missing}</td>"
+        f"<td>{c.distinct}</td><td>{_num(c.min)}</td><td>{_num(c.median)}</td>"
+        f"<td>{_num(c.max)}</td></tr>"
+        for c in p.column_profiles[:TABLE_ROWS]
+    )
+    more = len(p.column_profiles) - TABLE_ROWS
+    parts.append(
+        "<h3>Colonne</h3><table><tr><th>Colonna</th><th>Tipo</th><th>Mancanti</th>"
+        f"<th>Distinti</th><th>Min</th><th>Mediana</th><th>Max</th></tr>{rows}</table>"
+        + (
+            f"<p class='small'>e altre {more} colonne (tutte in profile.json)</p>"
+            if more > 0
+            else ""
+        )
+    )
+    if p.warnings:
+        parts.append(f"<h3>Avvisi sui dati</h3><ul>{_items(p.warnings)}</ul>")
+    return "".join(parts)
+
+
 def _verdict(v: Verdict) -> str:
     head = "approvato" if v.approved else "non approvato"
     lines = [f"Evaluator: {head}, fiducia {round(v.confidence * 100)}%"]
@@ -95,6 +197,7 @@ def render_report(run: Run) -> Path:
     quality = load_artifact(run, "quality_report.json", QualityReport)
     metrics = load_artifact(run, "metrics.json", Metrics)
     review = load_artifact(run, "review.json", Verdict)
+    profile = load_profile(run)
     state_path = run.root / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
 
@@ -128,6 +231,7 @@ def render_report(run: Run) -> Path:
         banner,
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
+        _understanding(profile) if profile else "",
         _data(quality) if quality else "",
         _verdict(review) if review else _checks_only(),
         f"<h2>Problemi trovati durante il lavoro</h2><ul>{_items(history)}</ul>",

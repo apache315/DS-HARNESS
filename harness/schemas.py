@@ -234,6 +234,59 @@ class Narrative(BaseModel):
     note: list[str] = []
 
 
+class ColumnProfile(BaseModel):
+    """Una colonna del dataset, misurata dal codice. Numeri soltanto: nessun valore di cella."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    duckdb_type: str
+    # text = testo con più della metà dei valori distinti: non codificabile come categoria
+    kind: Literal["numeric", "categorical", "text", "date", "constant", "empty"]
+    missing: int = Field(ge=0)
+    distinct: int = Field(ge=0)
+    min: float | None = None
+    q25: float | None = None
+    median: float | None = None
+    q75: float | None = None
+    max: float | None = None
+
+
+class Association(BaseModel):
+    """Quanto una colonna contiene il target: la stessa misura dello screening del leakage."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str
+    method: Literal["single_feature_auc", "cramers_v", "abs_spearman", "correlation_ratio"]
+    value: float = Field(ge=0, le=1)
+
+
+class TargetProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    task_type: Literal["classification", "regression"]
+    counts: dict[str, int] = {}  # classificazione: righe per classe, le più frequenti
+    histogram: list[tuple[float, float, int]] = []  # regressione: (da, a, righe)
+    association: list[Association] = []  # dalla più forte
+
+
+class DataProfile(BaseModel):
+    """Profilo dei dati, scritto dall'harness in `profile.json` nella radice del run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    file: str
+    rows: int = Field(ge=0)
+    columns: int = Field(ge=0)
+    duplicates: int = Field(ge=0)
+    column_profiles: list[ColumnProfile]
+    warnings: list[str] = []
+    target: TargetProfile | None = None
+
+
 # Nome file in artifacts/ -> modello pydantic che lo valida (None = non JSON). Le spec possono
 # dichiarare solo output e input presenti qui.
 ARTIFACTS: dict[str, type[BaseModel] | None] = {

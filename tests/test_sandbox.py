@@ -38,6 +38,17 @@ def test_pandas_is_usable_inside_the_sandbox(run):
     assert res.exit_code == 0 and res.stdout.strip() == "8"
 
 
+def test_histogram_gradient_boosting_runs_inside_the_sandbox(run):
+    code = (
+        "import numpy as np\n"
+        "from sklearn.ensemble import HistGradientBoostingClassifier\n"
+        "X = np.random.default_rng(0).normal(size=(200, 3)); y = X[:, 0] > 0\n"
+        "print(HistGradientBoostingClassifier(max_iter=5).fit(X, y).score(X, y))\n"
+    )
+    res = execute(run, code, timeout=60)
+    assert res.exit_code == 0, res.stderr  # senza OMP_NUM_THREADS=1: PermissionError dal pool
+
+
 def test_nonzero_exit_keeps_traceback(run):
     res = execute(run, "raise ValueError('rotto')")
     assert res.exit_code == 1 and "ValueError: rotto" in res.stderr

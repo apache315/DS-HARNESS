@@ -162,6 +162,7 @@ def run_python(
         "HOME": str(scratch),
         "TMPDIR": str(scratch),
         "MPLCONFIGDIR": str(scratch),
+        "OMP_NUM_THREADS": "1",  # il pool di thread di OpenMP fallisce nella sandbox (R5)
         "PYTHONHASHSEED": "0",
         "PYTHONUNBUFFERED": "1",
         "LANG": "en_US.UTF-8",

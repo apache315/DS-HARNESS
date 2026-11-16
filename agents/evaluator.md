@@ -44,7 +44,8 @@ df = pd.read_parquet("artifacts/clean.parquet")
 target, positive = brief["target"], brief["positive_class"]
 train, test = df[df["split"] == "train"], df[df["split"] == "test"]
 X_tr, X_te = train.drop(columns=[target, "split"]), test.drop(columns=[target, "split"])
-y_tr, y_te = (train[target] == positive).astype(int), (test[target] == positive).astype(int)
+y_tr = (train[target].astype(str) == str(positive)).astype(int)   # target 0/1 o testo: confronto come testo
+y_te = (test[target].astype(str) == str(positive)).astype(int)
 num = X_tr.select_dtypes("number").columns.tolist()
 cat = [c for c in X_tr.columns if c not in num]
 pre = ColumnTransformer([

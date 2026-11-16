@@ -68,7 +68,7 @@ def main(
     pipeline_runner: Callable[..., PipelineResult] = run_pipeline,
 ) -> int:
     p = argparse.ArgumentParser(prog="benchmarks.run_general")
-    p.add_argument("--repeats", type=int, default=1)
+    p.add_argument("--repeats", type=int, default=2)
     p.add_argument("--datasets", nargs="*")
     p.add_argument("--data-dir", type=Path, default=ROOT / "data" / "general")
     p.add_argument("--expected-dir", type=Path, default=ROOT / "expected_general")

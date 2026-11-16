@@ -14,8 +14,7 @@ from typing import Literal
 
 import pandas as pd
 from pydantic import ValidationError
-from scipy.stats import spearmanr
-from scipy.stats.contingency import association
+from scipy.stats import chi2_contingency, spearmanr
 from sklearn.metrics import roc_auc_score
 
 from harness.events import read_events
@@ -497,6 +496,22 @@ def _correlation_ratio(categories: pd.Series, y: pd.Series) -> float:
     return (between / total) ** 0.5 if total else 0.0
 
 
+def cramers_v(x: pd.Series, y: pd.Series) -> float:
+    """V di Cramér con la correzione di Bergsma.
+
+    Senza correzione la V cresce con il numero di categorie: 600 valori senza segnale su 2.000 righe
+    valgono 0.53 e superavano la soglia del leakage (misurato in R5).
+    """
+    table = pd.crosstab(x, y)
+    n, (r, k) = table.to_numpy().sum(), table.shape
+    if n < 2:
+        return 0.0
+    chi2 = chi2_contingency(table, correction=False).statistic
+    phi2 = max(0.0, chi2 / n - (k - 1) * (r - 1) / (n - 1))
+    d = min(k - (k - 1) ** 2 / (n - 1), r - (r - 1) ** 2 / (n - 1)) - 1
+    return float((phi2 / d) ** 0.5) if d > 0 else 0.0
+
+
 def leakage_values(
     df: pd.DataFrame, target: str, regression: bool, positive: str | None
 ) -> list[tuple[str, str, float]]:
@@ -506,9 +521,9 @@ def leakage_values(
     out = []
     for col in df.columns.drop(target):
         x = df[col]
+        if x.nunique() < 2:  # costante: nessuna informazione (e la V sarebbe NaN)
+            continue
         if pd.api.types.is_numeric_dtype(x):
-            if x.nunique() < 2:
-                continue
             x = x.fillna(x.median())
             if regression:
                 rho = spearmanr(x, y).statistic
@@ -522,8 +537,7 @@ def leakage_values(
             if regression:
                 out.append((col, "correlation_ratio", round(_correlation_ratio(x, y), 4)))
             else:
-                v = float(association(pd.crosstab(x, y), method="cramer"))
-                out.append((col, "cramers_v", round(v, 4)))
+                out.append((col, "cramers_v", round(cramers_v(x, y), 4)))
     return out
 
 

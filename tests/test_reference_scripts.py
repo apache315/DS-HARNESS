@@ -247,3 +247,65 @@ def test_reference_scripts_for_other_problems_pass_the_pipeline_checks(kind, tmp
     assert metrics.metric == brief["success_metric"] and metrics.test.value > metrics.baseline.test
     model = run_checks(run, "model")
     assert all(r.ok for r in model), [r for r in model if not r.ok]
+
+
+def test_reference_scripts_handle_numeric_target_constant_and_many_categories(tmp_path):
+    """Tre difetti misurati in R5: target 0/1, categorica costante, categorica con molti valori."""
+    rng = np.random.default_rng(7)
+    n = 400
+    x = rng.normal(size=n)
+    df = pd.DataFrame(
+        {
+            "signal": x.round(3),
+            "amount": rng.lognormal(7, 0.6, n).round(0),
+            "country": "IT",  # costante: la V di una tabella a una riga è NaN
+            "shop": rng.choice([f"s{i}" for i in range(150)], n),  # molti valori, nessun segnale
+            "default": (x + rng.normal(scale=0.8, size=n) > 0.6).astype(int),  # target 0/1
+        }
+    )
+    data = tmp_path / CSV_NAME
+    df.to_csv(data, index=False)
+    run = Run.create(data, base=tmp_path / "runs", run_id="hard")
+    brief = {
+        "question": "Chi va in default?", "task_type": "classification", "target": "default",
+        "positive_class": "1", "success_metric": "roc_auc", "threshold": 0.7,
+    }  # fmt: skip
+    (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
+
+    de = python_blocks("data_engineer")
+    profile_code = de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
+    profile_code = profile_code.replace(
+        PROFILE_LINE, 'target, positive, task = "default", "1", "classification"'
+    )
+    profile = json.loads(execute(run, "profilo.py", profile_code).splitlines()[-1])
+    QualityReport.model_validate_json((run.artifacts_dir / "quality_report.json").read_text())
+    assert profile["suspect"] == []
+    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    prepare = run_checks(run, "prepare")
+    assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
+
+    execute(run, "modello.py", reference("binary"), timeout=240)
+    metrics = Metrics.model_validate_json((run.artifacts_dir / "metrics.json").read_text())
+    assert metrics.test.value > 0.7
+    model = run_checks(run, "model")
+    assert all(r.ok for r in model), [r for r in model if not r.ok]
+
+
+def test_binary_reference_switches_to_histogram_model_on_large_data(dataset, tmp_path):
+    """Sopra 50.000 righe di train la foresta non sta nei tempi: il ramo va eseguito davvero."""
+    run = Run.create(dataset, base=tmp_path / "runs", run_id="big")
+    brief = {
+        "question": "Chi è un cattivo pagatore?", "task_type": "classification", "target": "class",
+        "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7,
+    }  # fmt: skip
+    (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
+    de = python_blocks("data_engineer")
+    execute(run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    code = reference("binary")
+    assert "len(X_tr) > 50_000" in code
+    execute(run, "modello.py", code.replace("len(X_tr) > 50_000", "len(X_tr) > 100"), timeout=240)
+    metrics = Metrics.model_validate_json((run.artifacts_dir / "metrics.json").read_text())
+    assert [m.name for m in metrics.models] == ["logistic", "hist_gradient_boosting"]
+    model = run_checks(run, "model")
+    assert all(r.ok for r in model), [r for r in model if not r.ok]

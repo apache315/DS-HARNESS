@@ -644,3 +644,15 @@ def test_a_dropped_column_counts_as_declared_only_by_its_whole_name(run):
     put(run, "quality_report.json", report)
     dropped = by_name(check_report_columns(run))["colonne tolte dichiarate nel rapporto"]
     assert not dropped.ok and dropped.detail.endswith("age")  # "mileage" non dichiara "age"
+
+
+def test_cramers_v_does_not_grow_with_the_number_of_categories():
+    from harness.checks import cramers_v
+
+    rng = np.random.default_rng(0)
+    y = pd.Series(rng.integers(0, 2, 2000)).astype(str)
+    many = pd.Series(rng.integers(0, 600, 2000)).astype(str)
+    assert cramers_v(many, y) < 0.15  # senza correzione 0.53
+    copy = y.map({"0": "a", "1": "b"})
+    assert cramers_v(copy, y) == pytest.approx(1.0, abs=0.01)
+    assert cramers_v(pd.Series(["x"] * 10), y[:10]) == 0.0

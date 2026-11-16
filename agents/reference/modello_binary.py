@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
@@ -17,23 +17,26 @@ df = pd.read_parquet("artifacts/clean.parquet")
 target, positive = brief["target"], brief["positive_class"]
 train, test = df[df["split"] == "train"], df[df["split"] == "test"]
 X_tr, X_te = train.drop(columns=[target, "split"]), test.drop(columns=[target, "split"])
-y_tr, y_te = (train[target] == positive).astype(int), (test[target] == positive).astype(int)
+y_tr = (train[target].astype(str) == str(positive)).astype(int)   # target 0/1 o testo: confronto come testo
+y_te = (test[target].astype(str) == str(positive)).astype(int)
 num = X_tr.select_dtypes("number").columns.tolist()
 cat = [c for c in X_tr.columns if c not in num]
+big = len(X_tr) > 50_000   # oltre, la foresta in CV non sta nei tempi: modello a istogrammi
 
 
 def make(est):
     pre = ColumnTransformer([
         ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", StandardScaler())]), num),
         ("cat", Pipeline([("i", SimpleImputer(strategy="most_frequent")),
-                          ("o", OneHotEncoder(handle_unknown="ignore"))]), cat)])
+                          ("o", OneHotEncoder(handle_unknown="ignore", sparse_output=not big))]), cat)])
     return Pipeline([("pre", pre), ("clf", est)])
 
 
-cands = {
-    "logistic": LogisticRegression(C=0.1, max_iter=1000),
-    "random_forest": RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED),
-}
+cands = {"logistic": LogisticRegression(C=0.1, max_iter=1000)}
+if big:
+    cands["hist_gradient_boosting"] = HistGradientBoostingClassifier(random_state=SEED)
+else:
+    cands["random_forest"] = RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED)
 base = DummyClassifier(strategy="most_frequent")
 cv = StratifiedKFold(5, shuffle=True, random_state=SEED)
 cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, scoring="roc_auc") for n, e in {**cands, "base": base}.items()}

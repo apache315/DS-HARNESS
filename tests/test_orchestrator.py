@@ -539,3 +539,13 @@ def test_a_server_that_stops_answering_is_named_as_such(run):
     assert result.status == "failed" and stopped_by_server(result)
     assert result.stages["plan"].reason.startswith("server del modello non disponibile")
     assert not stopped_by_server(go(run, Stub(fail_at="planner")))
+
+
+def test_planner_data_engineer_and_modeler_get_the_profile_and_the_reporter_does_not(run):
+    stub = Stub()
+    go(run, stub, stages=[s for s in PIPELINE if s.name != "evaluate"])
+    for agent in ("planner", "data_engineer", "modeler"):
+        assert "PROFILO dei dati" in stub.tasks[agent][0] and "8 righe" in stub.tasks[agent][0]
+    assert "PROFILO" not in stub.tasks["reporter"][0]
+    assert (run.root / "profile.json").is_file()
+    assert "Comprensione dei dati" in (run.artifacts_dir / "report.html").read_text()
