@@ -340,7 +340,9 @@ def test_load_env_reads_dotenv_without_overriding_the_shell(tmp_path, monkeypatc
     env.write_text(
         '# commento\n\nKDD_TEST_URL=http://altro:9999/v1\nKDD_TEST_JSON={"a": 1}\n'
         "KDD_TEST_QUOTED='con spazi'\nKDD_TEST_SHELL=da-file\nriga senza uguale\n"
+        "ALTRO_FORNITORE_API_KEY=non-serve-qui\n"
     )
+    monkeypatch.delenv("ALTRO_FORNITORE_API_KEY", raising=False)
     monkeypatch.setenv("KDD_TEST_SHELL", "da-shell")
     for k in ("KDD_TEST_URL", "KDD_TEST_JSON", "KDD_TEST_QUOTED"):
         monkeypatch.delenv(k, raising=False)
@@ -353,6 +355,7 @@ def test_load_env_reads_dotenv_without_overriding_the_shell(tmp_path, monkeypatc
         os.environ["KDD_TEST_JSON"] == '{"a": 1}' and os.environ["KDD_TEST_QUOTED"] == "con spazi"
     )
     assert os.environ["KDD_TEST_SHELL"] == "da-shell"  # l'ambiente vince sul file
+    assert "ALTRO_FORNITORE_API_KEY" not in os.environ  # solo le variabili KDD_*
     for k in loaded:
         monkeypatch.delenv(k)
     assert load_env(tmp_path / "manca") == []

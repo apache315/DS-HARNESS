@@ -32,6 +32,7 @@ def test_all_good_with_probe():
     assert failed(checks) == []
     assert names(checks) == {
         "sandbox": True,
+        "dati": True,
         "server": True,
         "modello": True,
         "contesto": True,
@@ -45,7 +46,7 @@ def test_unreachable_server_stops_the_checks_there():
         raise urllib.error.URLError("rifiutata")
 
     checks = check_environment("http://h/v1", MODEL, fetch=down, sandbox_ok=lambda: True)
-    assert names(checks) == {"sandbox": True, "server": False}
+    assert names(checks) == {"sandbox": True, "dati": True, "server": False}
     assert "non raggiungibile" in failed(checks)[0].detail
 
 
@@ -103,3 +104,30 @@ def test_api_key_is_sent_as_bearer_header():
     assert server_entry("http://h/v1/", MODEL, api_key="k", fetch=fetch) == {"id": MODEL}
     assert seen == {"url": "http://h/v1/models", "headers": {"Authorization": "Bearer k"}}
     assert server_entry("http://h/v1", "assente", fetch=fetch) is None
+
+
+def test_a_local_server_keeps_the_data_on_the_computer():
+    entry = {"id": MODEL, "context_length": 8192}
+    for url in ("http://127.0.0.1:8888/v1", "http://localhost:11434/v1", "http://[::1]:8000/v1"):
+        checks = check_environment(url, MODEL, fetch=fetch_of([entry]), sandbox_ok=lambda: True)
+        dati = next(c for c in checks if c.name == "dati")
+        assert dati.ok and "restano sul computer" in dati.detail, url
+
+
+def test_a_remote_server_is_announced_and_a_key_over_plain_http_is_refused():
+    entry = {"id": MODEL, "context_length": 8192}
+    checks = check_environment(
+        "https://api.esempio.com/v1", MODEL, api_key="k", fetch=fetch_of([entry]),
+        sandbox_ok=lambda: True,
+    )  # fmt: skip
+    dati = next(c for c in checks if c.name == "dati")
+    assert dati.ok and "api.esempio.com" in dati.detail and "escono dal computer" in dati.detail
+
+    def never(url, headers, timeout):
+        raise AssertionError("la chiave non deve partire")
+
+    checks = check_environment(
+        "http://api.esempio.com/v1", MODEL, api_key="k", fetch=never, sandbox_ok=lambda: True
+    )
+    assert names(checks) == {"sandbox": True, "dati": False}
+    assert "in chiaro" in format_checks(checks) and "https" in format_checks(checks)

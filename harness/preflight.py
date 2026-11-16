@@ -7,6 +7,7 @@ Interfaccia: `check_environment(...) -> list[Check]`, `failed(checks)`, `format_
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from harness.models import Message, ModelClient, ModelError
 from harness.sandbox import sandbox_available
 
 MIN_CONTEXT = 8192  # sotto questa soglia il prompt degli agenti e i risultati dei tool non entrano
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,7 @@ def failed(checks: list[Check]) -> list[Check]:
 # Cosa fare quando un controllo fallisce: è il primo ostacolo di chi usa lo strumento.
 FIX = {
     "sandbox": "serve macOS: il codice scritto dagli agenti gira solo dentro sandbox-exec",
+    "dati": "con una chiave usa un indirizzo https in KDD_BASE_URL",
     "server": "avvia il server del modello (es. apri Unsloth Studio e attiva l'API) oppure "
     "imposta KDD_BASE_URL in .env",
     "modello": "carica il modello nel server, oppure imposta KDD_MODEL in .env con il nome esatto",
@@ -72,6 +75,20 @@ def server_entry(
     return next((m for m in data.get("data", []) if m.get("id") == model), None)
 
 
+def data_destination(base_url: str, api_key: str | None) -> Check:
+    """Dove vanno righe del CSV e output degli script: un server remoto va detto prima."""
+    parts = urllib.parse.urlsplit(base_url)
+    host = parts.hostname or ""
+    if host in LOCAL_HOSTS or host.endswith(".localhost"):
+        return Check("dati", True, "server locale: i dati restano sul computer")
+    if api_key and parts.scheme != "https":
+        return Check("dati", False, f"{host}: la chiave viaggerebbe in chiaro su {parts.scheme}")
+    return Check(
+        "dati", True,
+        f"server remoto {host}: righe del CSV e output degli script escono dal computer",
+    )  # fmt: skip
+
+
 def check_environment(
     base_url: str,
     model: str,
@@ -91,6 +108,9 @@ def check_environment(
             else "sandbox-exec non disponibile: il codice generato non può girare in sicurezza",
         )
     ]
+    checks.append(data_destination(base_url, api_key))
+    if not checks[-1].ok:
+        return checks
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
         data = fetch(base_url.rstrip("/") + "/models", headers, 10.0)

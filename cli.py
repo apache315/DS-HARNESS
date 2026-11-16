@@ -38,9 +38,10 @@ DEFAULT_EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'
 
 
 def load_env(path: Path) -> list[str]:
-    """Legge KEY=VALORE da .env senza sovrascrivere l'ambiente; restituisce i nomi impostati.
+    """Legge le righe KDD_*=VALORE da .env senza sovrascrivere l'ambiente; restituisce i nomi.
 
-    Le variabili restano nel processo dell'harness: la sandbox costruisce un ambiente pulito e
+    Le altre chiavi del file (di altri strumenti o fornitori) non entrano nel processo. Le
+    variabili restano nel processo dell'harness: la sandbox costruisce un ambiente pulito e
     vieta la lettura di .env, quindi gli script degli agenti non le vedono.
     """
     if not path.is_file():
@@ -53,7 +54,7 @@ def load_env(path: Path) -> list[str]:
         key, value = (part.strip() for part in line.split("=", 1))
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
             value = value[1:-1]
-        if key and key not in os.environ:
+        if key.startswith("KDD_") and key not in os.environ:
             os.environ[key] = value
             loaded.append(key)
     return loaded
