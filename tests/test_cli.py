@@ -134,7 +134,7 @@ def fake_pipeline(monkeypatch, status="approved", stopped_at=None, history=None,
     seen = {}
 
     def fake(run, goal, client, specs, registry, prices=None, **kw):
-        seen.update(run=run, goal=goal, specs=specs, lessons=kw.get("lessons"))
+        seen.update(run=run, goal=goal, specs=specs)
         seen["stages"] = [s.name for s in kw.get("stages") or []]
         if report:
             (run.artifacts_dir / "report.html").write_text("<p>x</p>")
@@ -166,29 +166,6 @@ def test_run_command_creates_the_run_and_passes_goal_and_all_specs(tmp_path, mon
     out = capsys.readouterr().out
     assert "esito: approvato" in out and "report:" in out and "plan" in out
     assert (seen["run"].root / "run.json").is_file()
-
-
-def test_lessons_are_on_by_default_and_off_with_no_lessons(tmp_path, monkeypatch):
-    from cli import ROOT
-
-    args = ["--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path)]
-    seen = fake_pipeline(monkeypatch)
-    assert main(["run", *args], client=ReplayClient([])) == 0
-    assert seen["lessons"].path == ROOT / "memory" / "lessons.md"
-    assert main(["run", *args, "--no-lessons"], client=ReplayClient([])) == 0
-    assert seen["lessons"] is None
-
-
-def test_resume_can_also_turn_lessons_off(tmp_path, monkeypatch):
-    from harness.run import Run
-
-    run = Run.create(FIXTURES / "sample.csv", base=tmp_path, run_id="vecchio")
-    (run.root / "state.json").write_text(json.dumps({"goal": "g", "stages": {}}))
-    seen = fake_pipeline(monkeypatch)
-    assert main(["resume", "--run", str(run.root), "--no-lessons"], client=ReplayClient([])) == 0
-    assert seen["lessons"] is None
-    assert main(["resume", "--run", str(run.root)], client=ReplayClient([])) == 0
-    assert seen["lessons"] is not None
 
 
 def test_failed_pipeline_exits_1_and_tells_how_to_resume(tmp_path, monkeypatch, capsys):

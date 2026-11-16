@@ -11,8 +11,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-# Qualità sul leakage = "colonna tolta dai dati", non "trovata dal controllo": con una lezione il
-# Data Engineer la toglie prima che il controllo la veda, e il risultato è comunque corretto.
+# Qualità sul leakage = "colonna tolta dai dati", non "trovata dal controllo": il Data Engineer la
+# può togliere prima che il controllo la veda, e il risultato è comunque corretto.
 RATES = ("leakage_removed", "declared_useful", "false_alarms", "false_drops")
 
 

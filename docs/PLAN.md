@@ -40,8 +40,8 @@ contesto. Da rivalutare se l'orchestrazione superasse le 1.000 righe o servisser
 1. Un agente è configurazione, non una classe: un solo loop, ogni agente è un file (`agents/*.md`).
 2. L'orchestratore è codice deterministico, non un LLM.
 3. Gli agenti comunicano solo tramite artefatti su disco validati con pydantic. Output non conforme ferma il passo.
-4. Memoria su tre livelli: stato del run (artefatti e log), contesto di lavoro (pulito per ogni agente), lezioni
-   apprese (`memory/lessons.md`).
+4. Memoria su due livelli: stato del run (artefatti e log), contesto di lavoro (pulito per ogni agente). Le
+   lezioni apprese tra un run e l'altro sono state tolte in R1: da M6 non portavano guadagno misurabile.
 5. Gli agenti scrivono script, l'harness li esegue in sandbox. Dati di input in sola lettura.
 6. Osservabilità dal primo giorno: ogni chiamata e ogni tool finisce in `events.jsonl`.
 7. Guardrail su step, token, iterazioni e tempo per ogni agente.
@@ -73,7 +73,6 @@ harness/
   events.py               log JSONL
   preflight.py            controlli preliminari con suggerimenti "come risolvere"
   report.py               report HTML reso dal codice
-  memory.py               lezioni apprese, scritte dal codice
 agents/*.md               planner, data_engineer, modeler, evaluator, reporter
 agents/reference/         script del Modeler per tipo di problema, messi nel task
 benchmarks/               dataset con difetti piantati, dataset reali con riferimenti a mano, runner

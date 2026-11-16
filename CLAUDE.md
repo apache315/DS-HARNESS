@@ -20,8 +20,8 @@ Uso: strumento riutilizzabile per analisi tabellari, costruito capendo ogni part
 1. Un agente è configurazione, non una classe: un solo loop, ogni agente è un file (`agents/*.md`).
 2. L'orchestratore è codice deterministico, non un LLM. Le transizioni dipendono da `review.json`.
 3. Gli agenti comunicano solo tramite artefatti su disco validati con pydantic. Output non conforme ferma il passo.
-4. Memoria su tre livelli: stato del run (artefatti + log), contesto di lavoro (pulito per ogni agente),
-   lezioni apprese (`memory/lessons.md`).
+4. Memoria su due livelli: stato del run (artefatti + log), contesto di lavoro (pulito per ogni agente).
+   Le lezioni apprese tra un run e l'altro sono state tolte il 2026-11-16 (misurate senza guadagno, R1).
 5. Gli agenti scrivono script, l'harness li esegue in sandbox. Dati di input in sola lettura.
 6. Osservabilità dal primo giorno: ogni chiamata e ogni tool finisce in `events.jsonl`.
 7. Guardrail su step, token, iterazioni e tempo per ogni agente.
@@ -67,9 +67,7 @@ uv run python cli.py run --data X.csv --goal "Prevedi ... Metrica ROC-AUC, sogli
 uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
 make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~11 min, 8 run)
-uv run python -m benchmarks.run_pipeline_benchmark --datasets leak_numeric clean --repeats 2 --lessons benchmarks/results/bench_lessons.md   # con lezioni apprese
 uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di M5: token e iterazioni giù, tassi non peggiori
-uv run python cli.py run --data X.csv --goal "..." --no-lessons   # senza leggere né scrivere memory/lessons.md
 uv run python cli.py run --data X.csv --goal "..." --with-evaluator   # aggiunge l'Evaluator (spento di default)
 make bench-evaluator                      # esperimento con difetti nel Modeler, con e senza Evaluator (~45 min)
 make bench-general                        # criterio di M7: diabetes (regressione) e wine (3 classi) contro riferimenti a mano (~6 min)
@@ -79,11 +77,11 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ## Struttura
 
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `orchestrator`,
-`report`, `memory`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
+`report`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
 `benchmarks/` (`make_benchmarks`, `make_general`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/` versionato; `expected/` versionato, `data/` e `results/`
 ignorati) ·
-`memory/lessons.md` · `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
+`notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
 La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 

@@ -109,7 +109,6 @@ sul test, test coerente con la validazione, numeri del report uguali a quelli ca
 | Opzione | Effetto |
 |---|---|
 | `--with-evaluator` | aggiunge un quinto agente che rilegge il lavoro (solo per due classi; più lento, di solito non necessario: vedi `docs/decisions.md`) |
-| `--no-lessons` | non usa né aggiorna `memory/lessons.md`, le correzioni imparate dai run precedenti |
 | `--runs-dir CARTELLA` | dove salvare i run (default `runs/`) |
 
 ## Usare un altro server o modello

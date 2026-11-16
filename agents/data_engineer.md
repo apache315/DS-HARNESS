@@ -73,7 +73,10 @@ report = {"schema_version": 1, "rows_in": len(df), "rows_out": len(df),
           "duplicates_found": int(df.duplicated().sum()), "duplicates_removed": 0,
           "transformations": [], "leakage_checks": checks}
 json.dump(report, open("artifacts/quality_report.json", "w"), indent=1)
-print(json.dumps(report))
+summary = {k: report[k] for k in ("rows_in", "duplicates_found", "missing_by_column")}
+summary["columns_checked"] = len(checks)    # il rapporto completo è nel file, non nell'output
+summary["suspect"] = [c["column"] for c in checks if c["suspect"]]
+print(json.dumps(summary))
 ```
 
 3. Se lo script fallisce, leggi l'errore e correggilo. Non nascondere gli errori con `except`.

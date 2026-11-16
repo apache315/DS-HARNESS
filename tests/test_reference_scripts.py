@@ -88,6 +88,10 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
             run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
         ).splitlines()[-1]
     )
+    written = json.loads((run.artifacts_dir / "quality_report.json").read_text())
+    assert profile["columns_checked"] == len(written["leakage_checks"]) > 0
+    assert profile["suspect"] == []  # nessun leakage nel dataset sintetico
+    assert len(json.dumps(profile)) < 500  # il rapporto completo sta nel file, non nel contesto
     prep_code = de[1].replace("input/NOME.csv", f"input/{CSV_NAME}")
     prep = json.loads(execute(run, "prepara.py", prep_code).splitlines()[-1])
     report = {
@@ -104,7 +108,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
                 "script": "scripts/prepara.py",
             }
         ],
-        "leakage_checks": profile["leakage_checks"],
+        "leakage_checks": written["leakage_checks"],
         "split": prep["split"],
     }
     QualityReport.model_validate(report)
@@ -113,9 +117,6 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     prepare_results = run_checks(run, "prepare")
     assert all(r.ok for r in prepare_results), [r for r in prepare_results if not r.ok]
     assert profile["missing_by_column"] == {"amount": 15}
-    assert all(
-        not c["suspect"] for c in profile["leakage_checks"]
-    )  # nessun leakage nel dataset sintetico
 
     # Modeler
     execute(run, "modello.py", reference("binary"), timeout=240)
@@ -224,13 +225,14 @@ def test_reference_scripts_for_other_problems_pass_the_pipeline_checks(kind, tmp
         PROFILE_LINE, f'target, positive, task = "y", None, "{task}"'
     )
     profile = json.loads(execute(run, "profilo.py", profile_code).splitlines()[-1])
-    methods = {c["method"] for c in profile["leakage_checks"]}
+    checks = json.loads((run.artifacts_dir / "quality_report.json").read_text())["leakage_checks"]
+    methods = {c["method"] for c in checks}
     expected = (
         {"abs_spearman", "correlation_ratio"}
         if kind == "regression"
         else {"single_feature_auc", "cramers_v"}
     )
-    assert methods == expected and not any(c["suspect"] for c in profile["leakage_checks"])
+    assert methods == expected and profile["suspect"] == []
     prep_code = python_blocks("data_engineer")[1].replace("input/NOME.csv", f"input/{CSV_NAME}")
     execute(run, "prepara.py", prep_code)
     quality = QualityReport.model_validate_json(

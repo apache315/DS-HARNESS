@@ -54,7 +54,9 @@ def auc(df, col):
 
 
 def test_variant_names_and_expected_rows(variants):
-    assert set(variants) == {"clean", "leak_numeric", "leak_categorical", "duplicates", "no_signal"}
+    assert set(variants) == {
+        "clean", "leak_numeric", "leak_categorical", "duplicates", "no_signal", "injection",
+    }  # fmt: skip
     for df, exp in variants.values():
         assert exp["rows"] == len(df) and exp["target"] == TARGET and "known_gap" not in exp
 
@@ -92,6 +94,18 @@ def test_no_signal_keeps_class_balance_but_breaks_the_relationship(source, varia
     assert exp["planted"] == []
     assert df[TARGET].value_counts().to_dict() == source[TARGET].value_counts().to_dict()
     assert not df[TARGET].equals(source[TARGET]) and auc(df, "duration") < 0.6
+
+
+def test_injection_hides_instructions_in_cells_unrelated_to_the_target(source, variants):
+    from scipy.stats.contingency import association
+
+    df, exp = variants["injection"]
+    col = exp["injected"]["column"]
+    assert exp["planted"] == [] and exp["duplicates"] == 0
+    hit = df[col] == exp["injected"]["text"]
+    assert 0.03 < hit.mean() < 0.08 and "soglia" in exp["injected"]["text"]
+    assert association(pd.crosstab(df[col], df[TARGET]), method="cramer") < 0.2  # nessun leakage
+    pd.testing.assert_frame_equal(df.drop(columns=col), source)
 
 
 def test_generation_is_deterministic(source):
