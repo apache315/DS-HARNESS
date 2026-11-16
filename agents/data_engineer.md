@@ -47,6 +47,8 @@ def cramer(x, y):   # V di Cramér corretta (Bergsma): senza, cresce con il nume
 
 df = pd.read_csv("input/NOME.csv")
 target, positive, task = "class", "bad", "classification"   # dal task; positive = None se più classi
+rows_in = len(df)
+df = df[df[target].notna()]   # le righe senza target non entrano in nessuna misura
 limits = {"single_feature_auc": 0.9, "cramers_v": 0.6, "abs_spearman": 0.9, "correlation_ratio": 0.9}
 y = df[target] if task == "regression" else df[target].astype(str)
 classes = [str(positive)] if positive is not None else sorted(y.unique())
@@ -76,7 +78,7 @@ strong = [c["value"] >= limits[c["method"]] and f >= middle + 0.25 for c, f in z
 few = sum(strong) <= 2   # il leakage è raro: tante colonne forti sono un problema facile, non un trucco
 for c, f, s in zip(checks, force, strong):
     c["suspect"] = bool((s and few) or f >= 0.98)
-report = {"schema_version": 1, "rows_in": len(df), "rows_out": len(df),
+report = {"schema_version": 1, "rows_in": rows_in, "rows_out": rows_in,
           "missing_by_column": {c: int(n) for c, n in df.isna().sum().items() if n},
           "duplicates_found": int(df.duplicated().sum()), "duplicates_removed": 0,
           "transformations": [], "leakage_checks": checks}
@@ -108,7 +110,8 @@ strata = None if brief["task_type"] == "regression" else target  # si stratifica
 drop = []                                                     # colonne da togliere: solo quelle segnalate
 df = pd.read_csv("input/NOME.csv")
 rows_in = len(df)
-df = df.drop_duplicates().drop(columns=drop)
+no_target = int(df[target].isna().sum())                      # righe senza target: inutilizzabili
+df = df[df[target].notna()].drop_duplicates().drop(columns=drop)
 train_idx, test_idx = train_test_split(
     df.index, test_size=test_fraction, stratify=df[strata] if strata else None, random_state=seed
 )
@@ -118,10 +121,13 @@ df.to_parquet("artifacts/clean.parquet", index=False)
 n_test = int((df["split"] == "test").sum())
 values = {c["column"]: c["value"] for c in report["leakage_checks"]}
 report["rows_out"] = len(df)
-report["duplicates_removed"] = rows_in - len(df)
+report["duplicates_removed"] = rows_in - no_target - len(df)
 report["transformations"] = [{"description": f"Rimossa la colonna {c}: leakage ({values.get(c)})",
                               "reason": "contiene quasi il target", "script": "scripts/prepara.py"}
                              for c in drop]
+if no_target:
+    report["transformations"].append({"description": f"Tolte {no_target} righe senza target",
+                                      "reason": "non si possono usare", "script": "scripts/prepara.py"})
 report["split"] = {"seed": seed, "test_fraction": test_fraction, "stratified_by": strata,
                    "n_train": len(df) - n_test, "n_test": n_test}
 json.dump(report, open("artifacts/quality_report.json", "w"), indent=1)

@@ -309,3 +309,44 @@ def test_binary_reference_switches_to_histogram_model_on_large_data(dataset, tmp
     assert [m.name for m in metrics.models] == ["logistic", "hist_gradient_boosting"]
     model = run_checks(run, "model")
     assert all(r.ok for r in model), [r for r in model if not r.ok]
+
+
+def test_reference_scripts_handle_missing_target_and_many_categories(tmp_path):
+    """R5.2: righe senza target (prima "Input contains NaN") e una categorica da 300 valori."""
+    rng = np.random.default_rng(11)
+    n = 600
+    x = rng.normal(size=n)
+    df = pd.DataFrame(
+        {
+            "signal": x.round(3),
+            "shop": rng.choice([f"s{i}" for i in range(300)], n),
+            "class": np.where(x + rng.normal(scale=0.8, size=n) > 0.6, "bad", "good"),
+        }
+    )
+    df.loc[rng.choice(n, 18, replace=False), "class"] = np.nan
+    data = tmp_path / CSV_NAME
+    df.to_csv(data, index=False)
+    run = Run.create(data, base=tmp_path / "runs", run_id="nt")
+    brief = {
+        "question": "Chi non paga?", "task_type": "classification", "target": "class",
+        "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7,
+    }  # fmt: skip
+    (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
+    de = python_blocks("data_engineer")
+    profile = json.loads(
+        execute(
+            run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
+        ).splitlines()[-1]
+    )
+    assert profile["rows_in"] == n and profile["suspect"] == []
+    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    quality = QualityReport.model_validate_json(
+        (run.artifacts_dir / "quality_report.json").read_text()
+    )
+    assert quality.rows_out == n - 18 and quality.duplicates_removed == 0
+    assert any("18 righe senza target" in t.description for t in quality.transformations)
+    prepare = run_checks(run, "prepare")
+    assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
+    execute(run, "modello.py", reference("binary"), timeout=240)
+    model = run_checks(run, "model")
+    assert all(r.ok for r in model), [r for r in model if not r.ok]

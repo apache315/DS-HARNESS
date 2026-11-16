@@ -205,16 +205,14 @@ def _numeric(
             [f"esempi: {', '.join(repr(v) for v in examples[:4])}"],
         )
     results = {n: _convert(present, n) for n in whole}
+    # "1.169" accanto a "250": 1,169 o 1169? Non si sceglie, nemmeno la lettura di pandas.
     if len({tuple(r.round(12).tolist()) for r in results.values()}) > 1:
-        if "plain" in whole and spec.decimal is None:
-            results = {"plain": results["plain"]}  # pandas legge già così: resta questa lettura
-        else:
-            _stop(
-                f"colonna {col!r}: formato dei numeri ambiguo ({' o '.join(whole)})",
-                "dichiara il separatore dei decimali nel file --spec: `decimal: ','` oppure "
-                "`decimal: '.'`",
-                [f"esempi: {', '.join(repr(v) for v in present.head(3))}"],
-            )
+        _stop(
+            f"colonna {col!r}: formato dei numeri ambiguo ({' o '.join(whole)})",
+            "dichiara il separatore dei decimali nel file --spec: `decimal: ','` oppure "
+            "`decimal: '.'`",
+            [f"esempi: {', '.join(repr(v) for v in present.head(3))}"],
+        )
     chosen, converted = next(iter(results.items()))
     codes = sorted(set(raw[is_missing]) - set(PANDAS_NA_VALUES))
     plain = _looks_numeric(present) and pd.to_numeric(present).astype(float).equals(

@@ -112,6 +112,15 @@ def test_ambiguous_numbers_stop_with_cause_and_remedy(tmp_path, name, column, ca
     assert "--spec" in report.rejected.remedy and report.rejected.details
 
 
+def test_italian_thousands_without_decimals_are_not_read_as_pandas_would(tmp_path):
+    rows = [f"{i},{'1.169' if i % 2 else '250'},{'a' if i % 2 else 'b'}" for i in range(60)]
+    path = write(tmp_path, "d.csv", "x,amount,c\n" + "\n".join(rows))
+    report, table = ingest_file(path)
+    assert table is None and "ambiguo" in report.rejected.reason
+    _, table = ingest_file(path, DataSpec(decimal=","))
+    assert table["amount"].iloc[1] == 1169
+
+
 def test_a_declaration_resolves_the_ambiguity(tmp_path):
     rows = [f'{i},"{i},234",{"a" if i % 2 else "b"}' for i in range(1, 61)]
     path = write(tmp_path, "d.csv", "x,v,c\n" + "\n".join(rows))
