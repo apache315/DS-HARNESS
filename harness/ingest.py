@@ -28,6 +28,7 @@ from harness.run import Run
 from harness.schemas import Action, DataSpec, IngestReport, Rejection
 
 MAX_ROWS = 100_000  # limiti provvisori: oltre, gli script di oggi non stanno nei tempi (R5.6)
+NEAR_DUPLICATE_SHARE = 0.01  # sotto, due righe uguali per caso non sono un'entità ripetuta
 MAX_COLUMNS = 500
 DELIMITERS = (",", ";", "\t", "|")
 # Le stringhe che pandas legge già come mancanti (STR_NA_VALUES; un test controlla che coincidano).
@@ -391,7 +392,7 @@ def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action])
     ids = [a.column for a in actions if a.label == "interi tutti distinti"]
     kept = out.drop(columns=drop + ids + [c for c in declared if c in out.columns])
     near = int(kept.duplicated().sum()) - duplicates
-    if near > 0 and not spec.group_column:
+    if near > 0 and near >= NEAR_DUPLICATE_SHARE * len(out) and not spec.group_column:
         # Stessa riga con un identificativo diverso: se è la stessa entità, il test è ottimistico.
         note = (
             f"{near} righe uguali ad altre tranne colonne tolte o identificativi: se sono la "

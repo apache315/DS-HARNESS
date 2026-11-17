@@ -68,13 +68,17 @@ outline-offset:2px}
 background:color-mix(in srgb,var(--accent) 7%,var(--surface));margin-bottom:12px}
 .drop>span{display:block;font-weight:600;margin-bottom:10px}
 .drop input{width:100%;font:inherit;color:var(--muted)}
-.drop input::file-selector-button{font:inherit;font-weight:600;border:0;border-radius:8px;
-padding:9px 16px;margin-right:14px;background:var(--accent);color:var(--on-accent);cursor:pointer}
+.drop input::file-selector-button,.slot input::file-selector-button{font:inherit;font-weight:600;
+border:0;border-radius:8px;padding:9px 16px;margin-right:14px;background:var(--accent);
+color:var(--on-accent);cursor:pointer}
 details{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;
 margin:6px 0 28px}
 summary{cursor:pointer;font-weight:600}
 .more{border:0;padding:0;margin:0 0 18px;font-size:14px;color:var(--muted)}
 .more summary{font-weight:500;color:var(--accent)}.more p{margin:10px 0 0}
+.slot{border:1px solid var(--line);border-radius:12px;padding:12px 18px 4px;margin:0 0 18px}
+.slot legend{font-weight:600;padding:0 6px}.slot .hint{margin:0 0 10px}
+.slot input[type=file]{width:100%;font:inherit;color:var(--muted);margin-bottom:12px}
 summary .hint{display:inline;margin-left:8px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 22px;margin-top:20px}
 .check{display:flex;gap:10px;align-items:flex-start;margin:0 0 22px;font-weight:600}
@@ -138,19 +142,126 @@ padding:12px;font:13px/1.5 ui-monospace,Menlo,monospace}
 """
 
 
-MORE_TABLES = (  # R5.5: la spiegazione dell'unione, dove si sceglie il file
-    "<details class='more'><summary>Hai più tabelle, per esempio clienti e ordini?</summary>"
-    "<p>L'analisi vuole una riga per ciò che prevedi: se prevedi l'abbandono dei clienti, una riga "
-    "per cliente. Se hai <code>clienti.csv</code> (una riga per cliente, con il target) e "
-    "<code>ordini.csv</code> (tante righe per cliente), uniscili prima, dichiarando tu come si "
-    "collegano: per esempio che <code>ordini.id_cliente</code> punta a "
-    "<code>clienti.id_cliente</code>. Il programma controlla l'unione, riassume gli ordini di ogni "
-    "cliente (quanti, somma, media, minimo, massimo) e scrive una sola tabella da caricare qui; se "
-    "l'unione non torna si ferma e dice perché. Con le date, contano solo gli ordini precedenti al "
-    "momento della previsione.</p><p>Per ora si fa dal Terminale: "
-    "<code>uv run python cli.py join --spec unione.yaml --out tabella.csv</code>. Come scrivere "
-    "<code>unione.yaml</code> è nel README, alla sezione «Più tabelle».</p></details>"
-)
+def more_tables(token: str) -> str:
+    """R5.5: la spiegazione dell'unione, dove si sceglie il file, con il link alla pagina."""
+    return (
+        "<details class='more'><summary>Hai più tabelle, per esempio clienti e ordini?</summary>"
+        "<p>L'analisi vuole una riga per ciò che prevedi: se prevedi l'abbandono dei clienti, una "
+        "riga per cliente. Se hai <code>clienti.csv</code> (una riga per cliente, con il target) e "
+        "<code>ordini.csv</code> (tante righe per cliente), uniscili prima, dicendo tu come si "
+        "collegano: per esempio che <code>ordini.id_cliente</code> punta a "
+        "<code>clienti.id_cliente</code>. Il programma controlla l'unione, riassume gli ordini di "
+        "ogni cliente (quanti, somma, media, minimo, massimo) e prepara una sola tabella; se "
+        "l'unione non torna si ferma e dice perché. Con le date contano solo gli ordini precedenti "
+        f"al momento della previsione.</p><p><a href='/join?t={_e(token)}'>Unisci più tabelle"
+        "</a></p></details>"
+    )
+
+
+SLOT_LABEL = {"entities": "Tabella delle entità", "child1": "Tabella collegata 1",
+              "child2": "Tabella collegata 2", "child3": "Tabella collegata 3"}  # fmt: skip
+SLOT_EXAMPLE = {"entities": "clienti.csv", "child1": "ordini.csv", "child2": "resi.csv",
+                "child3": "contatti.csv"}  # fmt: skip
+SLOT_HINT = {
+    "entities": "una riga per ciò che prevedi (per esempio un cliente per riga), con il target",
+    "child1": "tante righe per entità, per esempio gli ordini di ogni cliente",
+    "child2": "facoltativa", "child3": "facoltativa",
+}  # fmt: skip
+
+
+def join_files(token: str, error: str | None = None) -> str:
+    """Unione, passo 1: le tabelle, caricate o dal percorso."""
+    slots = "".join(
+        f"<fieldset class='slot'><legend>{SLOT_LABEL[s]}</legend>"
+        f"<p class='hint'>{SLOT_HINT[s]}</p>"
+        f"<input type='file' name='{s}_file' accept='.csv,text/csv'>"
+        f"<label class='field'><span class='hint'>oppure il percorso del file</span>"
+        f"<input type='text' name='{s}_path' placeholder='/Users/…/{SLOT_EXAMPLE[s]}'>"
+        "</label></fieldset>"
+        for s in SLOT_LABEL
+    )
+    body = (
+        "<h1>Unisci più tabelle</h1><p class='lead'>L'analisi vuole una riga per ciò che prevedi. "
+        "Indica la tabella con una riga per entità e quelle collegate: al passo dopo scegli dai "
+        "menu le colonne che le collegano. Più livelli (pagamenti, ordini, clienti) si fanno "
+        "in due unioni.</p>"
+        + (f"<p class='err' role='alert'>{_e(error)}</p>" if error else "")
+        + f"<form method='post' action='/join?t={_e(token)}' enctype='multipart/form-data'>"
+        + slots
+        + "<button type='submit'>Avanti: scegli le colonne</button></form>"
+    )
+    return page("Unisci più tabelle", body, token)
+
+
+def _select(name: str, cols: list[str], chosen: str, optional: bool) -> str:
+    empty = "<option value=''>nessuna</option>" if optional else ""
+    options = "".join(f"<option value='{_e(c)}'{' selected' if c == chosen else ''}>{_e(c)}"
+                      "</option>" for c in cols)  # fmt: skip
+    return f"<select name='{name}'{'' if optional else ' required'}>{empty}{options}</select>"
+
+
+def join_columns(token: str, job: str, tables: list, chosen: dict, report: Any,
+                 error: str | None = None) -> str:  # fmt: skip
+    """Unione, passo 2: chiavi e tempi dai menu; poi il risultato e l'avvio dell'analisi."""
+    entity = tables[0][1]
+    blocks = []
+    for slot, name, cols in tables:
+        first = slot == "entities"
+        key_label = (
+            "La sua chiave (unica per riga)" if first else f"La colonna che punta a {entity}"
+        )
+        time_label = ("Il momento della previsione" if first
+                      else "Quando è avvenuta la riga")  # fmt: skip
+        time_hint = (
+            "facoltativa; con le date delle tabelle collegate contano solo le righe precedenti"
+            if first else "facoltativa; serve anche quella delle entità"
+        )  # fmt: skip
+        blocks.append(
+            f"<fieldset class='slot'><legend>{_e(SLOT_LABEL[slot])}: {_e(name)}</legend>"
+            f"<label class='field'><span>{key_label}</span>"
+            + _select(f"{slot}_key", cols, chosen.get(f"{slot}_key", ""), False)
+            + f"</label><label class='field'><span>{time_label}<span class='hint'>{time_hint}"
+            "</span></span>"
+            + _select(f"{slot}_time", cols, chosen.get(f"{slot}_time", ""), True)
+            + "</label></fieldset>"
+        )
+    result = ""
+    # Con il momento della previsione dichiarato, la pagina propone lo split nel tempo.
+    proposed = {"time_column": chosen["entities_time"]} if chosen.get("entities_time") else None
+    if report is not None:
+        rows = "".join(
+            f"<li><b>{_e(c.file.split('/')[-1])}</b><span>{c.rows} righe, {c.used} negli "
+            "aggregati" + (" (solo le precedenti al momento della previsione)" if c.time_filtered
+                           else "") + f", {c.orphans} senza entità, {len(c.columns)} colonne "
+            "aggiunte</span></li>"
+            for c in report.children
+        )  # fmt: skip
+        notes = "".join(f"<p class='warn'>{_e(n.split('/')[-1])}</p>" for n in report.notes)
+        result = (
+            "<h2>Tabella unita</h2><p class='state'><span class='pill ok'>Pronta</span>"
+            f"{report.rows} righe, una per entità di {_e(entity)}</p>"
+            f"<ul class='checks'>{rows}</ul>{notes}"
+            "<h2>Analizza la tabella unita</h2>"
+            + form(token, joined=job, joined_rows=report.rows, spec=proposed)
+        )
+    columns_form = (
+        f"<form method='post' action='/join/{_e(job)}?t={_e(token)}' "
+        "enctype='multipart/form-data'>"
+        + "".join(blocks)
+        + f"<button type='submit'>{'Unisci di nuovo' if report else 'Unisci'}</button></form>"
+    )
+    alert = f"<p class='err' role='alert'>{_e(error)}</p>" if error else ""
+    if report is not None:  # il risultato in alto; le colonne restano a portata, chiuse
+        body = ("<h1>Tabella unita</h1>" + alert + result.removeprefix("<h2>Tabella unita</h2>")
+                + "<details><summary>Cambia le colonne e unisci di nuovo</summary>"
+                + columns_form + "</details>")  # fmt: skip
+        return page("Tabella unita", body, token)
+    body = (
+        "<h1>Collega le tabelle</h1><p class='lead'>Scegli la chiave di ogni tabella. Il "
+        "programma controlla che sia unica nelle entità, che le chiavi siano dello stesso tipo e "
+        "che quasi tutte le righe collegate trovino la loro entità.</p>" + alert + columns_form
+    )
+    return page("Collega le tabelle", body, token)
 
 
 def _e(text: Any) -> str:
@@ -175,8 +286,9 @@ def page(title: str, body: str, token: str | None = None, refresh: bool = False)
 
 
 def form(token: str, goal: str = "", spec: dict | None = None, origin: str | None = None,
-         error: str | None = None) -> str:  # fmt: skip
-    """Il modulo di avvio; con `origin` rilancia lo stesso file con le dichiarazioni aperte."""
+         error: str | None = None, joined: str | None = None,
+         joined_rows: int = 0) -> str:  # fmt: skip
+    """Il modulo di avvio; con `origin` rilancia lo stesso file, con `joined` la tabella unita."""
     spec = spec or {}
 
     def field(key: str, label: str, hint: str) -> str:
@@ -187,7 +299,11 @@ def form(token: str, goal: str = "", spec: dict | None = None, origin: str | Non
                 f"<span class='hint'>{hint}</span></span>"
                 f"<input type='text' name='{key}' value='{_e(value)}'></label>")  # fmt: skip
 
-    if origin:
+    if joined:
+        note = f"Si analizza la tabella unita ({joined_rows} righe)."
+        source = (f"<input type='hidden' name='joined' value='{_e(joined)}'>"
+                  f"<p class='small'>{note}</p>")  # fmt: skip
+    elif origin:
         source = (f"<input type='hidden' name='origin' value='{_e(origin)}'>"
                   "<p class='small'>Si rilancia lo stesso file.</p>")  # fmt: skip
     else:
@@ -195,7 +311,7 @@ def form(token: str, goal: str = "", spec: dict | None = None, origin: str | Non
             "<label class='drop'><span>Il file CSV</span>"
             "<input type='file' name='csv_file' accept='.csv,text/csv'>"
             "<span class='hint'>Scegli il file o trascinalo qui, fino a 200 MB.</span></label>"
-            + MORE_TABLES
+            + more_tables(token)
             + "<label class='field'><span>Oppure il percorso del file su questo computer</span>"
             "<input type='text' name='csv_path' placeholder='/Users/…/dati.csv'></label>"
         )  # fmt: skip

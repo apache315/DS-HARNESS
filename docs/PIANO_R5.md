@@ -702,8 +702,13 @@ Fatto sul branch `r5.5`, dentro il tetto di 2 sessioni:
   ripetuti, sempre con lo stesso target, su almeno metà delle righe. Provata senza modello su tutti i dataset
   dei benchmark: scatta solo su `joined_by_hand`.
 - **Una cartella passata come `--data`** dice di unire prima con `join`.
-- **Spiegato all'utente** nel README ("Più tabelle") e nella pagina, sotto il file. Nella pagina l'unione per ora
-  si spiega e si lancia dal Terminale.
+- **Spiegato all'utente** nel README ("Più tabelle") e nella pagina, sotto il file.
+- **Unione dalla pagina** (stesso giorno, branch `r5.5-pagina`): le tabelle caricate o dal percorso (fino a tre
+  collegate), chiavi e tempi scelti da menu con le colonne vere del file, l'unione verificata di `join.py`, poi
+  l'analisi sulla tabella unita; con il tempo delle entità la pagina propone `time_column`. Provata nel browser
+  fino al report con Gemma: approvata, test 0.723, il report dice da dove viene la tabella. Nel rapporto
+  dell'unione solo i nomi dei file. Trovata provando: i quasi duplicati scattavano per 1 riga su 1.500 (due
+  clienti senza ordini identici per caso); ora servono almeno l'1% delle righe. `make check`: 561 test verdi.
 - **Test** (`tests/test_join.py`): numeri uguali a pandas cella per cella, invarianza alle righe future, ogni
   arresto. `make check`: 556 test verdi.
 

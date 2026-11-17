@@ -308,3 +308,11 @@ def test_rows_equal_but_for_an_identifier_are_declared_as_near_duplicates(clean,
     report, _ = ingest_file(tmp_path / "d.csv")
     near = next(a for a in report.actions if a.label == "quasi duplicati")
     assert near.description.startswith("12 righe") and "group_column" in near.description
+
+
+def test_one_chance_near_duplicate_in_many_rows_is_not_an_entity(tmp_path):
+    rows = ["id,a,y"] + [f"{i},{i * 1.5},{i % 2}" for i in range(500)] + ["9999,0.0,0"]
+    path = tmp_path / "d.csv"
+    path.write_text("\n".join(rows) + "\n")
+    report, _ = ingest_file(path)
+    assert not [a for a in report.actions if a.label == "quasi duplicati"]  # 1 su 501: caso

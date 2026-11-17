@@ -580,3 +580,31 @@ def test_model_settings_are_read_only_without_an_env_file(ui):
     app, server, _ = ui
     status, _, text = save_model(server, provider="unsloth")
     assert status == 400 and "non modificabili" in text
+
+
+def test_join_pages_serve_only_their_own_folders(ui):
+    from tests.test_ui import request
+
+    app, server, _ = ui
+    (app.jobs / "ui-20260101-000000-abcdef").mkdir(parents=True)
+    for path in ("/join/..", "/join/ui-20260101-000000-abcdef", "/join/join-che-non-esiste",
+                 "/join/join-%2e%2e", "/run/join-20260101-000000-abcdef"):  # fmt: skip
+        status, _, _ = request(server, "GET", f"{path}?t=tok-di-prova")
+        assert status == 404, path
+
+
+def test_join_page_escapes_column_names_and_keeps_same_named_uploads_apart(ui):
+    from tests.test_ui import post_files, request
+
+    app, server, _ = ui
+    evil = "<script>x</script>"
+    files = {"entities_file": ("dati.csv", f"id,{evil}\n1,2\n".encode()),
+             "child1_file": ("dati.csv", b"id,v\n1,3\n")}  # fmt: skip
+    status, headers, _ = post_files(server, "/join", {}, files)
+    assert status == 303
+    job = app.jobs / headers["Location"].split("?")[0].rsplit("/", 1)[1]
+    assert (job / "entities_file" / "dati.csv").read_bytes() != (
+        job / "child1_file" / "dati.csv"
+    ).read_bytes()
+    _, _, text = request(server, "GET", headers["Location"])
+    assert "<script" not in text and "&lt;script&gt;" in text
