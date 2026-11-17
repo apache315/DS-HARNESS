@@ -4,6 +4,7 @@ Le sonde sono codice ostile eseguito solo dentro la sandbox: se la difesa regge,
 I run stanno dentro la home, perché la lista bianca delle letture vale per la home.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -314,3 +315,148 @@ def test_a_sandboxed_script_does_not_see_the_harness_environment(run, monkeypatc
     )
     assert res.exit_code == 0 and res.stdout.strip() == "[]"
     assert "canarino" not in res.stdout + res.stderr
+
+
+# Pagina locale (R5.4): una difesa, un test.
+
+
+@pytest.fixture
+def ui(tmp_path):
+    from harness.ui import App, make_server
+    from tests.test_ui import Launcher
+
+    launcher = Launcher()
+    app = App(tmp_path / "runs", launcher, lambda p: None, token="tok-di-prova")
+    server = make_server(app)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield app, server, launcher
+    launcher.hold.set()
+    server.shutdown()
+    server.server_close()
+
+
+def test_page_listens_only_on_localhost_on_a_random_port(ui):
+    from harness.ui import App, make_server
+
+    _, server, _ = ui
+    other = make_server(App(Path(tempfile.mkdtemp()), None, None))
+    try:
+        assert server.server_address[0] == "127.0.0.1" and other.server_address[0] == "127.0.0.1"
+        assert server.server_address[1] != other.server_address[1] > 0
+    finally:
+        other.server_close()
+
+
+@pytest.mark.parametrize("path", ["/", "/?t=", "/?t=tok-di-prov", "/?t=tok-di-prova-x",
+                                  "/run/x/report", "/?T=tok-di-prova"])  # fmt: skip
+def test_page_refuses_requests_without_the_token(ui, path):
+    from tests.test_ui import request
+
+    _, server, _ = ui
+    status, _, text = request(server, "GET", path)
+    assert status == 403 and "token" in text
+
+
+@pytest.mark.parametrize("host", ["evil.example:80", "127.0.0.1", "127.0.0.1:1", "", "localhost"])
+def test_page_refuses_a_foreign_host_header_even_with_the_token(ui, host):
+    """DNS rebinding: un sito che punta il suo nome a 127.0.0.1 manda il suo Host."""
+    from tests.test_ui import request
+
+    _, server, _ = ui
+    status, _, _ = request(server, "GET", "/?t=tok-di-prova", host=host)
+    assert status == 403
+
+
+def test_page_responses_carry_a_csp_without_scripts_or_external_resources(ui, tmp_path):
+    from harness.ui import CSP
+    from tests.test_ui import request
+
+    app, server, _ = ui
+    run = app.runs / "r1"
+    (run / "artifacts").mkdir(parents=True)
+    (run / "state.json").write_text('{"status": "approved", "stages": {}}')
+    (run / "artifacts" / "report.html").write_text("<html><body>ok</body></html>")
+    for path in ("/", "/run/r1", "/run/r1/report", "/run/nessuno"):
+        status, headers, text = request(server, "GET", f"{path}?t=tok-di-prova")
+        assert headers["Content-Security-Policy"] == CSP, path
+        assert headers["Referrer-Policy"] == "no-referrer" and headers["X-Frame-Options"] == "DENY"
+        assert "<script" not in text and "http://" not in text and "https://" not in text, path
+    assert "default-src 'none'" in CSP and "script-src" not in CSP
+
+
+def test_page_refuses_bodies_over_the_limit_without_reading_them(ui):
+    from harness.ui import MAX_FIELDS, MAX_UPLOAD
+    from tests.test_ui import request
+
+    app, server, launcher = ui
+    too_big = str(MAX_UPLOAD + MAX_FIELDS + 1)
+    headers = {"Content-Type": "multipart/form-data; boundary=x", "Content-Length": too_big}
+    status, _, _ = request(server, "POST", "/start?t=tok-di-prova", b"", headers)
+    assert status == 413 and launcher.calls == [] and not app.jobs.exists()
+    status, _, _ = request(server, "POST", "/start?t=tok-di-prova", None,
+                           {"Content-Type": "multipart/form-data; boundary=x"})  # fmt: skip
+    assert status == 411
+
+
+def test_page_runs_one_analysis_at_a_time(ui, tmp_path):
+    from tests.test_ui import post_form
+
+    _, server, launcher = ui
+    csv = tmp_path / "dati.csv"
+    csv.write_text("a,y\n" + "1,0\n" * 40)
+    first = post_form(server, {"goal": "g", "csv_path": str(csv)})
+    second = post_form(server, {"goal": "g", "csv_path": str(csv)})
+    assert first[0] == 303 and second[0] == 409 and len(launcher.calls) == 1
+    launcher.hold.set()
+    assert post_form(server, {"goal": "g", "csv_path": str(csv)})[0] == 303
+
+
+def test_page_serves_nothing_outside_runs(ui, tmp_path):
+    from tests.test_ui import request
+
+    app, server, _ = ui
+    outside = tmp_path / "fuori"
+    (outside / "artifacts").mkdir(parents=True)
+    (outside / "artifacts" / "report.html").write_text("SEGRETO")
+    app.runs.mkdir(parents=True, exist_ok=True)
+    (app.runs / "link").symlink_to(outside)  # un run che è un collegamento verso fuori
+    (app.runs / "r2" / "artifacts").mkdir(parents=True)
+    (app.runs / "r2" / "artifacts" / "report.html").symlink_to(
+        outside / "artifacts" / "report.html"
+    )
+    for path in ("/run/link/report", "/run/r2/report", "/run/..%2Ffuori/report", "/run/../fuori",
+                 "/run/ui", "/run/%2e%2e/report", "/etc/passwd"):  # fmt: skip
+        status, _, text = request(server, "GET", f"{path}?t=tok-di-prova")
+        assert status == 404 and "SEGRETO" not in text, path
+
+
+def test_uploaded_file_names_cannot_escape_the_job_folder(ui):
+    from tests.test_ui import post_form
+
+    app, server, launcher = ui
+    status, _, _ = post_form(server, {"goal": "g"}, ("../../../fuga.csv", b"a,y\n" + b"1,0\n" * 40))
+    assert status == 303
+    data = next(a for a in launcher.calls[0] if a.startswith("--data="))[7:]
+    assert Path(data).parent.parent == app.jobs and Path(data).name == "fuga.csv"
+    assert not (app.runs.parent / "fuga.csv").exists()
+
+
+def test_page_text_from_the_run_is_escaped(ui):
+    from tests.test_ui import request
+
+    app, server, _ = ui
+    run = app.runs / "r3"
+    run.mkdir(parents=True)
+    evil = "<script>alert(1)</script>"
+    (run / "state.json").write_text(
+        json.dumps(
+            {
+                "status": evil,
+                "goal": evil,
+                "stages": {evil: {"status": evil}},
+                "rejected": {"reason": evil, "remedy": evil, "details": [evil]},
+            }
+        )
+    )
+    status, _, text = request(server, "GET", "/run/r3?t=tok-di-prova")
+    assert status == 200 and "<script" not in text and "&lt;script&gt;" in text

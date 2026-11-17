@@ -624,6 +624,37 @@ Riserve:
   una tabella che aveva 1.784 duplicati in più. Il criterio ora è a un solo lato e il riferimento toglie i duplicati
   come `prepara.py` (scelta dell'utente, in `decisions.md`).
 
+### R5.4 Interfaccia locale (2026-11-17)
+
+Fatto sul branch `r5.4`: `harness/ui.py` (B1, `http.server` della libreria standard) e il comando `cli.py ui`.
+La pagina lancia `cli.py run` come sottoprocesso e legge i file del run; la pipeline non ha logica fuori da
+`cli.py`. Si indica il CSV caricandolo (fino a 200 MB, scelta dell'utente) o scrivendone il percorso, poi
+l'obiettivo e le dichiarazioni del file `--spec`. La pagina mostra l'avanzamento per fase, il profilo dei dati
+appena è pronto e, se il run si ferma, la causa con il modulo per rilanciare lo stesso file con la
+dichiarazione; alla fine il report. `cli.py run` ha due opzioni nuove: `--run-id`, con cui la pagina sceglie il
+nome del run, e `--open`, che apre il report a fine run. Nessuna dipendenza nuova e nessun JavaScript: durante
+il run la pagina si ricarica da sola.
+
+Difese, ognuna con un test in `tests/test_security.py`:
+- solo 127.0.0.1, porta scelta dal sistema;
+- token nell'indirizzo, confrontato in tempo costante;
+- `Host` diverso da `127.0.0.1:porta` o `localhost:porta` rifiutato (DNS rebinding);
+- corpo oltre 200 MB rifiutato senza leggerlo;
+- un run alla volta;
+- nessun file servito fuori da `runs/`, nemmeno attraverso collegamenti;
+- nome del file caricato ridotto a un nome sicuro;
+- CSP `default-src 'none'` su ogni risposta, `Referrer-Policy: no-referrer`;
+- testo del run sempre con escape.
+
+`make check`: 519 test verdi; `tests/test_ui.py` fa un run completo dalla pagina con il modello finto dei test.
+Prova dal vivo con Gemma: credit-g dal percorso, approvato, con avanzamento, profilo e report visti nel browser.
+
+Due correzioni trovate provando nel browser:
+- subito dopo l'avvio la cartella del run non esiste ancora (`cli.py` controlla l'ambiente), e la pagina dava
+  404: ora risponde "in avvio" (con un test);
+- in un browser con il tema scuro pagina e report avevano testo scuro su sfondo scuro: ora fissano sfondo e
+  colori.
+
 ### Possibilità aperte (non decise)
 
 - Nessuna. Il leakage tolto dallo script, segnato qui il 2026-11-17, è stato fatto in R5.2 (sopra).

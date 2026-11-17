@@ -62,6 +62,17 @@ uv run python cli.py run --data percorso/del/tuo.csv \
   --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."
 ```
 
+Oppure dalla pagina locale, senza riga di comando:
+
+```bash
+uv run python cli.py ui
+```
+
+Si apre il browser su una pagina servita solo a questo computer: carichi il CSV (fino a 200 MB) o ne
+scrivi il percorso, scrivi l'obiettivo e, se servono, le dichiarazioni. La pagina segue il run fase per
+fase, mostra il profilo dei dati appena è pronto, la causa se l'ingresso si ferma (con il modulo per
+rilanciare con la dichiarazione mancante) e alla fine il report. Il run è lo stesso di `cli.py run`.
+
 Come scrivere l'obiettivo (`--goal`):
 
 - **nomina la colonna da prevedere** con il nome esatto che ha nel CSV;
@@ -135,6 +146,7 @@ sul test, test coerente con la validazione, numeri del report uguali a quelli ca
 | `--spec FILE.yaml` | dichiarazioni sui dati: codifica, separatori, mancanti, colonne escluse, formato delle date |
 | `--with-evaluator` | aggiunge un quinto agente che rilegge il lavoro (solo per due classi; più lento, di solito non necessario: vedi `docs/decisions.md`) |
 | `--runs-dir CARTELLA` | dove salvare i run (default `runs/`) |
+| `--open` | a fine run apre il report nel browser |
 
 ## Usare un altro server o modello
 
@@ -167,6 +179,10 @@ modello verifica i risultati (`make bench-pipeline` misura il comportamento su d
 - **Codice generato in sandbox**: gli script degli agenti non hanno rete, leggono e scrivono solo dentro
   il run, non vedono le tue variabili d'ambiente né `.env`, non possono avviare altri programmi né
   usare i servizi di sistema (appunti, apertura di URL e app).
+- **Pagina locale** (`cli.py ui`): ascolta solo su 127.0.0.1 a una porta casuale, risponde solo con il
+  token dell'indirizzo stampato all'avvio e solo se il browser la chiama con quell'indirizzo; un run alla
+  volta; serve solo file sotto `runs/`; nessuno script e nessuna risorsa esterna nelle pagine. I file
+  caricati restano in `runs/ui/`.
 - **Limiti della sandbox**: non è un container; la memoria non è limitata; nomi e dimensioni dei file
   restano visibili. Non usarla su dati o macchine in cui questo non è accettabile.
 
