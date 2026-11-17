@@ -32,12 +32,13 @@ from harness.orchestrator import (
 )
 from harness.preflight import (
     DEFAULT_BASE_URL,
+    PII_KEEP_REMOTE,
     Check,
     check_anthropic,
     check_environment,
     failed,
     format_checks,
-    is_local,
+    remote_server,
     server_entry,
 )
 from harness.report import threshold_verdict
@@ -115,17 +116,6 @@ def load_agent(name: str, registry: ToolRegistry) -> AgentSpec:
     if override := os.environ.get("KDD_MODEL"):
         spec = spec.model_copy(update={"model": override})
     return spec
-
-
-def remote_server() -> bool:
-    """Il modello configurato sta su un altro computer: i dati del run escono da questo."""
-    return anthropic_provider() or not is_local(server_settings()[0])
-
-
-PII_KEEP_REMOTE = (
-    "`pii_keep` tiene dati personali nella tabella: solo con un modello su questo computer. "
-    "Con un server remoto toglila e la colonna viene mascherata"
-)
 
 
 def run_preflight(model: str, client: ModelClient | None = None) -> list[Check]:

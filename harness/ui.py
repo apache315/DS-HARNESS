@@ -33,10 +33,17 @@ from pydantic import ValidationError
 
 from harness import ui_pages
 from harness.checks import load_artifact
+from harness.ingest import load_ingest
 from harness.join import JoinError, JoinSpec, columns, load_join_report, report_path, run_join
-from harness.preflight import DEFAULT_BASE_URL, Check, data_destination
+from harness.preflight import (
+    DEFAULT_BASE_URL,
+    PII_KEEP_REMOTE,
+    Check,
+    data_destination,
+    remote_server,
+)
 from harness.profile import load_profile
-from harness.report import threshold_verdict, understanding
+from harness.report import privacy, threshold_verdict, understanding
 from harness.run import RUN_ID, Run
 from harness.schemas import Brief, DataSpec, Metrics
 
@@ -49,7 +56,7 @@ CSP = (
     "frame-ancestors 'none'; base-uri 'none'"
 )
 TEXT_FIELDS = ("encoding", "delimiter", "decimal", "date_format", "time_column", "group_column")
-LIST_FIELDS = ("na_values", "exclude")  # separati da virgole nel modulo
+LIST_FIELDS = ("na_values", "exclude", "pii_mask", "pii_keep")  # separati da virgole nel modulo
 JOIN_SLOTS = ("entities", "child1", "child2", "child3")  # tabella delle entità e tre figlie
 JOINED_CSV = "tabella.csv"
 URL = re.compile(r"https?://[A-Za-z0-9.\[\]:-]+(/[A-Za-z0-9._~/-]*)?")
@@ -366,6 +373,15 @@ def _profile(run_dir: Path) -> str:
     return understanding(profile) if profile else ""
 
 
+def _privacy(run_dir: Path) -> str:
+    """Le colonne personali trovate all'ingresso, come nel report: mai un valore."""
+    try:
+        ingest = load_ingest(Run(run_dir))
+    except (OSError, ValueError):
+        return ""
+    return privacy(ingest) if ingest and ingest.rejected is None else ""
+
+
 def _result(run_dir: Path) -> str:
     """Il numero che decide, in una riga: lo stesso del report e di `cli.py run`."""
     run = Run(run_dir)
@@ -555,7 +571,10 @@ class Handler(BaseHTTPRequestHandler):
             raise FormError("carica un file CSV o indicane il percorso")
         if problem := self.app.check(data):
             raise FormError(problem)
-        return data, goal, spec_from(fields)
+        spec = spec_from(fields)
+        if spec and spec.pii_keep and remote_server():
+            raise FormError(PII_KEEP_REMOTE)
+        return data, goal, spec
 
     def _join_files(self, boundary: str, length: int) -> None:
         """Passo 1 dell'unione: le tabelle (caricate o dal percorso), poi i nomi delle colonne."""
@@ -651,7 +670,8 @@ class Handler(BaseHTTPRequestHandler):
             run_id=run_id, token=self.app.token, goal=request.get("goal", state.get("goal", "")),
             state=state, running=self.app.running() == run_id, has_report=has_report,
             request=request, log_tail=_log_tail(self.app.jobs / run_id),
-            profile_html="" if has_report else _profile(run_dir), run_dir=str(run_dir),
+            profile_html="" if has_report else _privacy(run_dir) + _profile(run_dir),
+            run_dir=str(run_dir),
             result=_result(run_dir) if state.get("status") in ("approved", "not_converged") else "",
         )  # fmt: skip
         self._send(HTTPStatus.OK, page)

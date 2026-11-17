@@ -262,7 +262,7 @@ PII_EVIDENCE = {"valori": "dai valori", "nome e valori": "dal nome e dai valori"
                 "nome": "dal solo nome", "utente": "dichiarata da te"}  # fmt: skip
 
 
-def _privacy(ingest: IngestReport | None) -> str:
+def privacy(ingest: IngestReport | None) -> str:
     """Le colonne personali: tipo, prova e azione, mai un valore."""
     if ingest is None:
         return ""
@@ -332,7 +332,7 @@ def render_report(run: Run) -> Path:
         _warnings(profile, quality, load_join_report(run.root / JOIN_FILE)),
         understanding(profile) if profile else "",
         _data(quality) if quality else "",
-        _privacy(load_ingest(run)),
+        privacy(load_ingest(run)),
         _verdict(review) if review else _checks_only(),
         f"<h2>Problemi trovati durante il lavoro</h2><ul>{_items(history)}</ul>",
         f"<h2>Limiti</h2><ul>{_items(failed_checks + narrative.note)}</ul>",
