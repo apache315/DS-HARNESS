@@ -4,7 +4,12 @@
   "metric": "roc_auc",
   "outcome": "approved",
   "cause": null,
-  "fix": null,
+  "fix": {
+    "time_order": true,
+    "exclude": [
+      "duration"
+    ]
+  },
   "description": "Bank Marketing (UCI, bank-additional-full): separatore ';', 'unknown' come categoria, pdays = 999 per 'mai contattato'",
   "goal": "Prevedi se il cliente sottoscrive il deposito a termine (y = yes). Metrica ROC-AUC, soglia 0.75.",
   "planted": {
@@ -17,5 +22,13 @@
     "ci_low": 0.9415,
     "ci_high": 0.9515,
     "n_test": 12357
+  },
+  "fix_reference": {
+    "model": "logistic",
+    "cv_mean": 0.5408,
+    "test": 0.6639,
+    "ci_low": 0.6527,
+    "ci_high": 0.6751,
+    "n_test": 12356
   }
 }

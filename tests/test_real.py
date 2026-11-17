@@ -46,6 +46,15 @@ def test_each_dataset_ends_as_expected_without_a_model(generated, name):
     source, data, expected = generated
     exp = expected[name]
     report, table = table_of(data / f"{name}.csv")
+    if exp.get("stopped_at") == "plan":  # classi rare: l'ingresso accetta, si ferma dopo il brief
+        from harness.profile import scarce_classes
+        from harness.schemas import Brief
+
+        positive = "si" if exp["target"] == "evento" else None
+        brief = Brief(question="?", task_type="classification", target=exp["target"],
+                      positive_class=positive, success_metric="roc_auc")  # fmt: skip
+        assert report.rejected is None and scarce_classes(data / f"{name}.csv", brief)
+        return
     if exp["outcome"] == "rejected":
         assert table is None and exp["cause"] in report.rejected.reason
         if exp["fix"]:

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from benchmarks.make_real import reference
+from benchmarks.make_real import best_reference
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data" / "public"
@@ -58,6 +58,9 @@ DATASETS = {
         "goal": "Prevedi se il cliente sottoscrive il deposito a termine (y = yes). "
         f"Metrica ROC-AUC, soglia {THRESHOLD}.",
         "planted": {"pdays": "declared"},
+        # Note UCI: righe in ordine di data (maggio 2008 - novembre 2010); `duration` si conosce
+        # solo a chiamata finita. Con la dichiarazione: split nel tempo e senza `duration`.
+        "fix": {"time_order": True, "exclude": ["duration"]},
     },
 }  # fmt: skip
 
@@ -92,23 +95,25 @@ def main() -> None:
         data = (ADULT_HEADER.encode() + raw) if name == "adult" else raw
         (DATA / f"{name}.csv").write_bytes(data)
         table = by_hand(name, raw)
-        # Tra logistica e foresta vince la CV: con decine di migliaia di righe vince la foresta e
-        # solo riferimento logistico bocciava risultati migliori (R5.2).
-        ref = max(
-            (reference(table, meta["target"], meta["positive"], m)
-             for m in ("logistic", "random_forest")),
-            key=lambda r: r["cv_mean"],
-        )  # fmt: skip
+        ref = best_reference(table, meta["target"], meta["positive"])
+        fix = meta.get("fix")
         expected = {
             "dataset": name, "target": meta["target"], "metric": "roc_auc", "outcome": "approved",
-            "cause": None, "fix": None, "description": meta["description"],
+            "cause": None, "fix": fix, "description": meta["description"],
             "goal": meta["goal"], "planted": meta["planted"], "reference": ref,
         }  # fmt: skip
+        if fix:
+            kept = table.drop(columns=fix.get("exclude", []))
+            expected["fix_reference"] = best_reference(
+                kept, meta["target"], meta["positive"], time=True
+            )
         (EXPECTED / f"{name}.json").write_text(
             json.dumps(expected, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
-        print(f"{name}: riferimento {ref['model']} (CV {ref['cv_mean']}) test {ref['test']} "
-              f"[{ref['ci_low']}, {ref['ci_high']}]")  # fmt: skip
+        for key in ("reference", "fix_reference"):
+            if r := expected.get(key):
+                print(f"{name} {key}: {r['model']} (CV {r['cv_mean']}) test {r['test']} "
+                      f"[{r['ci_low']}, {r['ci_high']}]")  # fmt: skip
 
 
 if __name__ == "__main__":

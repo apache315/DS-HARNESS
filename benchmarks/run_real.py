@@ -4,9 +4,11 @@ Uso: uv run python -m benchmarks.make_real && uv run python -m benchmarks.run_re
 (dati pubblici reali: make_public, poi --data-dir benchmarks/data/public --expected-dir
 benchmarks/expected_public). Per ogni dataset delle attese:
 - atteso `approved`: la pipeline sul file così com'è va approvata, con il test dentro l'intervallo
-  del riferimento fatto a mano e ogni difetto piantato dichiarato dall'ingresso;
-- atteso `rejected`: il file così com'è si ferma all'ingresso con la causa attesa e nessuna chiamata
-  al modello; con la dichiarazione dell'atteso (`fix`) va approvato come sopra.
+  del riferimento fatto a mano (se c'è), ogni difetto piantato dichiarato dall'ingresso e
+  l'avvertenza attesa nel report (`warning`);
+- atteso `rejected`: il file così com'è si ferma con la causa attesa, all'ingresso senza chiamate al
+  modello o dopo il brief (`stopped_at: plan`, classi rare);
+- con una dichiarazione (`fix`) lo stesso file va approvato, dentro `fix_reference` se c'è.
 """
 
 import argparse
@@ -57,21 +59,34 @@ class RealRecord:
 def judge(run: Run, result: PipelineResult, exp: dict, phase: str) -> tuple[bool, str]:
     """Il run supera il criterio? Con il motivo in parole."""
     if phase == "as_is" and exp["outcome"] == "rejected":
-        reason = (load_state(run) or {}).get("rejected", {}).get("reason", "")
+        rejected = (load_state(run) or {}).get("rejected", {})
+        reason = rejected.get("reason", "")
         ok = result.status == "rejected" and exp["cause"] in reason
-        return ok, reason or f"atteso un rifiuto, esito {result.status}"
+        ok &= result.stopped_at == exp.get("stopped_at", "ingest")
+        shown = "; ".join([reason, *rejected.get("details", [])])
+        return ok, shown or f"atteso un rifiuto, esito {result.status}"
     if result.status != "approved":
         return False, f"esito {result.status}"
     path = run.artifacts_dir / "metrics.json"
     metrics = Metrics.model_validate_json(path.read_text(encoding="utf-8"))
-    ref = exp["reference"]
-    if not ref["ci_low"] <= metrics.test.value <= ref["ci_high"]:
+    ref = exp.get("fix_reference") or exp["reference"] if phase == "with_fix" else exp["reference"]
+    if ref and not ref["ci_low"] <= metrics.test.value <= ref["ci_high"]:
         return False, f"test {metrics.test.value:.3f} fuori da [{ref['ci_low']}, {ref['ci_high']}]"
     ingest = load_ingest(run)
-    actions = {a.column: a.outcome for a in (ingest.actions if ingest else []) if a.column}
-    missed = [c for c, o in exp["planted"].items() if actions.get(c) != o]
+    actions = ingest.actions if ingest else []
+    by_column = {a.column: a.outcome for a in actions if a.column}
+    missed = [c for c, o in exp["planted"].items() if by_column.get(c) != o]
     if missed:
         return False, f"difetti non dichiarati dall'ingresso: {', '.join(missed)}"
+    for label, count in (exp.get("labels") or {}).items():
+        found = next((a.description for a in actions if a.label == label), "")
+        number = int(found.split()[0]) if found[:1].isdigit() else 0
+        if abs(number - count) > 0.1 * count:
+            return False, f"'{label}' dichiarati {number}, attesi {count} (±10%)"
+    page = run.artifacts_dir / "report.html"
+    warning = exp.get("warning") if phase == "as_is" else None
+    if warning and warning not in (page.read_text(encoding="utf-8") if page.is_file() else ""):
+        return False, f"avvertenza mancante nel report: {warning}"
     leaks = [h for h in result.history for i in h["issues"] if i["category"] == "leakage"]
     if leaks:
         return False, "leakage segnalato dove non c'è"
@@ -120,11 +135,11 @@ def main(
     for name in names:
         exp = expected[name]
         if exp["outcome"] == "rejected":
-            plan.append((name, "as_is", 0, None))  # deterministico: un run basta
-            if exp["fix"]:
-                plan += [(name, "with_fix", i, DataSpec(**exp["fix"])) for i in range(args.repeats)]
+            plan.append((name, "as_is", 0, None))  # un rifiuto è deterministico: un run basta
         else:
             plan += [(name, "as_is", i, None) for i in range(args.repeats)]
+        if exp["fix"]:  # la stessa tabella con la dichiarazione di chi conosce i dati
+            plan += [(name, "with_fix", i, DataSpec(**exp["fix"])) for i in range(args.repeats)]
     for name, phase, i, data_spec in plan:
         exp = expected[name]
         run = Run.create(args.data_dir / f"{name}.csv", base=args.runs_dir,
@@ -167,15 +182,20 @@ def main(
     all_ok = True
     for name in names:
         runs = [r for r in records if r.dataset == name]
-        rejected_calls = sum(
+        rejected_calls = sum(  # all'ingresso nessun agente; dopo il brief solo il Planner
             r.model_calls for r in runs if r.phase == "as_is" and r.status == "rejected"
-        )
+        ) * (expected[name].get("stopped_at", "ingest") == "ingest")
         ok = bool(runs) and all(r.passed for r in runs) and rejected_calls == 0
         all_ok &= ok
         exp = expected[name]
-        what = (f"rifiutato ({exp['cause']})" + (" e poi approvato con la dichiarazione"
-                                                 if exp["fix"] else "")
-                if exp["outcome"] == "rejected" else "approvato nel riferimento")  # fmt: skip
+        what = (
+            f"rifiutato ({exp['cause']})"
+            if exp["outcome"] == "rejected"
+            else "approvato"
+            + (" con le avvertenze" if exp.get("warning") else "")
+            + (" nel riferimento" if exp["reference"] else "")
+        )
+        what += " e poi approvato con la dichiarazione" if exp["fix"] else ""  # fmt: skip
         print(f"  [{'ok' if ok else 'NO'}] {name}: {what} "
               f"({sum(r.passed for r in runs)}/{len(runs)} run)")  # fmt: skip
     if aborted:

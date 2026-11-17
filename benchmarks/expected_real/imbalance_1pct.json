@@ -1,0 +1,19 @@
+{
+  "dataset": "imbalance_1pct",
+  "target": "evento",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {},
+  "description": "make_classification, 20.000 righe con l'1% di positivi: 60 nel test",
+  "goal": "Prevedi se avviene l'evento (evento = si). Metrica ROC-AUC, soglia 0.7.",
+  "reference": {
+    "model": "random_forest",
+    "cv_mean": 0.9521,
+    "test": 0.9774,
+    "ci_low": 0.9591,
+    "ci_high": 0.9903,
+    "n_test": 6000
+  }
+}

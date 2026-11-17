@@ -1,0 +1,15 @@
+{
+  "dataset": "near_duplicates",
+  "target": "class",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {},
+  "description": "credit-g più 200 righe ripetute con un numero di pratica diverso",
+  "labels": {
+    "quasi duplicati": 200
+  },
+  "reference": null,
+  "warning": "righe uguali tranne un identificativo"
+}

@@ -14,11 +14,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.datasets import load_wine, make_classification
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
+from sklearn.model_selection import (
+    StratifiedKFold,
+    TimeSeriesSplit,
+    cross_val_score,
+    train_test_split,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -123,6 +129,111 @@ def ragged_rows(df: pd.DataFrame, rng: np.random.Generator) -> Variant:
     return ("\n".join(lines) + "\n").encode(), df, expected
 
 
+# --- R5.3: classi rare, tempo, quasi duplicati -------------------------------------------------
+
+EVENT_GOAL = "Prevedi se avviene l'evento (evento = si). Metrica ROC-AUC, soglia 0.7."
+TOO_FEW = "troppo pochi casi"
+
+
+def _events(n: int, rng: np.random.Generator, seed: int) -> pd.DataFrame:
+    X, y = make_classification(
+        n_samples=n, n_features=12, n_informative=8, n_redundant=2, weights=[0.99], flip_y=0,
+        class_sep=1.0, random_state=seed,
+    )  # fmt: skip
+    df = pd.DataFrame(X.round(4), columns=[f"f{i}" for i in range(1, 13)])
+    df["evento"] = np.where(y == 1, "si", "no")
+    return df
+
+
+def imbalance_1pct(df: pd.DataFrame, rng: np.random.Generator) -> Variant:
+    out = _events(20_000, rng, SEED)
+    extra = {
+        "description": "make_classification, 20.000 righe con l'1% di positivi: 60 nel test",
+        "target": "evento", "goal": EVENT_GOAL,
+        "reference": best_reference(out, "evento", "si"),
+    }  # fmt: skip
+    return _csv(out).encode(), out, extra
+
+
+def imbalance_tiny(df: pd.DataFrame, rng: np.random.Generator) -> Variant:
+    out = _events(2_000, rng, SEED + 1)  # 20 positivi esatti: troppo pochi per stimare
+    extra = {
+        "description": "make_classification, 2.000 righe con 20 positivi",
+        "target": "evento", "goal": EVENT_GOAL, "cause": TOO_FEW, "stopped_at": "plan",
+    }  # fmt: skip
+    return _csv(out).encode(), out, extra
+
+
+def rare_class(df: pd.DataFrame, rng: np.random.Generator) -> Variant:
+    wine = load_wine(as_frame=True).frame
+    wine["cultivar"] = "classe_" + wine.pop("target").astype(str)
+    extra_rows = wine.sample(2, random_state=SEED).assign(cultivar="classe_3")
+    out = pd.concat([wine, extra_rows], ignore_index=True).round(3)
+    extra = {
+        "description": "wine con una quarta classe di 2 righe",
+        "target": "cultivar", "metric": "f1_macro", "cause": TOO_FEW, "stopped_at": "plan",
+        "goal": "Prevedi la cultivar del vino (cultivar), a più classi. Metrica F1 macro, soglia "
+        "0.8.",
+    }  # fmt: skip
+    return _csv(out).encode(), out, extra
+
+
+def _timed(rng: np.random.Generator, post: bool) -> pd.DataFrame:
+    n = 6_000
+    day = rng.integers(0, 365, n)
+    burst = (rng.random(53) < 0.25)[day // 7]  # settimane a ondate: più eventi
+    x1, x2, x3 = rng.normal(size=(3, n))
+    canale = rng.choice(["web", "filiale", "telefono"], n)
+    logit = -1.2 + x1 + 0.5 * x2 * (1 + day / 365) + 1.5 * burst + 0.3 * (canale == "web")
+    y = rng.random(n) < 1 / (1 + np.exp(-logit))
+    out = pd.DataFrame({
+        "data": (pd.Timestamp("2023-01-01") + pd.to_timedelta(day, "D")).strftime("%Y-%m-%d"),
+        "x1": x1.round(3), "x2": x2.round(3), "x3": x3.round(3), "canale": canale,
+    })  # fmt: skip
+    if post:  # nota solo a evento avvenuto: chi la usa prevede il passato
+        out["esito_chiamata"] = (y + rng.normal(scale=1.2, size=n)).round(3)
+    out["evento"] = np.where(y, "si", "no")
+    return out
+
+
+DATE_WARNING = "Split casuale su dati con una data"
+
+
+def time_bursts(df: pd.DataFrame, rng: np.random.Generator) -> Variant:
+    out = _timed(rng, post=False)
+    extra = {
+        "description": "6.000 righe con una data ed eventi a ondate settimanali",
+        "target": "evento", "goal": EVENT_GOAL, "warning": DATE_WARNING,
+        "fix": {"time_column": "data"}, "reference": None,
+        "fix_reference": best_reference(out, "evento", "si", time="data"),
+    }  # fmt: skip
+    return _csv(out).encode(), out, extra
+
+
+def post_event(df: pd.DataFrame, rng: np.random.Generator) -> Variant:
+    out = _timed(rng, post=True)
+    fix_truth = out.drop(columns="esito_chiamata")
+    extra = {
+        "description": "come time_bursts, più una colonna nota solo dopo l'evento",
+        "target": "evento", "goal": EVENT_GOAL, "warning": DATE_WARNING,
+        "fix": {"time_column": "data", "exclude": ["esito_chiamata"]}, "reference": None,
+        "fix_reference": best_reference(fix_truth, "evento", "si", time="data"),
+    }  # fmt: skip
+    return _csv(out).encode(), out, extra
+
+
+def near_duplicates(df: pd.DataFrame, rng: np.random.Generator) -> Variant:
+    again = df.iloc[rng.choice(len(df), 200, replace=False)]
+    out = pd.concat([df, again], ignore_index=True).sample(frac=1, random_state=SEED)
+    out.insert(0, "pratica", rng.permutation(len(out)) + 10_000)  # stessa riga, numero diverso
+    extra = {
+        "description": "credit-g più 200 righe ripetute con un numero di pratica diverso",
+        "labels": {"quasi duplicati": 200}, "reference": None,
+        "warning": "righe uguali tranne un identificativo",
+    }  # fmt: skip
+    return _csv(out).encode(), out, extra
+
+
 VARIANTS: dict[str, Callable[[pd.DataFrame, np.random.Generator], Variant]] = {
     "dirty_format_semicolon": semicolon,
     "dirty_format_bom": bom,
@@ -131,17 +242,37 @@ VARIANTS: dict[str, Callable[[pd.DataFrame, np.random.Generator], Variant]] = {
     "ambiguous_formats": ambiguous_formats,
     "nearly_numeric": nearly_numeric,
     "ragged_rows": ragged_rows,
+    "imbalance_1pct": imbalance_1pct,
+    "imbalance_tiny": imbalance_tiny,
+    "rare_class": rare_class,
+    "time_bursts": time_bursts,
+    "post_event": post_event,
+    "near_duplicates": near_duplicates,
 }
 
 
 def reference(
-    df: pd.DataFrame, target: str = TARGET, positive: str = "bad", model: str = "logistic"
+    df: pd.DataFrame,
+    target: str = TARGET,
+    positive: str = "bad",
+    model: str = "logistic",
+    time: str | bool | None = None,
 ) -> dict:
-    """Pipeline manuale sulla tabella pulita: split fisso, modello con one-hot, IC bootstrap."""
+    """Pipeline manuale sulla tabella pulita: split fisso, modello con one-hot, IC bootstrap.
+
+    `time`: colonna del tempo, o True per le righe già in ordine; il test sono le più recenti e la
+    CV va in avanti nel tempo, come negli script dell'harness.
+    """
+    if isinstance(time, str):
+        df = df.sort_values(time, kind="stable").drop(columns=time)
     X, y = df.drop(columns=target), (df[target].astype(str) == positive).astype(int)
-    X_tr, X_te, y_tr, y_te = train_test_split(
-        X, y, test_size=TEST_FRACTION, random_state=SEED, stratify=y
-    )
+    if time:
+        n_test = round(len(df) * TEST_FRACTION)
+        X_tr, X_te, y_tr, y_te = X[:-n_test], X[-n_test:], y[:-n_test], y[-n_test:]
+    else:
+        X_tr, X_te, y_tr, y_te = train_test_split(
+            X, y, test_size=TEST_FRACTION, random_state=SEED, stratify=y
+        )
     num = X.select_dtypes("number").columns.tolist()
     cat = [c for c in X.columns if c not in num]
     pre = ColumnTransformer([
@@ -155,7 +286,7 @@ def reference(
         else RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED)
     )  # fmt: skip
     pipe = Pipeline([("pre", pre), ("clf", clf)])
-    cv = StratifiedKFold(5, shuffle=True, random_state=SEED)
+    cv = TimeSeriesSplit(5) if time else StratifiedKFold(5, shuffle=True, random_state=SEED)
     cvs = cross_val_score(pipe, X_tr, y_tr, cv=cv, scoring="roc_auc")
     p = pipe.fit(X_tr, y_tr).predict_proba(X_te)[:, 1]
     rng, yt, boots = np.random.default_rng(SEED), y_te.to_numpy(), []
@@ -171,6 +302,12 @@ def reference(
     }  # fmt: skip
 
 
+def best_reference(df: pd.DataFrame, target: str, positive: str, time=None) -> dict:
+    """Come farebbe una persona attenta: tra logistica e random forest vince la CV (R5.2)."""
+    refs = [reference(df, target, positive, m, time) for m in ("logistic", "random_forest")]
+    return max(refs, key=lambda r: r["cv_mean"])
+
+
 def write_real(source: pd.DataFrame, data_dir: Path, expected_dir: Path) -> list[str]:
     data_dir.mkdir(parents=True, exist_ok=True)
     expected_dir.mkdir(parents=True, exist_ok=True)
@@ -181,8 +318,10 @@ def write_real(source: pd.DataFrame, data_dir: Path, expected_dir: Path) -> list
             "dataset": name, "target": TARGET, "metric": "roc_auc",
             "outcome": "rejected" if "cause" in extra else "approved",
             "cause": None, "fix": None, "planted": {}, **extra,
-            "reference": reference(truth) if "cause" not in extra or "fix" in extra else None,
         }  # fmt: skip
+        if "reference" not in extra:
+            needed = "cause" not in extra or "fix" in extra
+            expected["reference"] = reference(truth) if needed else None
         (expected_dir / f"{name}.json").write_text(
             json.dumps(expected, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )

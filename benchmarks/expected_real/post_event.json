@@ -1,0 +1,26 @@
+{
+  "dataset": "post_event",
+  "target": "evento",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": {
+    "time_column": "data",
+    "exclude": [
+      "esito_chiamata"
+    ]
+  },
+  "planted": {},
+  "description": "come time_bursts, più una colonna nota solo dopo l'evento",
+  "goal": "Prevedi se avviene l'evento (evento = si). Metrica ROC-AUC, soglia 0.7.",
+  "warning": "Split casuale su dati con una data",
+  "reference": null,
+  "fix_reference": {
+    "model": "logistic",
+    "cv_mean": 0.7564,
+    "test": 0.7859,
+    "ci_low": 0.766,
+    "ci_high": 0.8056,
+    "n_test": 1800
+  }
+}

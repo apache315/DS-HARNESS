@@ -389,12 +389,15 @@ def check_metrics(run: Run) -> list[CheckResult]:
     )
     gap = metrics.test.value - best.cv_mean
     low = metrics.test.ci_low if metrics.test.ci_low is not None else metrics.test.value
+    # Nel tempo CV e test misurano periodi diversi: lo scarto non prova un test usato per scegliere.
+    timed = declared_split(run)[0] == "time"
     out.append(
         CheckResult(
             "test coerente con la CV",
-            "blocker",
+            "minor" if timed else "blocker",
             not (gap > MAX_TEST_OVER_CV and low > best.cv_mean),
-            f"test {metrics.test.value:.3f} (IC da {low:.3f}) contro CV {best.cv_mean:.3f}",
+            f"test {metrics.test.value:.3f} (IC da {low:.3f}) contro CV {best.cv_mean:.3f}"
+            + (" (split nel tempo: periodi diversi)" if timed else ""),
             f,
         )
     )
