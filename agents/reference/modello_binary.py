@@ -6,8 +6,8 @@ from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, TimeSeriesSplit, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -16,7 +16,10 @@ brief = json.load(open("artifacts/brief.json"))
 df = pd.read_parquet("artifacts/clean.parquet")
 target, positive = brief["target"], brief["positive_class"]
 train, test = df[df["split"] == "train"], df[df["split"] == "test"]
-X_tr, X_te = train.drop(columns=[target, "split"]), test.drop(columns=[target, "split"])
+split = json.load(open("artifacts/quality_report.json"))["split"]
+kind, col = split.get("kind", "random"), split.get("column")
+not_features = [target, "split"] + ([col] if col else [])         # tempo o gruppo: mai una feature
+X_tr, X_te = train.drop(columns=not_features), test.drop(columns=not_features)
 y_tr = (train[target].astype(str) == str(positive)).astype(int)   # target 0/1 o testo: confronto come testo
 y_te = (test[target].astype(str) == str(positive)).astype(int)
 num = X_tr.select_dtypes("number").columns.tolist()
@@ -40,8 +43,9 @@ if big:
 else:
     cands["random_forest"] = RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED)
 base = DummyClassifier(strategy="most_frequent")
-cv = StratifiedKFold(5, shuffle=True, random_state=SEED)
-cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, scoring="roc_auc") for n, e in {**cands, "base": base}.items()}
+cv = {"time": TimeSeriesSplit(5), "group": StratifiedGroupKFold(5, shuffle=True, random_state=SEED)}.get(kind, StratifiedKFold(5, shuffle=True, random_state=SEED))  # la CV segue lo split
+groups = train[col] if kind == "group" else None
+cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, groups=groups, scoring="roc_auc") for n, e in {**cands, "base": base}.items()}
 best = max(cands, key=lambda n: cvr[n].mean())
 p_best = make(cands[best]).fit(X_tr, y_tr).predict_proba(X_te)[:, 1]    # unica valutazione sul test
 test_value = float(roc_auc_score(y_te, p_best))
@@ -66,6 +70,8 @@ metrics = {
     "best_model": best,
     "test": {"model": best, "value": test_value, "ci_low": float(lo), "ci_high": float(hi)},
     "test_evaluations": 1,  # solo il modello scelto è valutato sul test (la baseline è un riferimento)
+    "secondary": {"average_precision": float(average_precision_score(y_te, p_best)),  # per chi decide
+                  "prevalence": float(y_te.mean())},
 }
 json.dump(metrics, open("artifacts/metrics.json", "w"), indent=2)
 print(json.dumps(metrics))

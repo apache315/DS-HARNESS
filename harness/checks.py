@@ -22,6 +22,7 @@ from harness.run import Run
 from harness.schemas import (
     METRIC_FOR,
     Brief,
+    IngestReport,
     Issue,
     Metrics,
     Narrative,
@@ -33,7 +34,7 @@ from harness.schemas import (
 
 Severity = Literal["blocker", "major", "minor"]
 TEST_FRACTION_RANGE = (0.1, 0.5)
-MAX_TARGET_RATE_GAP = 0.1  # differenza ammessa tra train e test nella quota della classe positiva
+MAX_STRATA_GAP = 1.0  # casi di una classe nel test: al più uno lontano da righe × quota del test
 MAX_UNIQUE_SHARE = (
     0.5  # una categorica quasi tutta di valori distinti è un identificatore, non un segnale
 )
@@ -270,26 +271,75 @@ def check_split(run: Run) -> list[CheckResult]:
             )
         )
     if brief is not None and brief.target and brief.target in data.columns:
-        if problem_kind(brief) != "regression":  # la regressione non si stratifica
-            column = data[brief.target].astype(str)
-            train_share = column[df["split"] == "train"].value_counts(normalize=True)
-            test_share = column[df["split"] == "test"].value_counts(normalize=True)
-            gaps = train_share.subtract(test_share, fill_value=0).abs()
-            worst = str(gaps.idxmax())
-            out.append(
-                CheckResult(
-                    "split stratificato sul target",
-                    "major",
-                    float(gaps.max()) <= MAX_TARGET_RATE_GAP,
-                    f"classe {worst}: train {train_share.get(worst, 0):.3f}, "
-                    f"test {test_share.get(worst, 0):.3f}",
-                    f,
-                )
-            )
+        out += _split_kind_checks(run, df, report, brief)
     elif brief is not None and brief.target:
         out.append(
             CheckResult(
                 "target presente in clean.parquet", "blocker", False, f"manca `{brief.target}`", f
+            )
+        )
+    return out
+
+
+def declared_split(run: Run) -> tuple[str, str | None]:
+    """Lo split dichiarato dall'utente nel file --spec (ingest.json): tipo e colonna."""
+    path = run.root / "ingest.json"
+    if not path.is_file():
+        return "random", None
+    spec = IngestReport.model_validate_json(path.read_text(encoding="utf-8")).spec
+    return spec.split_kind(), spec.time_column or spec.group_column
+
+
+def _split_kind_checks(
+    run: Run, df: pd.DataFrame, report: QualityReport | None, brief: Brief
+) -> list[CheckResult]:
+    """Lo split è quello dichiarato: tempo in avanti, gruppi separati, classi contate."""
+    f = "clean.parquet"
+    split = report.split if report is not None else None
+    kind, column = (split.kind, split.column) if split else ("random", None)
+    want = declared_split(run)
+    out = [
+        CheckResult(
+            "split come dichiarato",
+            "blocker",
+            (kind, column) == want,
+            f"dichiarato {want[0]} ({want[1] or 'ordine del file'}), fatto {kind} "
+            f"({column or 'ordine del file'})",
+            "quality_report.json",
+        )
+    ]
+    is_test = df["split"] == "test"
+    if column is not None and column not in df.columns:
+        return out + [CheckResult(f"colonna {column} presente", "blocker", False, "manca", f)]
+    if kind == "time":
+        if column is None:  # righe in ordine di tempo: il test sono le ultime
+            ok = bool(is_test.iloc[len(df) - int(is_test.sum()) :].all())
+            detail = "il test sono le ultime righe" if ok else "il test non sono le ultime righe"
+        else:
+            t = df[column]
+            last_train, first_test = t[~is_test].max(), t[is_test].min()
+            ok = bool(last_train <= first_test)
+            detail = f"train fino a {last_train}, test da {first_test}"
+        out.append(CheckResult("test dopo il train nel tempo", "blocker", ok, detail, f))
+    elif kind == "group":
+        shared = set(df.loc[~is_test, column]) & set(df.loc[is_test, column])
+        detail = f"{len(shared)} gruppi in entrambi" if shared else "ok"
+        out.append(CheckResult("nessun gruppo sia in train sia in test", "blocker", not shared,
+                               detail, f, category="leakage"))  # fmt: skip
+    elif problem_kind(brief) != "regression":  # la regressione non si stratifica
+        y = df[brief.target].astype(str)
+        share = is_test.mean()
+        expected = y.value_counts() * share
+        got = y[is_test].value_counts().reindex(expected.index, fill_value=0)
+        gap = (got - expected).abs()
+        worst = str(gap.idxmax())
+        out.append(
+            CheckResult(
+                "split stratificato sul target",
+                "major",
+                float(gap.max()) <= MAX_STRATA_GAP,
+                f"classe {worst}: {int(got[worst])} casi nel test, attesi {expected[worst]:.1f}",
+                f,
             )
         )
     return out
@@ -555,7 +605,9 @@ def check_leakage_screen(run: Run) -> list[CheckResult]:
     df = pd.read_parquet(path)
     if "split" not in df.columns or brief.target not in df.columns:
         return []
-    train = df[df["split"] == "train"].drop(columns="split")
+    column = declared_split(run)[1]  # tempo o gruppo: non è una feature, non si controlla
+    train = df[df["split"] == "train"].drop(columns=["split", *([column] if column else [])],
+                                            errors="ignore")  # fmt: skip
     regression = brief.task_type == "regression"
     if train[brief.target].nunique() < 2:
         return []

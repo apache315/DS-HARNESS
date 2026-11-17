@@ -15,12 +15,12 @@ from pydantic import ValidationError
 
 from harness.checks import load_artifact
 from harness.events import load_prices, summarize
-from harness.ingest import load_ingest
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import (
     PIPELINE,
     PipelineResult,
+    load_state,
     pipeline_stages,
     resume_goal,
     resume_stages,
@@ -29,7 +29,7 @@ from harness.orchestrator import (
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
 from harness.report import threshold_verdict
 from harness.run import Run
-from harness.schemas import AgentSpec, Brief, DataSpec, Metrics, load_spec
+from harness.schemas import AgentSpec, Brief, DataSpec, Metrics, Rejection, load_spec
 from harness.tools import ToolRegistry, default_registry
 
 ROOT = Path(__file__).parent
@@ -153,14 +153,17 @@ def summarize_result(run: Run, result: PipelineResult) -> str:
     metrics = load_artifact(run, "metrics.json", Metrics)
     lines = ["", "Risultato"]
     if result.status == "rejected":
-        ingest = load_ingest(run)
-        stop = ingest.rejected if ingest else None
-        lines.append(
-            f"  esito: dati non accettati, nessun agente avviato ({stop.reason if stop else ''})"
-        )
+        raw = (load_state(run) or {}).get("rejected")
+        stop = Rejection.model_validate(raw) if raw else None
+        where = (
+            "dati non adatti all'obiettivo, fermato dopo il brief" if result.stopped_at == "plan"
+            else "dati non accettati, nessun agente avviato"
+        )  # fmt: skip
+        lines.append(f"  esito: {where} ({stop.reason if stop else ''})")
         lines += [f"  {d}" for d in (stop.details if stop else [])]
         if stop:
-            lines.append(f"  cosa fare: {stop.remedy}; poi rilancia `run` con --spec")
+            again = "" if result.stopped_at == "plan" else "; poi rilancia `run` con --spec"
+            lines.append(f"  cosa fare: {stop.remedy}{again}")
         lines.append(f"  file del run: {run.root}")
         return "\n".join(lines)
     if result.status == "approved":

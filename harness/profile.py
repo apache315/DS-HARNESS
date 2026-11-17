@@ -30,6 +30,8 @@ PROFILE_FILE = "profile.json"
 SUMMARY_CHARS = 1500
 COLUMNS_PER_QUERY = 50  # su 500 colonne una sola query supera 1 GB di memoria (misurato in R5)
 MAX_CLASSES_SHOWN = 20
+# Il piano chiede 30 casi per classe; 34 perché con il 30% di test restino almeno 10 casi nel test.
+MIN_CLASS_CASES = 34
 INTEGER_TYPES = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT")
 NUMERIC_TYPES = (*INTEGER_TYPES, *("U" + t for t in INTEGER_TYPES), "FLOAT", "DOUBLE", "DECIMAL")
 DATE_TYPES = ("DATE", "TIME", "TIMESTAMP")
@@ -189,6 +191,22 @@ def ensure_profile(run: Run) -> DataProfile | None:
     write_profile(run, profile)
     run.log("profile_written", rows=profile.rows, columns=profile.columns)
     return profile
+
+
+def scarce_classes(csv: Path, brief: Brief) -> dict[str, int]:
+    """Classi con meno di MIN_CLASS_CASES righe; nel binario la positiva contro tutte le altre."""
+    if brief.task_type != "classification" or not brief.target:
+        return {}
+    df = pd.read_csv(csv, usecols=lambda c: c == brief.target)
+    if brief.target not in df.columns:
+        return {}
+    y = df[brief.target].dropna().astype(str)
+    if brief.positive_class is not None:
+        positive = str(brief.positive_class)
+        counts = {positive: int((y == positive).sum()), "le altre": int((y != positive).sum())}
+    else:
+        counts = {str(k): int(v) for k, v in y.value_counts().items()}
+    return {k: n for k, n in counts.items() if n < MIN_CLASS_CASES}
 
 
 def update_target(run: Run, brief: Brief) -> None:

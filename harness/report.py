@@ -73,19 +73,59 @@ def _results(m: Metrics, threshold: float | None) -> str:
         f"<li>Baseline ({_e(m.baseline.name)}): CV {m.baseline.cv_mean:.3f}, "
         f"test {m.baseline.test:.3f}</li>"
         f"<li>Modello scelto ({_e(m.best_model)}): test {t.value:.3f}{interval}; "
-        f"{verdict}</li></ul>"
+        f"{verdict}</li>{_secondary(m)}</ul>"
         f"<table><tr><th>Modello</th><th>CV sul train</th></tr>{rows}</table>"
     )
+
+
+SECONDARY_LABEL = {"average_precision": "average precision", "prevalence": "prevalenza nel test"}
+
+
+def _secondary(m: Metrics) -> str:
+    if not m.secondary:
+        return ""
+    shown = ", ".join(f"{SECONDARY_LABEL.get(k, k)} {v:.3f}" for k, v in m.secondary.items())
+    return f"<li>Numeri secondari (non decidono l'esito): {_e(shown)}</li>"
+
+
+def _split_text(q: QualityReport) -> str:
+    s = q.split
+    how = {
+        "random": f"casuale, seed {s.seed}, stratificato su {s.stratified_by}",
+        "time": f"nel tempo ({s.column or 'ordine delle righe'}): test sulle righe più recenti",
+        "group": f"per gruppo ({s.column}): ogni gruppo tutto nel train o tutto nel test",
+    }[s.kind]
+    return f"split: {s.n_train} train e {s.n_test} test ({how})"
+
+
+def _warnings(p: DataProfile | None, q: QualityReport | None) -> str:
+    """Ciò che il codice non può decidere: lo dice, con la domanda da porsi."""
+    actions = p.ingest if p else []
+    kind = q.split.kind if q and q.split else "random"
+    out = []
+    dates = [a.column for a in actions if a.label == "data" and a.column]
+    if dates and kind == "random":
+        out.append(
+            f"Split casuale su dati con una data ({', '.join(dates)}): il risultato può essere "
+            "ottimistico. Se conta l'ordine nel tempo, dichiara `time_column` nel file --spec."
+        )
+    if any(a.label == "quasi duplicati" for a in actions) and kind != "group":
+        out.append(
+            "Ci sono righe uguali tranne un identificativo: se sono la stessa entità il test è "
+            "ottimistico. Dichiara `group_column` nel file --spec."
+        )
+    if out and p and p.target and p.target.association:
+        top = ", ".join(a.column for a in p.target.association[:5])
+        out.append(f"Colonne più legate al target: {top}. Era nota ciascuna al momento della "
+                   "decisione? Se no, mettila in `exclude`.")  # fmt: skip
+    return f"<h2>Avvertenze</h2><ul>{_items(out)}</ul>" if out else ""
 
 
 def _data(q: QualityReport) -> str:
     lines = [f"righe: {q.rows_in} in ingresso, {q.rows_out} dopo la preparazione"]
     lines.append(f"duplicati trovati: {q.duplicates_found}, rimossi: {q.duplicates_removed}")
     if q.split:
-        lines.append(
-            f"split: {q.split.n_train} train e {q.split.n_test} test "
-            f"(seed {q.split.seed}, stratificato su {q.split.stratified_by})"
-        )
+        lines.append(_split_text(q))
     lines += [f"trasformazione: {t.description}" for t in q.transformations]
     return f"<h2>Dati</h2><ul>{_items(lines)}</ul>"
 
@@ -238,6 +278,7 @@ def render_report(run: Run) -> Path:
         banner,
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
+        _warnings(profile, quality),
         _understanding(profile) if profile else "",
         _data(quality) if quality else "",
         _verdict(review) if review else _checks_only(),

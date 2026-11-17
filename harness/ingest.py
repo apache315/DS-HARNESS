@@ -282,9 +282,10 @@ def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action])
             f"{raw.shape[1]} colonne: questa versione ne gestisce al più {MAX_COLUMNS}",
             "togli le colonne che non servono o mettile in `exclude` nel file --spec",
         )
-    unknown = [c for c in spec.exclude if c not in raw.columns]
+    declared = [c for c in (spec.time_column, spec.group_column) if c]
+    unknown = [c for c in [*spec.exclude, *declared] if c not in raw.columns]
     if unknown:
-        _stop(f"colonne in `exclude` che non esistono: {', '.join(unknown)}",
+        _stop(f"colonne dichiarate che non esistono: {', '.join(unknown)}",
               "correggi i nomi nel file --spec (contano maiuscole e spazi)")  # fmt: skip
     if delimiter != ",":
         shown = "tab" if delimiter == "\t" else repr(delimiter)
@@ -310,6 +311,16 @@ def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action])
                 Action(column=col, outcome="handled", label="spazi",
                        description=f"{padded} valori con spazi all'inizio o alla fine: tolti")
             )  # fmt: skip
+        if col == spec.time_column:
+            out[col] = _time_column(col, values, spec, actions)
+            continue
+        if col == spec.group_column:
+            actions.append(
+                Action(column=col, outcome="declared", label="gruppo",
+                       description=f"{values.nunique()} gruppi dichiarati: le righe dello stesso "
+                       "gruppo stanno tutte nel train o tutte nel test; non è una feature")
+            )  # fmt: skip
+            continue
         if col in spec.exclude:
             drop.append(col)
             actions.append(
@@ -377,7 +388,46 @@ def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action])
             Action(column=None, outcome="declared", label="duplicati",
                    description=f"{duplicates} righe duplicate esatte (le toglie la preparazione)")
         )  # fmt: skip
+    ids = [a.column for a in actions if a.label == "interi tutti distinti"]
+    kept = out.drop(columns=drop + ids + [c for c in declared if c in out.columns])
+    near = int(kept.duplicated().sum()) - duplicates
+    if near > 0 and not spec.group_column:
+        # Stessa riga con un identificativo diverso: se è la stessa entità, il test è ottimistico.
+        note = (
+            f"{near} righe uguali ad altre tranne colonne tolte o identificativi: se sono la "
+            "stessa entità dichiara `group_column`, altrimenti il test è ottimistico"
+        )
+        actions.append(
+            Action(column=None, outcome="declared", label="quasi duplicati", description=note)
+        )
     return out.drop(columns=drop)
+
+
+def _time_column(col: str, values: pd.Series, spec: DataSpec, actions: list[Action]) -> pd.Series:
+    """La colonna del tempo dichiarata: numeri come sono, date in forma ISO; nessun vuoto."""
+    empty = int(values.isin(PANDAS_NA_VALUES).sum())
+    if empty:
+        _stop(
+            f"colonna del tempo '{col}': {empty} righe senza valore",
+            "togli quelle righe dal file, oppure dichiara un'altra colonna del tempo",
+        )
+    label = "colonna del tempo"
+    if _looks_numeric(values):
+        note = "numeri usati come ordine nel tempo; non è una feature"
+        actions.append(Action(column=col, outcome="handled", label=label, description=note))
+        return values
+    fmt, ambiguous = _date_format(values, spec)
+    if not fmt:
+        what = f"più formati possibili ({', '.join(ambiguous)})" if ambiguous else "non leggibili"
+        _stop(
+            f"colonna del tempo '{col}': date {what}",
+            "dichiara il formato in `date_format` (es. %d/%m/%Y) nel file --spec",
+        )
+    dates = pd.to_datetime(values, format=fmt)
+    iso = "%Y-%m-%d" if (dates == dates.dt.normalize()).all() else "%Y-%m-%d %H:%M:%S"
+    note = f"date nel formato {fmt} riscritte come {iso}; non è una feature"
+    actions.append(Action(column=col, outcome="handled", label=label, description=note))
+    return dates.dt.strftime(iso)
 
 
 def _looks_numeric(present: pd.Series) -> bool:

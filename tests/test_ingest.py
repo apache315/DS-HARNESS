@@ -271,3 +271,40 @@ def test_a_clean_file_in_a_run_keeps_its_hash(tmp_path, clean):
     report = ingest_run(run)
     assert report.canonical_sha256 == report.source_sha256
     assert (run.input_dir / "dati.csv").read_bytes() == path.read_bytes()
+
+
+def test_declared_time_and_group_columns_are_kept_and_never_features(tmp_path):
+    n = 80
+    days = [f"{(i % 28) + 1:02d}/{(i // 28) % 12 + 1:02d}/2024" for i in range(n)]
+    df = pd.DataFrame({"quando": days, "cliente": [f"c{i % 20}" for i in range(n)],
+                       "x": range(n), "y": ["a", "b"] * (n // 2)})  # fmt: skip
+    path = tmp_path / "d.csv"
+    df.to_csv(path, index=False)
+    report, table = ingest_file(path, DataSpec(time_column="quando", date_format="%d/%m/%Y"))
+    assert table["quando"].iloc[0] == "2024-01-01" and "quando" in table.columns
+    assert ("quando", "handled", "colonna del tempo") in labels(report)
+    report, table = ingest_file(path, DataSpec(group_column="cliente"))
+    assert ("cliente", "declared", "gruppo") in labels(report) and "cliente" in table.columns
+    report, _ = ingest_file(path, DataSpec(time_column="Quando"))
+    assert "Quando" in report.rejected.reason
+
+
+def test_an_ambiguous_or_incomplete_time_column_stops(tmp_path):
+    days = [f"{i % 12 + 1:02d}/{(i + 3) % 12 + 1:02d}/2024" for i in range(60)]
+    path = write(tmp_path, "d.csv", "t,x\n" + "\n".join(f"{d},{i}" for i, d in enumerate(days)))
+    report, _ = ingest_file(path, DataSpec(time_column="t"))
+    assert "date_format" in report.rejected.remedy
+    path = write(
+        tmp_path, "e.csv", "t,x\n" + "\n".join(f"{'' if i == 3 else i},{i}" for i in range(60))
+    )
+    report, _ = ingest_file(path, DataSpec(time_column="t"))
+    assert "1 righe senza valore" in report.rejected.reason
+
+
+def test_rows_equal_but_for_an_identifier_are_declared_as_near_duplicates(clean, tmp_path):
+    df = pd.concat([clean, clean.iloc[:12]], ignore_index=True)
+    df.insert(0, "pratica", range(5000, 5000 + len(df)))
+    df.to_csv(tmp_path / "d.csv", index=False)
+    report, _ = ingest_file(tmp_path / "d.csv")
+    near = next(a for a in report.actions if a.label == "quasi duplicati")
+    assert near.description.startswith("12 righe") and "group_column" in near.description

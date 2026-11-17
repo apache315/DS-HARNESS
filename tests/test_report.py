@@ -123,3 +123,35 @@ def test_with_a_verdict_of_the_evaluator_the_checks_only_note_is_absent(run):
     (run.root / "state.json").write_text(json.dumps({"history": []}))
     page = render_report(run).read_text()
     assert "Solo le verifiche automatiche" not in page and "Evaluator: approvato" in page
+
+
+def test_warnings_ask_what_the_code_cannot_decide():
+    from harness.report import _secondary, _warnings
+    from harness.schemas import Action, Association, DataProfile, QualityReport, TargetProfile
+
+    date = Action(column="giorno", outcome="excluded", label="data", description="date")
+    near = Action(column=None, outcome="declared", label="quasi duplicati", description="12 righe")
+    target = TargetProfile(
+        name="y", task_type="classification",
+        association=[Association(column=c, method="cramers_v", value=0.5) for c in "abcdef"],
+    )  # fmt: skip
+    profile = DataProfile(file="d.csv", rows=10, columns=3, duplicates=0, column_profiles=[],
+                          ingest=[date, near], target=target)  # fmt: skip
+    split = {"seed": 42, "test_fraction": 0.3, "stratified_by": "y", "n_train": 7, "n_test": 3}
+    quality = QualityReport(rows_in=10, rows_out=10, missing_by_column={}, duplicates_found=0,
+                            duplicates_removed=0, transformations=[], leakage_checks=[],
+                            split=split)  # fmt: skip
+    text = _warnings(profile, quality)
+    assert "Split casuale su dati con una data (giorno)" in text and "group_column" in text
+    assert "a, b, c, d, e." in text and "f" not in text.split("target:")[1].split(".")[0]
+    timed = quality.model_copy(update={"split": quality.split.model_copy(update={"kind": "time"})})
+    assert "data (giorno)" not in _warnings(profile, timed)
+    assert _warnings(profile.model_copy(update={"ingest": []}), quality) == ""
+    from harness.schemas import Metrics
+
+    m = Metrics.model_validate(
+        {**metrics(), "secondary": {"average_precision": 0.646, "prevalence": 0.01}}
+    )
+    assert "average precision 0.646" in _secondary(m) and "prevalenza nel test 0.010" in _secondary(
+        m
+    )

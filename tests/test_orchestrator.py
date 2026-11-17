@@ -574,3 +574,20 @@ def test_a_declaration_lets_the_same_data_through(tmp_path):
     go(run, stub, data_spec=DataSpec(encoding="cp1252"))
     assert stub.calls[0] == "planner"
     assert "convertite: y (formato dei numeri)" in stub.tasks["planner"][0]
+
+
+@pytest.mark.parametrize(("bad", "shown"), [(20, "classe bad: 20 casi"), (40, None)])
+def test_too_few_cases_of_a_class_stop_the_run_after_the_brief(tmp_path, bad, shown):
+    rows = [f"{i},{i % 7},{'bad' if i < bad else 'good'}" for i in range(2000)]
+    path = tmp_path / "dati.csv"
+    path.write_text("x,z,y\n" + "\n".join(rows) + "\n")
+    run = Run.create(path, base=tmp_path / "runs", run_id="r")
+    stub = Stub()
+    result = go(run, stub)
+    if shown is None:  # 40 casi bastano: il run prosegue
+        assert result.status != "rejected" and "data_engineer" in stub.calls
+        return
+    assert result.status == "rejected" and result.stopped_at == "plan"
+    assert stub.calls == ["planner"]
+    state = load_state(run)
+    assert "almeno 34" in state["rejected"]["reason"] and shown in state["rejected"]["details"]

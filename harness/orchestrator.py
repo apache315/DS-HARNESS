@@ -36,10 +36,18 @@ from harness.checks import (
     write_checks,
 )
 from harness.events import ModelPrice
-from harness.ingest import ingest_run
+from harness.ingest import ingest_run, load_ingest
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient
-from harness.profile import ensure_profile, load_profile, summary, update_target
+from harness.profile import (
+    MIN_CLASS_CASES,
+    ensure_profile,
+    input_csv,
+    load_profile,
+    scarce_classes,
+    summary,
+    update_target,
+)
 from harness.report import render_report, threshold_verdict
 from harness.run import Run
 from harness.schemas import (
@@ -49,6 +57,7 @@ from harness.schemas import (
     Issue,
     Metrics,
     QualityReport,
+    Rejection,
     Verdict,
     problem_kind,
 )
@@ -108,14 +117,27 @@ def _plan_task(goal: str, ctx: dict[str, Any]) -> str:
     )  # fmt: skip
 
 
+SPLIT_TEXT = {
+    "random": "casuale, stratificato sul target se è una classificazione",
+    "time": "nel tempo, dichiarato dall'utente: train sulle righe più vecchie, test sulle recenti",
+    "group": "per gruppo, dichiarato dall'utente: ogni gruppo sta tutto nel train o tutto nel test",
+}
+
+
 def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
+    kind, script = ctx.get("prepare") or ("random", None)
+    reference = (
+        f"\n\nScript di riferimento scripts/prepara.py per questo run ({kind}), già compilato:"
+        f"\n```python\n{script}```"
+        if script
+        else ""
+    )
     return (
         _intro(goal) + "Il brief è in artifacts/brief.json (target e classe positiva). "
         "Produci artifacts/quality_report.json e artifacts/clean.parquet con uno script. "
         f"Lo split train/test va fissato qui: seed {SEED}, test {TEST_FRACTION:.0%}, "
-        "stratificato sul target se è una classificazione, colonna `split` con valori `train` e "
-        "`test`, "
-        "e descritto nel campo `split` del rapporto." + _profile(ctx) + _feedback(ctx)
+        f"{SPLIT_TEXT[kind]}; colonna `split` con valori `train` e `test`, descritto nel campo "
+        "`split` del rapporto." + _profile(ctx) + reference + _feedback(ctx)
     )
 
 
@@ -151,6 +173,34 @@ def _profile_target(run: Run) -> None:
         update_target(run, brief)
     except (ValueError, TypeError) as e:  # il profilo è un aiuto: senza target il run prosegue
         run.log("profile_target_failed", error=str(e)[:300])
+
+
+def _class_shortage(run: Run) -> Rejection | None:
+    """Dopo il brief: troppo pochi casi in una classe per stimare qualcosa. Ci si ferma."""
+    brief, csv = load_artifact(run, "brief.json", Brief), input_csv(run)
+    scarce = scarce_classes(csv, brief) if brief and csv else {}
+    if not scarce:
+        return None
+    return Rejection(
+        reason=f"troppo pochi casi per classe nel target {brief.target}: ne servono almeno "
+        f"{MIN_CLASS_CASES} per classe, perché il test ne abbia almeno 10",
+        remedy="raccogli altri casi della classe rara, oppure unisci le classi rare in una sola "
+        "e riformula l'obiettivo",
+        details=[f"classe {k}: {n} casi" for k, n in scarce.items()],
+    )
+
+
+def _prepare_reference(run: Run) -> tuple[str, str] | None:
+    """Lo script di preparazione per lo split dichiarato, con file e colonna già scritti."""
+    ingest, csv = load_ingest(run), input_csv(run)
+    spec = ingest.spec if ingest else DataSpec()
+    kind = spec.split_kind()
+    path = REFERENCE_DIR / f"prepara_{kind}.py"
+    if csv is None or not path.is_file():
+        return None
+    column = spec.time_column or spec.group_column
+    script = path.read_text(encoding="utf-8").replace("input/NOME.csv", f"input/{csv.name}")
+    return kind, script.replace('"COLONNA"', repr(column) if column else "None")
 
 
 def _problem(run: Run) -> str | None:
@@ -401,6 +451,7 @@ def run_pipeline(
             "feedback": state["pending_feedback"].pop(stage.name, ""),
             "outcome": state["outcome"],
             "reference": _reference(run) if stage.name == "model" else None,
+            "prepare": _prepare_reference(run) if stage.name == "prepare" else None,
             "facts": _report_facts(run, state) if stage.name == "report" else None,
             "profile": _profile_summary(run) if stage.name in PROFILED_STAGES else None,
         }
@@ -463,6 +514,14 @@ def run_pipeline(
             frozen[stage.name] = _digests(run, stage.outputs)
             if stage.name == "plan":
                 _profile_target(run)
+                shortage = _class_shortage(run)
+                if shortage:
+                    stop = shortage.model_dump()
+                    state.update(status="rejected", stopped_at="plan", rejected=stop)
+                    _save_state(run, state)
+                    write_checks(run, _checks_from_state(state))
+                    run.log("pipeline_end", status="rejected", stopped_at="plan", iterations=0)
+                    return _result(state)
         else:
             frozen.pop(stage.name, None)
         run.log("stage_end", stage=stage.name, status=status, reason=reason)
