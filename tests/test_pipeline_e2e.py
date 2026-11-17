@@ -98,7 +98,8 @@ class PolicyClient:
 
     def data_engineer(self, step, messages, blocks, csv):
         drop = self.columns_to_drop(messages)
-        prepara = csv(blocks[1])
+        # Lo script di preparazione arriva nel task, già compilato per lo split del run.
+        prepara = re.search(r"```python\n(.*?)```", messages[0].text, flags=re.S).group(1)
         if drop:  # il lavoro rifatto dopo una segnalazione: le colonne indicate vanno in `drop`
             prepara = re.sub(r"^drop = .*$", f"drop = {drop!r}", prepara, flags=re.M)
         elif self.forget_drop:
@@ -309,9 +310,7 @@ class OtherProblemClient(PolicyClient):
         from tests.test_reference_scripts import PROFILE_LINE
 
         line = f'target, positive, task = "y", None, "{self.task}"'
-        return super().data_engineer(
-            step, messages, [blocks[0].replace(PROFILE_LINE, line), blocks[1]], csv
-        )
+        return super().data_engineer(step, messages, [blocks[0].replace(PROFILE_LINE, line)], csv)
 
     def modeler(self, step, messages, blocks, csv):
         self.model_tasks.append(messages[0].text)

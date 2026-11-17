@@ -530,6 +530,16 @@ def test_a_test_far_above_the_cv_with_the_whole_interval_above_it_is_stopped(run
     assert not r.ok and r.severity == "blocker"
 
 
+def test_under_a_time_split_a_test_above_the_cv_is_only_a_note(run):
+    from harness.schemas import DataSpec, IngestReport
+
+    report = IngestReport(source_file="x.csv", source_sha256="0", spec=DataSpec(time_order=True))
+    (run.root / "ingest.json").write_text(report.model_dump_json())
+    put(run, "metrics.json", two_models(test=0.954, ci_low=0.927))
+    r = by_name(check_metrics(run))["test coerente con la CV"]
+    assert not r.ok and r.severity == "minor" and "periodi diversi" in r.detail
+
+
 def test_a_lucky_test_whose_interval_still_includes_the_cv_is_not_stopped(run):
     put(run, "metrics.json", two_models(test=0.87, ci_low=0.77))  # salto ampio ma rumoroso
     assert by_name(check_metrics(run))["test coerente con la CV"].ok

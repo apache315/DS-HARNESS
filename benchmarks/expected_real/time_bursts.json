@@ -1,0 +1,23 @@
+{
+  "dataset": "time_bursts",
+  "target": "evento",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": {
+    "time_column": "data"
+  },
+  "planted": {},
+  "description": "6.000 righe con una data ed eventi a ondate settimanali",
+  "goal": "Prevedi se avviene l'evento (evento = si). Metrica ROC-AUC, soglia 0.7.",
+  "warning": "Split casuale su dati con una data",
+  "reference": null,
+  "fix_reference": {
+    "model": "logistic",
+    "cv_mean": 0.7774,
+    "test": 0.7837,
+    "ci_low": 0.7624,
+    "ci_high": 0.804,
+    "n_test": 1800
+  }
+}

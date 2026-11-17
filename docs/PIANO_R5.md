@@ -557,6 +557,73 @@ giro usava come riferimento la sola logistica e segnava "fuori" entrambi i run p
 tra logistica e random forest con la CV, come la pipeline (scelta dell'utente); i riferimenti dei dati sintetici
 restano logistici e non cambiano.
 
+### R5.3 Sbilanciamento e tempo (2026-11-17)
+
+Fatto sul branch `r5.3`:
+- **Classi rare.** Dopo PLAN un target con meno di 34 casi in una classe è `rejected`, con i conteggi per classe.
+- **Contratti.** `Metrics.secondary` riporta average precision e prevalenza (script binario e report). `DataSpec`
+  ha `time_column`, `time_order` e `group_column` (un solo split per run); `SplitInfo` ha `kind` e `column`.
+- **Script di preparazione.** `prepara_{random,time,group}.py` sono compilati nel task del Data Engineer e non
+  stanno più nel prompt. La CV del Modeler segue lo split, e la colonna del tempo o del gruppo non è mai una feature.
+- **Verifiche per tipo di split.** Lo split è quello dichiarato; il test viene dopo il train; nessun gruppo sta da
+  due parti; la stratificazione si controlla per conteggio.
+- **Avvertenze nel report.** Una data con split casuale, i quasi duplicati, le cinque colonne più legate al target
+  con la domanda "era nota al momento della decisione?".
+
+`make check`: 484 test verdi.
+
+Deviazioni (in `decisions.md`):
+- 34 casi invece di 30, perché il test ne abbia almeno 10;
+- i quasi duplicati sono dichiarati e non usati come gruppi: il rimedio è `group_column`;
+- con lo split nel tempo lo scarto tra test e CV è una nota, non un blocco;
+- la tabella unita di 2.5 passa a R5.5;
+- `verifica.py` dell'Evaluator, spento di default, non toglie ancora la colonna del tempo o del gruppo.
+
+Criteri di 2.2 e 2.3 (`real-20261117-121537`, 13 dataset, 30/30 run superati):
+
+| Dataset | Atteso | Esito |
+| --- | --- | --- |
+| `imbalance_1pct` (20.000 righe, 1%) | approvato nel riferimento | 2/2, test 0.977 in [0.959, 0.990], AP e prevalenza nel report |
+| `imbalance_tiny` (20 positivi) | fermato dopo il brief | 1/1: "classe si: 20 casi", servono 34 |
+| `rare_class` (wine più una classe di 2 righe) | fermato dopo il brief | 1/1: "classe classe_3: 2 casi" |
+| `time_bursts` | avvertenza sulla data; con `time_column` nel riferimento nel tempo | 2/2 con avvertenza (0.760); 2/2 dichiarato, 0.784 in [0.762, 0.804] |
+| `post_event` | avvertenza e domanda sulle colonne; con tempo ed esclusione nel riferimento | 2/2 con avvertenza (0.822); 2/2 dichiarato, 0.786 in [0.766, 0.806] |
+| `near_duplicates` | 200 quasi duplicati dichiarati, avvertenza | 2/2 |
+
+I sette dataset di R5.2 restano superati.
+
+Regressione con Gemma (`bench-20261117-114329`, `pbench-20261117-114929`, `general-20261117-120928`), confronto
+con R5.2 (`pbench-20261117-090159`):
+
+| Misura | R5.2 | R5.3 | Esito |
+| --- | --- | --- | --- |
+| `bench` (M2.2) | 14/14 | criteri tutti superati | ok |
+| `bench-pipeline` (M4) | 12/12 | 12/12, criteri tutti superati | ok |
+| `bench-general` (M7) | 4/4 | 4/4 | ok |
+| Token per run della pipeline | 47.438 | 46.202 (-3%; `clean` 59.538 -> 44.295) | meglio |
+| Iterazioni medie | 0,33 | 0,50 (solo `no_signal`: 2 -> 3, esito giusto) | peggio |
+
+Dati pubblici (`bench-public`): `real-20261117-131225`, 6/6 run superati.
+
+| Dataset | Pipeline | Riferimento a mano (senza duplicati esatti) | Esito |
+| --- | --- | --- | --- |
+| Adult | approvato 2/2, gradient boosting aggiunto da Gemma, test 0.931 | random forest 0.921 [0.915, 0.926] | ok, sopra |
+| Bank Marketing | approvato 2/2, test 0.945 | random forest 0.945 [0.940, 0.950] | ok |
+| Bank Marketing nel tempo, senza `duration` | approvato 2/2, random forest, test 0.584, "soglia 0.75: non raggiunta" | random forest 0.584 [0.571, 0.597] | ok |
+
+Con lo split nel tempo e senza `duration` Bank Marketing scende da 0.945 a 0.584 e la CV di ogni modello è intorno
+a 0.5. Lo split casuale nascondeva questa caduta, e ora il report la mostra.
+
+Riserve:
+- **Il Modeler cambia i candidati.** In 12 run su 46 Gemma aggiunge il gradient boosting allo script, anche sotto
+  le 50.000 righe. Su `no_signal` la scelta che ne risulta non è quella della CV, e la verifica la blocca. Il
+  blocco cambia da un giro all'altro, quindi la regola "stesso blocco ripetuto" non ferma prima e serve un giro in
+  più: per questo le iterazioni medie salgono.
+- **Il primo riferimento dei dati pubblici era a due lati.** Il primo giro di `bench-public` segnava Adult "fuori"
+  perché andava meglio (0.931 con il gradient boosting, sopra [0.913, 0.924]). Bank nel tempo era confrontato con
+  una tabella che aveva 1.784 duplicati in più. Il criterio ora è a un solo lato e il riferimento toglie i duplicati
+  come `prepara.py` (scelta dell'utente, in `decisions.md`).
+
 ### Possibilità aperte (non decise)
 
 - Nessuna. Il leakage tolto dallo script, segnato qui il 2026-11-17, è stato fatto in R5.2 (sopra).

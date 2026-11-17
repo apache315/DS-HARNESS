@@ -5,8 +5,9 @@ Uso: uv run python -m benchmarks.make_public && uv run python -m benchmarks.run_
 Scarica gli zip da URL fissi (una volta, in benchmarks/data/public/raw, ignorato da git), ne
 verifica lo sha256 e legge i file dentro lo zip senza estrarli. Adult non ha intestazione: si
 aggiunge quella di `adult.names`, il resto dei byte resta com'è. Il riferimento a mano legge i file
-come farebbe una persona attenta (spazi dopo la virgola, `;`), senza passare dall'ingresso, e tiene
-il modello migliore per CV tra logistica e random forest.
+come farebbe una persona attenta (spazi dopo la virgola, `;`), senza passare dall'ingresso, toglie i
+duplicati esatti come lo script di preparazione e tiene il modello migliore per CV tra logistica e
+random forest, i candidati dello script del Modeler sotto le 50.000 righe di train.
 """
 
 import hashlib
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from benchmarks.make_real import reference
+from benchmarks.make_real import best_reference
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data" / "public"
@@ -58,6 +59,9 @@ DATASETS = {
         "goal": "Prevedi se il cliente sottoscrive il deposito a termine (y = yes). "
         f"Metrica ROC-AUC, soglia {THRESHOLD}.",
         "planted": {"pdays": "declared"},
+        # Note UCI: righe in ordine di data (maggio 2008 - novembre 2010); `duration` si conosce
+        # solo a chiamata finita. Con la dichiarazione: split nel tempo e senza `duration`.
+        "fix": {"time_order": True, "exclude": ["duration"]},
     },
 }  # fmt: skip
 
@@ -92,23 +96,25 @@ def main() -> None:
         data = (ADULT_HEADER.encode() + raw) if name == "adult" else raw
         (DATA / f"{name}.csv").write_bytes(data)
         table = by_hand(name, raw)
-        # Tra logistica e foresta vince la CV: con decine di migliaia di righe vince la foresta e
-        # solo riferimento logistico bocciava risultati migliori (R5.2).
-        ref = max(
-            (reference(table, meta["target"], meta["positive"], m)
-             for m in ("logistic", "random_forest")),
-            key=lambda r: r["cv_mean"],
-        )  # fmt: skip
+        ref = best_reference(table.drop_duplicates(), meta["target"], meta["positive"])
+        fix = meta.get("fix")
         expected = {
             "dataset": name, "target": meta["target"], "metric": "roc_auc", "outcome": "approved",
-            "cause": None, "fix": None, "description": meta["description"],
+            "cause": None, "fix": fix, "description": meta["description"],
             "goal": meta["goal"], "planted": meta["planted"], "reference": ref,
         }  # fmt: skip
+        if fix:
+            kept = table.drop(columns=fix.get("exclude", [])).drop_duplicates()
+            expected["fix_reference"] = best_reference(
+                kept, meta["target"], meta["positive"], time=True
+            )
         (EXPECTED / f"{name}.json").write_text(
             json.dumps(expected, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
-        print(f"{name}: riferimento {ref['model']} (CV {ref['cv_mean']}) test {ref['test']} "
-              f"[{ref['ci_low']}, {ref['ci_high']}]")  # fmt: skip
+        for key in ("reference", "fix_reference"):
+            if r := expected.get(key):
+                print(f"{name} {key}: {r['model']} (CV {r['cv_mean']}) test {r['test']} "
+                      f"[{r['ci_low']}, {r['ci_high']}]")  # fmt: skip
 
 
 if __name__ == "__main__":

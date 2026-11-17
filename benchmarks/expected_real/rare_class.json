@@ -1,0 +1,13 @@
+{
+  "dataset": "rare_class",
+  "target": "cultivar",
+  "metric": "f1_macro",
+  "outcome": "rejected",
+  "cause": "troppo pochi casi",
+  "fix": null,
+  "planted": {},
+  "description": "wine con una quarta classe di 2 righe",
+  "stopped_at": "plan",
+  "goal": "Prevedi la cultivar del vino (cultivar), a più classi. Metrica F1 macro, soglia 0.8.",
+  "reference": null
+}

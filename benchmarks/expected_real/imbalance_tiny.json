@@ -1,0 +1,13 @@
+{
+  "dataset": "imbalance_tiny",
+  "target": "evento",
+  "metric": "roc_auc",
+  "outcome": "rejected",
+  "cause": "troppo pochi casi",
+  "fix": null,
+  "planted": {},
+  "description": "make_classification, 2.000 righe con 20 positivi",
+  "goal": "Prevedi se avviene l'evento (evento = si). Metrica ROC-AUC, soglia 0.7.",
+  "stopped_at": "plan",
+  "reference": null
+}

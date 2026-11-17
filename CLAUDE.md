@@ -91,7 +91,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 **Roadmap completa (M0-M8, tag `m2.1`-`m8`).** R1 e R2 fatti (revisione su sicurezza, ottimizzazioni e semplicità:
 [docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)); R3 fatto. R5 (dati reali difficili) in corso secondo
-[docs/PIANO_R5.md](docs/PIANO_R5.md): R5.1 e R5.2 fatti (tag `r5.1`, `r5.2`; esiti nella sezione 7), prossimo R5.3;
+[docs/PIANO_R5.md](docs/PIANO_R5.md): R5.1, R5.2 e R5.3 fatti (tag `r5.1`, `r5.2`, `r5.3`; esiti nella sezione 7), prossimo R5.4;
 R4 dopo R5. Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
 
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0

@@ -30,6 +30,13 @@ def reference(kind: str) -> str:
     return (REFERENCE / f"modello_{kind}.py").read_text(encoding="utf-8")
 
 
+def prepare_script(kind: str = "random", column: str | None = None) -> str:
+    """Lo script di preparazione come lo compila l'orchestratore."""
+    code = (REFERENCE / f"prepara_{kind}.py").read_text(encoding="utf-8")
+    code = code.replace("input/NOME.csv", f"input/{CSV_NAME}")
+    return code.replace('"COLONNA"', repr(column) if column else "None")
+
+
 def python_blocks(agent: str) -> list[str]:
     spec = load_spec(AGENTS / f"{agent}.md", default_registry().names())
     return re.findall(r"```python\n(.*?)```", spec.system_prompt, flags=re.S)
@@ -82,7 +89,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
 
     # Data Engineer: profilo, poi preparazione dei dati e split
     de = python_blocks("data_engineer")
-    assert len(de) >= 2
+    assert len(de) == 1  # il profilo; la preparazione arriva nel task
     profile = json.loads(
         execute(
             run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
@@ -92,7 +99,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     assert profile["columns_checked"] == len(written["leakage_checks"]) > 0
     assert profile["suspect"] == []  # nessun leakage nel dataset sintetico
     assert len(json.dumps(profile)) < 500  # il rapporto completo sta nel file, non nel contesto
-    prep_code = de[1].replace("input/NOME.csv", f"input/{CSV_NAME}")
+    prep_code = prepare_script()
     prep = json.loads(execute(run, "prepara.py", prep_code).splitlines()[-1])
     report = {
         "schema_version": 1,
@@ -158,7 +165,8 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
 
 def test_each_prompt_has_the_reference_blocks_it_promises():
     assert (
-        len(python_blocks("data_engineer")) == 2
+        len(python_blocks("data_engineer"))
+        == 1  # la preparazione arriva nel task, per tipo di split
         and PROFILE_LINE in python_blocks("data_engineer")[0]
     )
     assert (
@@ -169,6 +177,9 @@ def test_each_prompt_has_the_reference_blocks_it_promises():
         "modello_multiclass.py",
         "modello_regression.py",
     }
+    assert {p.name for p in REFERENCE.glob("prepara_*.py")} == {
+        "prepara_random.py", "prepara_time.py", "prepara_group.py",
+    }  # fmt: skip
     assert len(python_blocks("evaluator")) == 1
     assert python_blocks("planner") == []
 
@@ -233,7 +244,7 @@ def test_reference_scripts_for_other_problems_pass_the_pipeline_checks(kind, tmp
         else {"single_feature_auc", "cramers_v"}
     )
     assert methods == expected and profile["suspect"] == []
-    prep_code = python_blocks("data_engineer")[1].replace("input/NOME.csv", f"input/{CSV_NAME}")
+    prep_code = prepare_script()
     execute(run, "prepara.py", prep_code)
     quality = QualityReport.model_validate_json(
         (run.artifacts_dir / "quality_report.json").read_text()
@@ -280,7 +291,7 @@ def test_reference_scripts_handle_numeric_target_constant_and_many_categories(tm
     profile = json.loads(execute(run, "profilo.py", profile_code).splitlines()[-1])
     QualityReport.model_validate_json((run.artifacts_dir / "quality_report.json").read_text())
     assert profile["suspect"] == []
-    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    execute(run, "prepara.py", prepare_script())
     prepare = run_checks(run, "prepare")
     assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
 
@@ -301,7 +312,7 @@ def test_binary_reference_switches_to_histogram_model_on_large_data(dataset, tmp
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
     de = python_blocks("data_engineer")
     execute(run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}"))
-    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    execute(run, "prepara.py", prepare_script())
     code = reference("binary")
     assert "len(X_tr) > 50_000" in code
     execute(run, "modello.py", code.replace("len(X_tr) > 50_000", "len(X_tr) > 100"), timeout=240)
@@ -339,7 +350,7 @@ def test_reference_scripts_handle_missing_target_and_many_categories(tmp_path):
         ).splitlines()[-1]
     )
     assert profile["rows_in"] == n and profile["suspect"] == []
-    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    execute(run, "prepara.py", prepare_script())
     quality = QualityReport.model_validate_json(
         (run.artifacts_dir / "quality_report.json").read_text()
     )
@@ -381,7 +392,56 @@ def test_prepare_drops_the_suspect_columns_by_itself_and_passes_the_checks(tmp_p
         ).splitlines()[-1]
     )
     assert profile["suspect"] == ["repaid"]
-    execute(run, "prepara.py", de[1].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    execute(run, "prepara.py", prepare_script())
     assert "repaid" not in pd.read_parquet(run.artifacts_dir / "clean.parquet").columns
     prepare = run_checks(run, "prepare")
     assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
+
+
+@pytest.mark.parametrize(
+    ("spec", "kind", "column"),
+    [
+        ({"time_column": "quando"}, "time", "quando"),
+        ({"time_order": True}, "time", None),
+        ({"group_column": "cliente"}, "group", "cliente"),
+    ],
+)
+def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
+    dataset, tmp_path, spec, kind, column
+):
+    from harness.ingest import ingest_run
+    from harness.schemas import DataSpec
+
+    df = pd.read_csv(dataset)
+    rng = np.random.default_rng(1)
+    df["quando"] = pd.Timestamp("2022-01-01") + pd.to_timedelta(rng.permutation(len(df)), "D")
+    df["quando"] = df["quando"].dt.strftime("%d/%m/%Y")
+    df["cliente"] = [f"c{i % 60}" for i in range(len(df))]
+    data = tmp_path / CSV_NAME
+    df.to_csv(data, index=False)
+    run = Run.create(data, base=tmp_path / "runs", run_id=kind)
+    assert ingest_run(run, DataSpec(**spec, date_format="%d/%m/%Y")).rejected is None
+    brief = {"question": "?", "task_type": "classification", "target": "class",
+             "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7}  # fmt: skip
+    (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
+    profile = python_blocks("data_engineer")[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
+    execute(run, "profilo.py", profile)
+    execute(run, "prepara.py", prepare_script(kind, column))
+    clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
+    test = clean["split"] == "test"
+    if kind == "time" and column:
+        assert clean.loc[~test, column].max() <= clean.loc[test, column].min()
+    if kind == "group":
+        assert not set(clean.loc[test, column]) & set(clean.loc[~test, column])
+    prepare = run_checks(run, "prepare")
+    assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
+    execute(run, "modello.py", reference("binary"), timeout=240)
+    model = run_checks(run, "model")
+    assert all(r.ok for r in model), [r for r in model if not r.ok]
+    metrics = Metrics.model_validate_json((run.artifacts_dir / "metrics.json").read_text())
+    assert set(metrics.secondary) == {"average_precision", "prevalence"}
+
+    # Uno split casuale quando è dichiarato un altro: il codice lo ferma.
+    execute(run, "prepara.py", prepare_script())
+    wrong = [r for r in run_checks(run, "prepare") if not r.ok]
+    assert any(r.name == "split come dichiarato" and r.severity == "blocker" for r in wrong)

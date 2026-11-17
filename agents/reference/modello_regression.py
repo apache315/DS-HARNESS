@@ -7,7 +7,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegresso
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import r2_score
-from sklearn.model_selection import KFold, cross_val_score
+from sklearn.model_selection import GroupKFold, KFold, TimeSeriesSplit, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -16,7 +16,10 @@ brief = json.load(open("artifacts/brief.json"))
 df = pd.read_parquet("artifacts/clean.parquet")
 target = brief["target"]
 train, test = df[df["split"] == "train"], df[df["split"] == "test"]
-X_tr, X_te = train.drop(columns=[target, "split"]), test.drop(columns=[target, "split"])
+split = json.load(open("artifacts/quality_report.json"))["split"]
+kind, col = split.get("kind", "random"), split.get("column")
+not_features = [target, "split"] + ([col] if col else [])         # tempo o gruppo: mai una feature
+X_tr, X_te = train.drop(columns=not_features), test.drop(columns=not_features)
 y_tr, y_te = train[target].astype(float), test[target].astype(float)
 num = X_tr.select_dtypes("number").columns.tolist()
 cat = [c for c in X_tr.columns if c not in num]
@@ -39,8 +42,9 @@ if big:
 else:
     cands["random_forest"] = RandomForestRegressor(n_estimators=300, min_samples_leaf=5, random_state=SEED)
 base = DummyRegressor()   # predice la media del train
-cv = KFold(5, shuffle=True, random_state=SEED)
-cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, scoring="r2") for n, e in {**cands, "base": base}.items()}
+cv = {"time": TimeSeriesSplit(5), "group": GroupKFold(5)}.get(kind, KFold(5, shuffle=True, random_state=SEED))  # la CV segue lo split
+groups = train[col] if kind == "group" else None
+cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, groups=groups, scoring="r2") for n, e in {**cands, "base": base}.items()}
 best = max(cands, key=lambda n: cvr[n].mean())
 p_best = make(cands[best]).fit(X_tr, y_tr).predict(X_te)    # unica valutazione sul test
 test_value = float(r2_score(y_te, p_best))

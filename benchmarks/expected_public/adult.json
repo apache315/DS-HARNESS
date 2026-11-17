@@ -13,10 +13,10 @@
   },
   "reference": {
     "model": "random_forest",
-    "cv_mean": 0.9143,
-    "test": 0.9184,
-    "ci_low": 0.9127,
-    "ci_high": 0.9242,
-    "n_test": 9769
+    "cv_mean": 0.9133,
+    "test": 0.9206,
+    "ci_low": 0.9151,
+    "ci_high": 0.926,
+    "n_test": 9762
   }
 }

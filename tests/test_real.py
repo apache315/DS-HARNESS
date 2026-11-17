@@ -46,6 +46,15 @@ def test_each_dataset_ends_as_expected_without_a_model(generated, name):
     source, data, expected = generated
     exp = expected[name]
     report, table = table_of(data / f"{name}.csv")
+    if exp.get("stopped_at") == "plan":  # classi rare: l'ingresso accetta, si ferma dopo il brief
+        from harness.profile import scarce_classes
+        from harness.schemas import Brief
+
+        positive = "si" if exp["target"] == "evento" else None
+        brief = Brief(question="?", task_type="classification", target=exp["target"],
+                      positive_class=positive, success_metric="roc_auc")  # fmt: skip
+        assert report.rejected is None and scarce_classes(data / f"{name}.csv", brief)
+        return
     if exp["outcome"] == "rejected":
         assert table is None and exp["cause"] in report.rejected.reason
         if exp["fix"]:
@@ -143,3 +152,23 @@ def test_runner_uses_the_goal_of_each_dataset(generated, tmp_path):
         pipeline_runner=runner,
     )  # fmt: skip
     assert goals == ["Prevedi y."]
+
+
+@pytest.mark.parametrize("value,ok", [(0.70, False), (0.80, True), (0.95, True)])
+def test_judge_accepts_a_test_at_or_above_the_reference(tmp_path, value, ok):
+    """Sotto l'intervallo del riferimento è un degrado; sopra è un modello migliore."""
+    import json
+
+    from benchmarks.run_real import judge
+    from harness.orchestrator import PipelineResult
+    from harness.run import Run
+    from tests.test_checks import metrics
+
+    csv = tmp_path / "x.csv"
+    csv.write_text("a,y\n1,0\n")
+    run = Run.create(csv, base=tmp_path / "runs", run_id="r")
+    (run.artifacts_dir / "metrics.json").write_text(json.dumps(metrics(test=value)))
+    exp = {"outcome": "approved", "planted": {},
+           "reference": {"test": 0.80, "ci_low": 0.75, "ci_high": 0.85}}  # fmt: skip
+    passed, note = judge(run, PipelineResult("approved", None, {}), exp, "as_is")
+    assert passed is ok, note

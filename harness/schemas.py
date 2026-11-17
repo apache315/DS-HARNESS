@@ -80,6 +80,9 @@ class SplitInfo(BaseModel):
     stratified_by: str | None  # None per la regressione: lo split non si stratifica
     n_train: int = Field(gt=0)
     n_test: int = Field(gt=0)
+    # random; time = train sulle righe più vecchie; group = un gruppo sta tutto da una parte.
+    kind: Literal["random", "time", "group"] = "random"
+    column: str | None = None  # colonna del tempo o del gruppo (None: righe già in ordine di tempo)
 
 
 class QualityReport(BaseModel):
@@ -180,6 +183,8 @@ class Metrics(BaseModel):
     test: TestScore
     # Quante volte il test set è stato usato per valutare: deve essere 1.
     test_evaluations: int = Field(ge=0)
+    # Numeri per chi decide, senza effetto sul flusso (es. average_precision e prevalence).
+    secondary: dict[str, float] | None = None
 
     @model_validator(mode="after")
     def _best_model_is_known(self) -> Self:
@@ -245,6 +250,24 @@ class DataSpec(BaseModel):
     na_values: list[str] = []
     exclude: list[str] = []
     date_format: str | None = None
+    # Il codice non può sapere quando una colonna diventa nota né quali righe sono la stessa entità.
+    time_column: str | None = None
+    time_order: bool = False  # le righe del file sono già in ordine di tempo
+    group_column: str | None = None
+
+    @model_validator(mode="after")
+    def _one_split(self) -> Self:
+        declared = [bool(self.time_column), self.time_order, bool(self.group_column)]
+        if sum(declared) > 1:
+            raise ValueError("dichiara un solo split: time_column, time_order oppure group_column")
+        if self.time_column and self.time_column in self.exclude:
+            raise ValueError("la colonna del tempo non può stare anche in exclude")
+        return self
+
+    def split_kind(self) -> str:
+        return "time" if self.time_column or self.time_order else (
+            "group" if self.group_column else "random"
+        )  # fmt: skip
 
 
 class Action(BaseModel):

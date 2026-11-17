@@ -93,46 +93,11 @@ print(json.dumps(summary))
 
 ## Se il task chiede anche `clean.parquet` (pipeline completa)
 
-Oltre al profilo, prepara i dati e fissa lo split train/test: la colonna target, il seed e la quota di test
-sono nel brief e nel task. Non imputare né trasformare valori: lo fa la pipeline del Modeler, dentro la CV.
-Scrivi `scripts/prepara.py` partendo da questo schema ed eseguilo dopo `profilo.py`: toglie i duplicati
-esatti, toglie le colonne della lista `drop`, fissa lo split, scrive `clean.parquet` e completa
-`quality_report.json`.
-
-```python
-import json
-import pandas as pd
-from sklearn.model_selection import train_test_split
-
-report, brief = json.load(open("artifacts/quality_report.json")), json.load(open("artifacts/brief.json"))
-target, seed, test_fraction = brief["target"], 42, 0.3        # seed e quota dal task
-strata = None if brief["task_type"] == "regression" else target  # si stratifica solo una classificazione
-drop = [c["column"] for c in report["leakage_checks"] if c["suspect"]]  # le sospette del profilo
-df = pd.read_csv("input/NOME.csv")
-rows_in = len(df)
-no_target = int(df[target].isna().sum())                      # righe senza target: inutilizzabili
-df = df[df[target].notna()].drop(columns=drop).drop_duplicates()  # duplicati dopo aver tolto le colonne
-train_idx, test_idx = train_test_split(
-    df.index, test_size=test_fraction, stratify=df[strata] if strata else None, random_state=seed
-)
-df["split"] = "train"
-df.loc[test_idx, "split"] = "test"
-df.to_parquet("artifacts/clean.parquet", index=False)
-n_test = int((df["split"] == "test").sum())
-values = {c["column"]: c["value"] for c in report["leakage_checks"]}
-report["rows_out"] = len(df)
-report["duplicates_removed"] = rows_in - no_target - len(df)
-report["transformations"] = [{"description": f"Rimossa la colonna {c}: leakage ({values.get(c)})",
-                              "reason": "contiene quasi il target", "script": "scripts/prepara.py"}
-                             for c in drop]
-if no_target:
-    report["transformations"].append({"description": f"Tolte {no_target} righe senza target",
-                                      "reason": "non si possono usare", "script": "scripts/prepara.py"})
-report["split"] = {"seed": seed, "test_fraction": test_fraction, "stratified_by": strata,
-                   "n_train": len(df) - n_test, "n_test": n_test}
-json.dump(report, open("artifacts/quality_report.json", "w"), indent=1)
-print(json.dumps({k: report[k] for k in ("rows_out", "duplicates_removed", "transformations", "split")}))
-```
+Oltre al profilo, prepara i dati e fissa lo split train/test. Il task contiene lo script di riferimento
+`scripts/prepara.py` per lo split di questo run, già compilato: scrivilo così com'è ed eseguilo dopo `profilo.py`.
+Toglie le righe senza target, le colonne della lista `drop` e i duplicati esatti, fissa lo split, scrive
+`clean.parquet` e completa `quality_report.json`. Non imputare né trasformare valori: lo fa la pipeline del
+Modeler, dentro la CV.
 
 Se il task contiene SEGNALAZIONI (un controllo o l'Evaluator hanno trovato un problema nel tuo lavoro precedente),
 correggile e rifai tutto: per una colonna con leakage (contiene quasi il target) aggiungila alla lista `drop` di
