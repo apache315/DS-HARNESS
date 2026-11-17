@@ -491,3 +491,72 @@ Regressione con Gemma (2 ripetizioni), confronto con R2 (`pbench-20261116-130326
 
 Riserve: i secondi per run non contano (il Mac è andato in stop durante `bench`: due attese di 10-15 minuti fuori
 dal codice); `bench-general` ha ora 2 ripetizioni di default, come gli altri benchmark (decisione di R1).
+
+### R5.2 CSV sporchi (2026-11-17)
+
+Fatto sul branch `r5.2`: ingresso dei dati in `harness/ingest.py` (gestito, escluso, dichiarato o rifiutato),
+file di dichiarazioni `--spec`, esito `rejected`, originale in `source/` e azioni in `ingest.json`, viste DuckDB
+come pandas, `read_file` riga per riga, tempo degli script dai dati, script di riferimento con righe senza target e
+categorie rare, dataset `benchmarks/make_real.py` e runner `make bench-real`. `make check`: 465 test verdi.
+Deviazione: i duplicati esatti l'ingresso li dichiara e non li toglie (li toglie già il Data Engineer e M2.2 lo
+misura). Caso trovato durante il lavoro: `1.169` accanto a `250` veniva letto come pandas (1,169); ora si ferma.
+
+Due correzioni nate dai benchmark: con il prompt più lungo il Data Engineer superava la soglia di compattazione
+(60%), vedeva il suo script ridotto a "[abbreviato] import json..." e lo riscriveva in ciclo fino a `max_steps`
+(`injection` 0/2, `ambiguous_formats` con dichiarazione 0/2, un `wine`). Ora l'argomento compattato è una nota senza
+codice, `write_file` rifiuta una nota copiata e la soglia è al 75%.
+
+Altre due correzioni nate dai benchmark (2026-11-17):
+
+- **Leakage tolto dallo script.** Dopo la correzione della compattazione il Data Engineer non toglieva più al primo
+  tentativo la colonna che `profilo.py` marca come sospetta: la trovava il controllo del codice e gliela rimandava
+  (un giro in più, ~70% dei token in più del giro 3). Ora `prepara.py` toglie da solo le colonne sospette del
+  profilo, con la stessa regola del controllo. Il test nuovo ha mostrato un difetto vecchio: i duplicati tolti
+  prima delle colonne lasciavano righe uguali tra train e test; ora si tolgono dopo.
+- **Stop a uscite complete.** Finito `prepara.py`, il Data Engineer rileggeva il brief e riscriveva gli script; a
+  contesto pieno entrava in ciclo (`dirty_values` 1/2 fallito per `max_steps`, `clean` 10 step). Ora il loop ferma
+  ogni agente appena tutte le sue uscite sono state riscritte in questo giro e passano lo schema (evento
+  `outputs_complete`). È una regola del codice, non del prompt: toglie a ogni agente anche il passo di chiusura.
+
+Regressione con Gemma dopo tutte le correzioni (2 ripetizioni; `bench-20261117-085641`, `pbench-20261117-090159`,
+`general-20261117-092612`, `real-20261117-093601`), confronto con R5.1 (`pbench-20261116-205754`):
+
+| Misura | R5.1 | R5.2 | Esito |
+| --- | --- | --- | --- |
+| `bench` (M2.2) | 14/14 | 14/14, token del Data Engineer 21.605 -> 16.534 (-23%, rispetto al giro 4) | ok |
+| `bench-pipeline` (M4) | 12/12 | 12/12, criteri tutti superati, leakage tolto al primo giro 4/4 | ok |
+| `bench-general` (M7) | 4/4 | 4/4 (diabetes R² 0.478, wine F1 1.000) | ok |
+| `bench-real` (nuovo) | - | 7/7 dataset, 18/18 run: sporchi approvati nel riferimento con i difetti dichiarati (`dirty_values` 2/2), ambigui rifiutati senza chiamate al modello e approvati con la dichiarazione | ok |
+| Token per run della pipeline | 52.517 | 47.438 (-10%) | meglio |
+| Iterazioni medie | 0,33 | 0,33 (solo `no_signal`, come deve) | uguale |
+| Step per run (tutti gli agenti) | 15,7 | 12,3 | meglio |
+
+Con Nemotron Super (`pbench-20261117-083950`, solo dati pubblici): 12/12 validi, criteri di M4 tutti superati,
+token per run 58.182 contro 66.951 di R3 sugli stessi dataset (-13%): la correzione non dipende da Gemma.
+
+Riserve:
+- su `clean` il Data Engineer fa ancora 9 step invece di 6: Gemma scrive un `prepara.py` che fallisce e lo
+  corregge al giro dopo (a temperatura 0 succede in entrambe le ripetizioni);
+- i secondi per run non si confrontano: Gemma ricaricata durante il giro produceva 35 token/s contro 55;
+
+Dati pubblici reali (`make bench-public`, `real-20261117-104302`): Adult e Bank Marketing di UCI (CC BY 4.0),
+scaricati da URL fissi con sha256 verificato. Bank Marketing entra dal file originale (`;` gestito, `pdays` = 999
+dichiarato come sentinella, 12 duplicati dichiarati). Adult non ha intestazione: si aggiunge quella di
+`adult.names`, il resto dei byte resta com'è; si usa solo `adult.data` (32.561 righe), perché `adult.test` ha le
+etichette con il punto finale. In Adult ogni valore ha uno spazio davanti (", State-gov", anche nel target):
+l'ingresso ora toglie gli spazi intorno ai valori e lo dichiara per colonna.
+
+| Dataset | Pipeline | Riferimento a mano (migliore per CV) | Esito |
+| --- | --- | --- | --- |
+| Adult | approvato 2/2, random forest, test 0.921 | random forest 0.918 [0.913, 0.924] | ok |
+| Bank Marketing | approvato 2/2, random forest, test 0.945 | random forest 0.947 [0.942, 0.952] | ok |
+
+Nessuna colonna segnalata come leakage (la più alta: `duration` in Bank Marketing, AUC da sola 0.82). Il primo
+giro usava come riferimento la sola logistica e segnava "fuori" entrambi i run perché la pipeline andava meglio
+(0.921 sopra [0.903, 0.916]); con decine di migliaia di righe la random forest vince la CV. Il riferimento ora sceglie
+tra logistica e random forest con la CV, come la pipeline (scelta dell'utente); i riferimenti dei dati sintetici
+restano logistici e non cambiano.
+
+### Possibilità aperte (non decise)
+
+- Nessuna. Il leakage tolto dallo script, segnato qui il 2026-11-17, è stato fatto in R5.2 (sopra).

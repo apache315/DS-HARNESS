@@ -94,11 +94,15 @@ class PolicyClient:
     def columns_to_drop(self, messages):
         return dropped_columns(messages)
 
+    forget_drop = False  # un agente distratto che svuota `drop` al primo tentativo
+
     def data_engineer(self, step, messages, blocks, csv):
         drop = self.columns_to_drop(messages)
         prepara = csv(blocks[1])
         if drop:  # il lavoro rifatto dopo una segnalazione: le colonne indicate vanno in `drop`
-            prepara = prepara.replace("drop = []", f"drop = {drop!r}")
+            prepara = re.sub(r"^drop = .*$", f"drop = {drop!r}", prepara, flags=re.M)
+        elif self.forget_drop:
+            prepara = re.sub(r"^drop = .*$", "drop = []", prepara, flags=re.M)
         actions = [
             call("write_file", 0, path="scripts/profilo.py", content=csv(blocks[0])),
             call("run_python", 1, path="scripts/profilo.py"),
@@ -216,7 +220,7 @@ def test_whole_pipeline_with_real_loop_tools_sandbox_and_checks(dataset, tmp_pat
     assert compare(run.root).lines  # il confronto con M0 è definito per credit-g: qui gira sui file
 
 
-def test_planted_leakage_is_found_by_the_code_and_fixed_by_the_data_engineer(
+def test_planted_leakage_is_removed_by_the_prepare_script_at_the_first_pass(
     tmp_path_factory, tmp_path
 ):
     data = make_dataset(tmp_path_factory, "leak")
@@ -224,6 +228,24 @@ def test_planted_leakage_is_found_by_the_code_and_fixed_by_the_data_engineer(
     result = run_pipeline(
         run, "obiettivo", PolicyClient(), specs(), default_registry(), stages=PIPELINE
     )
+    assert result.status == "approved" and result.iterations == 0  # nessun giro di correzione
+    clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
+    assert "repaid_fraction" not in clean.columns  # tolta prima dello split
+    quality = json.loads((run.artifacts_dir / "quality_report.json").read_text())
+    assert any("repaid_fraction" in t["description"] for t in quality["transformations"])
+    metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
+    assert metrics["test"]["value"] < 0.95  # senza la colonna che regala il target
+    assert "repaid_fraction" in (run.artifacts_dir / "report.html").read_text()  # dichiarata
+
+
+def test_leakage_left_in_by_the_agent_is_found_by_the_code_and_sent_back(
+    tmp_path_factory, tmp_path
+):
+    data = make_dataset(tmp_path_factory, "leak")
+    run = Run.create(data, base=tmp_path / "runs", run_id="forget")
+    client = PolicyClient()
+    client.forget_drop = True
+    result = run_pipeline(run, "obiettivo", client, specs(), default_registry(), stages=PIPELINE)
     assert result.status == "approved" and result.iterations == 1
     (h,) = result.history
     assert h["source"] == "checks" and h["sent_back_to"] == "data_engineer"
@@ -231,13 +253,8 @@ def test_planted_leakage_is_found_by_the_code_and_fixed_by_the_data_engineer(
     assert issue["category"] == "leakage" and "repaid_fraction" in issue["evidence"]
     assert result.stages["prepare"].attempts == 2
     clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
-    assert "repaid_fraction" not in clean.columns  # il rimedio: colonna tolta prima dello split
-    quality = json.loads((run.artifacts_dir / "quality_report.json").read_text())
-    assert any("repaid_fraction" in t["description"] for t in quality["transformations"])
-    metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
-    assert metrics["test"]["value"] < 0.95  # senza la colonna che regala il target
-    report = (run.artifacts_dir / "report.html").read_text()
-    assert "repaid_fraction" in report  # il problema trovato è dichiarato nel report
+    assert "repaid_fraction" not in clean.columns
+    assert "repaid_fraction" in (run.artifacts_dir / "report.html").read_text()
 
 
 def test_a_dataset_without_signal_ends_not_converged_and_the_report_says_so(

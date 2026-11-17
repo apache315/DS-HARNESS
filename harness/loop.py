@@ -2,8 +2,9 @@
 
 Interfaccia: `run_agent(spec, task, run, client, registry, prices) -> AgentResult`.
 Ogni agente parte con contesto pulito (solo il task). Gli output dichiarati si validano alla fine,
-con un ritorno all'agente se non sono validi; oltre il 60% della finestra i risultati vecchi si
-abbreviano. Guardrail: step, token, tempo.
+con un ritorno all'agente se non sono validi; oltre il 75% della finestra i risultati vecchi si
+abbreviano. L'agente si ferma appena ha riscritto tutte le uscite e sono valide. Guardrail: step,
+token, tempo.
 """
 
 import time
@@ -22,18 +23,19 @@ from harness.models import (
 )
 from harness.run import Run
 from harness.schemas import DATASET_INPUT, AgentSpec
-from harness.tools import ToolRegistry
+from harness.tools import COMPACT_MARK, ToolRegistry
 
 # Tetto di output per chiamata; il budget totale (spec.max_tokens) può restringerlo.
 OUTPUT_TOKEN_CAP = 8192
 # Un solo ritorno all'agente con l'errore di schema: i JSON malformati sono un fallimento frequente.
 OUTPUT_RETRIES = 1
 # Budget di contesto: oltre COMPACT_AT della finestra si abbreviano i risultati dei tool più vecchi.
-COMPACT_AT = 0.6
+# 0.75: con 0.6 il Data Engineer compattava al passo 4 del lavoro normale e si confondeva (R5.2);
+# al 75% restano ~2.000 token per scrivere uno script (~1.100 misurati).
+COMPACT_AT = 0.75
 KEEP_RECENT_RESULTS = 2
 COMPACT_PREVIEW_CHARS = 200
-COMPACT_ARG_CHARS = 300
-COMPACT_MARK = "[abbreviato] "
+COMPACT_ARG_CHARS = 300  # sotto questa lunghezza un argomento resta intero
 ARG_PREVIEW_CHARS = 300
 RESULT_PREVIEW_CHARS = 200
 
@@ -90,14 +92,26 @@ def compact_messages(messages: list[Message], keep_recent: int = KEEP_RECENT_RES
                         and len(v) > COMPACT_ARG_CHARS + 100
                         and not v.startswith(COMPACT_MARK)
                     ):
-                        head = v[:COMPACT_ARG_CHARS]
-                        short = f"{COMPACT_MARK}{head}... (troncato: {len(v)} caratteri)"
+                        # Senza l'inizio del testo: con l'inizio di uno script, Gemma lo credeva
+                        # troncato e lo riscriveva in ciclo, copiando anche la marca (R5.2).
+                        short = (
+                            f"{COMPACT_MARK}{len(v)} caratteri già inviati con questa chiamata, "
+                            "omessi per spazio: il file è stato scritto, non va riscritto"
+                        )
                         saved += len(v) - len(short)
                         v = short
                     args[k] = v
                 new_calls.append(c.model_copy(update={"args": args}))
             messages[i] = m.model_copy(update={"tool_calls": new_calls})
     return saved
+
+
+def _stamps(run: Run, outputs: list[str]) -> dict[str, tuple[int, int] | None]:
+    stamps: dict[str, tuple[int, int] | None] = {}
+    for name in outputs:
+        path = run.artifacts_dir / name
+        stamps[name] = (path.stat().st_mtime_ns, path.stat().st_size) if path.is_file() else None
+    return stamps
 
 
 def _initial_message(spec: AgentSpec, task: str, run: Run, outputs: list[str]) -> Message:
@@ -151,6 +165,7 @@ def run_agent(
     model_error = False
     server_unavailable = False
     retries_left = OUTPUT_RETRIES
+    before = _stamps(run, expected_outputs)
 
     run.log(
         "agent_start",
@@ -270,6 +285,18 @@ def run_agent(
                     result_preview=result.content[:RESULT_PREVIEW_CHARS],
                 )
             messages.append(Message(role="user", tool_results=results))
+            # Lavoro finito = ogni uscita riscritta in questo giro e valida. Senza questo stop
+            # Gemma rifaceva il lavoro e a contesto pieno entrava in ciclo (R5.2).
+            now = _stamps(run, expected_outputs)
+            if (
+                expected_outputs
+                and not any(r.is_error for r in results)
+                and all(now[n] is not None and now[n] != before[n] for n in expected_outputs)
+                and not run.validate(expected_outputs)
+            ):
+                status = "completed"
+                run.log("outputs_complete", agent=spec.name, step=step, outputs=expected_outputs)
+                break
             continue
 
         if resp.stop_reason == "end_turn":

@@ -234,6 +234,52 @@ class Narrative(BaseModel):
     note: list[str] = []
 
 
+class DataSpec(BaseModel):
+    """Ciò che il codice non può sapere e l'utente dichiara (file YAML passato con `--spec`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    encoding: str = "utf-8"
+    delimiter: str | None = Field(None, min_length=1, max_length=1)
+    decimal: Literal[".", ","] | None = None
+    na_values: list[str] = []
+    exclude: list[str] = []
+    date_format: str | None = None
+
+
+class Action(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    column: str | None
+    outcome: Literal["handled", "excluded", "declared"]
+    label: str  # etichetta breve da un elenco fisso: l'unica parte che arriva agli agenti
+    description: str  # per l'utente e il report: può citare valori del file
+
+
+class Rejection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str
+    remedy: str
+    details: list[str] = []
+
+
+class IngestReport(BaseModel):
+    """Cosa ha fatto l'ingresso: scritto dall'harness in `ingest.json`, nella radice del run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    source_file: str
+    source_sha256: str
+    canonical_sha256: str | None = None
+    changed: bool = False
+    rows: int = 0
+    spec: DataSpec = DataSpec()
+    actions: list[Action] = []
+    rejected: Rejection | None = None
+
+
 class ColumnProfile(BaseModel):
     """Una colonna del dataset, misurata dal codice. Numeri soltanto: nessun valore di cella."""
 
@@ -284,6 +330,7 @@ class DataProfile(BaseModel):
     duplicates: int = Field(ge=0)
     column_profiles: list[ColumnProfile]
     warnings: list[str] = []
+    ingest: list[Action] = []  # cosa ha fatto l'ingresso (ingest.json)
     target: TargetProfile | None = None
 
 

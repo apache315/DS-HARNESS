@@ -1,0 +1,458 @@
+"""Ingresso dei dati (R5.2): il CSV diventa la tabella canonica degli agenti, senza indovinare.
+
+Ogni cosa rilevata ha uno e un solo esito, fissato da una regola scritta qui:
+- gestita (`handled`): caso noto e non ambiguo, convertito dal codice (separatore, formato dei
+  numeri, mancanti codificati in una colonna numerica);
+- esclusa (`excluded`): colonna tolta dalla tabella e dichiarata (costante, vuota, data, testo quasi
+  tutto distinto, esclusa dall'utente);
+- dichiarata (`declared`): nessuna modifica, serve il dominio (valori sentinella, interi tutti
+  distinti, duplicati esatti);
+- se l'ambiguità tocca la correttezza ci si ferma (`Rejection`) con la causa e il rimedio: lo decide
+  l'utente nel file di dichiarazioni (`DataSpec`, opzione `--spec`).
+Le colonne non toccate restano con i loro valori di testo, cella per cella. Un file già canonico non
+viene riscritto: stesso contenuto, stesso hash.
+Interfaccia: `ingest_file(path, spec) -> (IngestReport, DataFrame | None)`, `csv_view_sql(path)`.
+"""
+
+import csv
+import hashlib
+import io
+import re
+import shutil
+import stat
+from pathlib import Path
+
+import pandas as pd
+
+from harness.run import Run
+from harness.schemas import Action, DataSpec, IngestReport, Rejection
+
+MAX_ROWS = 100_000  # limiti provvisori: oltre, gli script di oggi non stanno nei tempi (R5.6)
+MAX_COLUMNS = 500
+DELIMITERS = (",", ";", "\t", "|")
+# Le stringhe che pandas legge già come mancanti (STR_NA_VALUES; un test controlla che coincidano).
+PANDAS_NA_VALUES = (
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN",
+    "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
+)  # fmt: skip
+# Mancanti codificati in più, riconosciuti solo nelle colonne in cui tutto il resto è un numero.
+MISSING_CODES = ("?", "-", "--", "n.d.", "nd", "N.D.", "none", "missing")
+NEARLY_NUMERIC = 0.95  # da qui in su, una colonna con valori non numerici è ambigua: ci si ferma
+MAX_UNIQUE_SHARE = 0.5  # testo con più valori distinti di così: non codificabile come categoria
+SYMBOLS = ("€", "$", "£", "%")
+SENTINELS = (-9999.0, -999.0, -99.0, 999.0, 9999.0, 99999.0)
+SENTINEL_SHARE = 0.01
+# (migliaia, decimali): l'ordine conta solo per i messaggi.
+NUMBER_FORMATS = {
+    "plain": (None, "."),
+    "decimal_comma": (None, ","),
+    "dot_thousands": (".", ","),
+    "comma_thousands": (",", "."),
+}
+DATE_FORMATS = (
+    "%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d.%m.%Y", "%Y/%m/%d", "%d-%m-%Y",
+    "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d/%m/%Y %H:%M", "%m/%d/%Y %H:%M",
+)  # fmt: skip
+
+
+class _Stop(Exception):
+    def __init__(self, rejection: Rejection) -> None:
+        super().__init__(rejection.reason)
+        self.rejection = rejection
+
+
+def _stop(reason: str, remedy: str, details: list[str] | None = None) -> None:
+    raise _Stop(Rejection(reason=reason, remedy=remedy, details=details or []))
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def csv_view_sql(path: Path) -> str:
+    """Lettura DuckDB di un CSV canonico con i tipi e i mancanti di pandas (no BOOLEAN né DATE)."""
+    nulls = ", ".join(_literal(v) for v in PANDAS_NA_VALUES)
+    return (
+        f"read_csv_auto({_literal(str(path))}, nullstr=[{nulls}], "
+        "auto_type_candidates=['BIGINT', 'DOUBLE', 'VARCHAR'])"
+    )
+
+
+def _decode(raw: bytes, spec: DataSpec, actions: list[Action]) -> str:
+    if spec.encoding.lower().replace("_", "-") in ("utf-8", "utf8"):
+        if raw.startswith(b"\xef\xbb\xbf"):
+            actions.append(
+                Action(column=None, outcome="handled", label="BOM", description="BOM UTF-8 tolto")
+            )
+            raw = raw[3:]
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            line = raw[: e.start].count(b"\n") + 1
+            _stop(
+                f"il file non è in UTF-8 (byte non valido alla riga {line})",
+                "dichiara la codifica nel file --spec, per esempio `encoding: cp1252` (Excel su "
+                "Windows) o `encoding: latin-1`",
+            )
+    try:
+        text = raw.decode(spec.encoding)
+    except (LookupError, UnicodeDecodeError) as e:
+        _stop(f"il file non si legge con la codifica dichiarata {spec.encoding} ({e})",
+              "correggi `encoding` nel file --spec")  # fmt: skip
+    actions.append(
+        Action(
+            column=None,
+            outcome="handled",
+            label="codifica",
+            description=f"codifica {spec.encoding} -> UTF-8",
+        )  # fmt: skip
+    )
+    return text
+
+
+def _field_counts(text: str, delimiter: str) -> list[int]:
+    return [len(r) for r in csv.reader(io.StringIO(text), delimiter=delimiter) if r]
+
+
+def _delimiter(text: str, spec: DataSpec) -> str:
+    """L'unico separatore che dà lo stesso numero di colonne (almeno 2) su tutte le righe."""
+    candidates = [spec.delimiter] if spec.delimiter else list(DELIMITERS)
+    counts = {d: _field_counts(text, d) for d in candidates}
+    regular = [d for d, c in counts.items() if c and c[0] >= 2 and len(set(c)) == 1]
+    if len(regular) == 1:
+        return regular[0]
+    shown = {"\t": "tab"}
+    if len(regular) > 1:
+        _stop(
+            "separatore ambiguo: " + " e ".join(repr(shown.get(d, d)) for d in regular)
+            + " danno entrambi un numero regolare di colonne",
+            "dichiara il separatore nel file --spec, per esempio `delimiter: ';'`",
+        )  # fmt: skip
+    best = max(counts, key=lambda d: (counts[d] or [0])[0])
+    c = counts[best]
+    if not c or c[0] < 2:
+        _stop(
+            "il file ha una sola colonna: servono le variabili e la colonna da prevedere",
+            "controlla il separatore; se è insolito dichiaralo con `delimiter` nel file --spec",
+        )
+    bad = [i + 1 for i, n in enumerate(c) if n != c[0]][:5]
+    _stop(
+        f"righe con un numero diverso di colonne (separatore {shown.get(best, best)!r}, "
+        f"{c[0]} colonne nell'intestazione)",
+        "correggi le righe indicate (spesso un separatore dentro un testo senza virgolette)",
+        [f"riga {i} del file: {c[i - 1]} campi" for i in bad],
+    )
+    raise AssertionError("non raggiungibile")
+
+
+def _number_pattern(thousands: str | None, decimal: str) -> re.Pattern[str]:
+    whole = r"\d+" if thousands is None else rf"\d{{1,3}}(?:{re.escape(thousands)}\d{{3}})+|\d+"
+    tail = r"(?:[eE][-+]?\d+)?" if (thousands, decimal) == (None, ".") else ""
+    return re.compile(rf"[-+]?(?:{whole})(?:{re.escape(decimal)}\d+)?{tail}")
+
+
+PATTERNS = {name: _number_pattern(t, d) for name, (t, d) in NUMBER_FORMATS.items()}
+
+
+def _strip_symbol(values: pd.Series) -> tuple[pd.Series, str | None]:
+    """Toglie un simbolo fisso (€, %, ...) se è uno solo in tutta la colonna."""
+    found = {s for s in SYMBOLS if values.str.contains(re.escape(s), regex=True).any()}
+    if len(found) != 1:
+        return values, None
+    symbol = found.pop()
+    return values.str.replace(symbol, "", regex=False).str.strip(), symbol
+
+
+def _convert(values: pd.Series, name: str) -> pd.Series:
+    thousands, decimal = NUMBER_FORMATS[name]
+    if thousands:
+        values = values.str.replace(thousands, "", regex=False)
+    return pd.to_numeric(values.str.replace(decimal, ".", regex=False))
+
+
+def _numeric(
+    col: str, raw: pd.Series, missing: set[str], spec: DataSpec, actions: list[Action]
+) -> pd.Series | None:
+    """La colonna convertita in numeri, oppure None se non è numerica (resta testo)."""
+    is_missing = raw.isin(missing) | raw.str.strip().isin(missing)
+    present = raw[~is_missing].str.strip()
+    if present.empty:
+        return None
+    present, symbol = _strip_symbol(present)
+    formats = [
+        n for n in NUMBER_FORMATS if spec.decimal is None or NUMBER_FORMATS[n][1] == spec.decimal
+    ]
+    matches = {n: present.str.fullmatch(PATTERNS[n]) for n in formats}
+    any_format = pd.concat(matches.values(), axis=1).any(axis=1)
+    share = float(any_format.mean())
+    if share < 1.0:
+        if share >= NEARLY_NUMERIC:
+            others = sorted(set(present[~any_format]))
+            _stop(
+                f"colonna {col!r}: {share:.1%} dei valori sono numeri, gli altri no",
+                "se sono codici di mancante aggiungili a `na_values` nel file --spec; se la "
+                "colonna non serve, mettila in `exclude`",
+                [f"valori non numerici: {', '.join(repr(v[:30]) for v in others[:5])}"],
+            )
+        return None
+    whole = [n for n, m in matches.items() if bool(m.all())]
+    if not whole:
+        examples = [str(present[m].iloc[0]) for m in matches.values() if m.any()]
+        _stop(
+            f"colonna {col!r}: numeri scritti in formati diversi nella stessa colonna",
+            "uniforma il formato nel file di origine, oppure metti la colonna in `exclude` nel "
+            "file --spec",
+            [f"esempi: {', '.join(repr(v) for v in examples[:4])}"],
+        )
+    results = {n: _convert(present, n) for n in whole}
+    # "1.169" accanto a "250": 1,169 o 1169? Non si sceglie, nemmeno la lettura di pandas.
+    if len({tuple(r.round(12).tolist()) for r in results.values()}) > 1:
+        _stop(
+            f"colonna {col!r}: formato dei numeri ambiguo ({' o '.join(whole)})",
+            "dichiara il separatore dei decimali nel file --spec: `decimal: ','` oppure "
+            "`decimal: '.'`",
+            [f"esempi: {', '.join(repr(v) for v in present.head(3))}"],
+        )
+    chosen, converted = next(iter(results.items()))
+    codes = sorted(set(raw[is_missing]) - set(PANDAS_NA_VALUES))
+    plain = _looks_numeric(present) and pd.to_numeric(present).astype(float).equals(
+        converted.astype(float)
+    )
+    if plain and symbol is None and not codes:
+        return None  # pandas la legge già così: nessuna modifica
+    out = pd.Series(float("nan"), index=raw.index)
+    out[~is_missing] = converted
+    if (converted % 1 == 0).all():
+        out = out.astype("Int64")  # interi restano interi nella tabella canonica
+    notes = []
+    if not plain:
+        notes.append(f"numeri nel formato {chosen}")
+    if symbol:
+        notes.append(f"simbolo {symbol!r} tolto")
+    if codes:
+        n = int(raw.isin(codes).sum())
+        notes.append(f"{n} valori codificati come mancanti ({', '.join(map(repr, codes[:5]))})")
+    label = "mancanti codificati" if plain and symbol is None else "formato dei numeri"
+    actions.append(Action(column=col, outcome="handled", label=label, description="; ".join(notes)))
+    return out
+
+
+def _date_format(values: pd.Series, spec: DataSpec) -> tuple[str | None, list[str]]:
+    """Il formato di data che legge tutti i valori; più formati con date diverse = ambiguo."""
+    formats = [spec.date_format] if spec.date_format else list(DATE_FORMATS)
+    readable = {}
+    for f in formats:
+        parsed = pd.to_datetime(values, format=f, errors="coerce")
+        if parsed.notna().all():
+            readable[f] = parsed
+    if len({tuple(p.tolist()) for p in readable.values()}) == 1:
+        return next(iter(readable)), []
+    return None, list(readable)
+
+
+def _sentinels(col: str, values: pd.Series, actions: list[Action]) -> None:
+    present = values.dropna()
+    for s in SENTINELS:
+        hits = present == s
+        rest = present[~hits]
+        isolated = len(rest) and (s < rest.min() or s > rest.max())
+        if hits.mean() >= SENTINEL_SHARE and isolated:
+            actions.append(
+                Action(
+                    column=col, outcome="declared", label="valori sentinella",
+                    description=f"{int(hits.sum())} valori {s:g}, fuori scala rispetto agli altri: "
+                    "se è un codice di mancante dichiaralo in `na_values`",
+                )
+            )  # fmt: skip
+
+
+def _check_limits(text: str) -> None:
+    lines = text.count("\n")
+    if lines > MAX_ROWS + 1:
+        _stop(f"circa {lines} righe: questa versione ne gestisce al più {MAX_ROWS}",
+              "usa un campione casuale del file (le tabelle grandi arrivano con R5.6)")  # fmt: skip
+
+
+def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action]) -> pd.DataFrame:
+    raw = pd.read_csv(
+        io.StringIO(text), sep=delimiter, dtype=str, keep_default_na=False, na_filter=False
+    )
+    if raw.shape[1] > MAX_COLUMNS:
+        _stop(
+            f"{raw.shape[1]} colonne: questa versione ne gestisce al più {MAX_COLUMNS}",
+            "togli le colonne che non servono o mettile in `exclude` nel file --spec",
+        )
+    unknown = [c for c in spec.exclude if c not in raw.columns]
+    if unknown:
+        _stop(f"colonne in `exclude` che non esistono: {', '.join(unknown)}",
+              "correggi i nomi nel file --spec (contano maiuscole e spazi)")  # fmt: skip
+    if delimiter != ",":
+        shown = "tab" if delimiter == "\t" else repr(delimiter)
+        actions.append(
+            Action(
+                column=None,
+                outcome="handled",
+                label="separatore",
+                description=f"separatore {shown} -> ','",
+            )  # fmt: skip
+        )
+    missing = set(PANDAS_NA_VALUES) | set(MISSING_CODES) | set(spec.na_values)
+    out = raw.copy()
+    drop: list[str] = []
+    for col in raw.columns:
+        values = raw[col]
+        stripped = values.str.strip()
+        padded = int((stripped != values).sum())
+        if padded and col not in spec.exclude:
+            # ", " come separatore (Adult di UCI): lo spazio fa parte del valore per pandas.
+            values = out[col] = stripped
+            actions.append(
+                Action(column=col, outcome="handled", label="spazi",
+                       description=f"{padded} valori con spazi all'inizio o alla fine: tolti")
+            )  # fmt: skip
+        if col in spec.exclude:
+            drop.append(col)
+            actions.append(
+                Action(
+                    column=col,
+                    outcome="excluded",
+                    label="esclusa da te",
+                    description="esclusa da te",
+                )
+            )
+            continue
+        user_codes = sorted(set(values) & set(spec.na_values))
+        pandas_missing = values.isin(PANDAS_NA_VALUES) | values.isin(user_codes)
+        present = values[~pandas_missing]
+        if present.empty:
+            drop.append(col)
+            actions.append(
+                Action(column=col, outcome="excluded", label="vuota", description="colonna vuota")
+            )
+            continue
+        if present.nunique() == 1:
+            drop.append(col)
+            actions.append(
+                Action(
+                    column=col, outcome="excluded", label="costante", description="colonna costante"
+                )
+            )
+            continue
+        number = _numeric(col, values, missing, spec, actions)
+        if number is not None:
+            out[col] = number
+            _sentinels(col, number, actions)
+            continue
+        if _looks_numeric(present):
+            numbers = pd.to_numeric(present)
+            _sentinels(col, numbers, actions)
+            if (numbers % 1 == 0).all() and numbers.nunique() == len(present) > 30:
+                actions.append(
+                    Action(column=col, outcome="declared", label="interi tutti distinti",
+                           description="interi tutti distinti: se è un identificativo, mettilo "
+                           "in `exclude`")
+                )  # fmt: skip
+            continue
+        fmt, ambiguous = _date_format(present, spec)
+        if fmt or ambiguous:
+            drop.append(col)
+            what = f"date nel formato {fmt}" if fmt else (
+                f"date ambigue ({' o '.join(ambiguous)}), non usate"
+            )  # fmt: skip
+            actions.append(
+                Action(column=col, outcome="excluded", label="data",
+                       description=f"{what}: tenute fuori dalle feature")
+            )  # fmt: skip
+            continue
+        if present.nunique() > MAX_UNIQUE_SHARE * len(values):
+            drop.append(col)
+            actions.append(
+                Action(column=col, outcome="excluded", label="testo",
+                       description="testo con più della metà dei valori distinti (identificativi "
+                       "o note): non codificabile come categoria")
+            )  # fmt: skip
+    duplicates = int(raw.duplicated().sum())
+    if duplicates:
+        actions.append(
+            Action(column=None, outcome="declared", label="duplicati",
+                   description=f"{duplicates} righe duplicate esatte (le toglie la preparazione)")
+        )  # fmt: skip
+    return out.drop(columns=drop)
+
+
+def _looks_numeric(present: pd.Series) -> bool:
+    return bool(present.str.strip().str.fullmatch(PATTERNS["plain"]).all())
+
+
+def ingest_file(
+    path: Path, spec: DataSpec | None = None
+) -> tuple[IngestReport, pd.DataFrame | None]:
+    """Legge il file e decide: tabella canonica (con le azioni) oppure rifiuto con il rimedio."""
+    spec = spec or DataSpec()
+    raw = path.read_bytes()
+    report = IngestReport(
+        source_file=path.name, source_sha256=hashlib.sha256(raw).hexdigest(), spec=spec
+    )
+    actions: list[Action] = []
+    try:
+        text = _decode(raw, spec, actions)
+        _check_limits(text)
+        delimiter = _delimiter(text, spec)
+        table = _canonical(text, delimiter, spec, actions)
+    except _Stop as stop:
+        return report.model_copy(update={"rejected": stop.rejection, "actions": actions}), None
+    changed = any(a.outcome != "declared" for a in actions)
+    update = {"actions": actions, "changed": changed, "rows": len(table)}
+    return report.model_copy(update=update), table
+
+
+def write_canonical(table: pd.DataFrame, path: Path) -> str:
+    """Scrive la tabella canonica (UTF-8, virgola, punto decimale) e ne restituisce lo sha256."""
+    table.to_csv(path, index=False, lineterminator="\n")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+INGEST_FILE = "ingest.json"
+SOURCE_DIR = "source"
+
+
+def load_ingest(run: Run) -> IngestReport | None:
+    path = run.root / INGEST_FILE
+    if not path.is_file():
+        return None
+    return IngestReport.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def ingest_run(run: Run, spec: DataSpec | None = None) -> IngestReport:
+    """Una volta per run: l'originale va in `source/`, la tabella canonica in `input/`.
+
+    `ingest.json` e `source/` stanno fuori da `artifacts/` e `scripts/`: gli agenti non li scrivono.
+    """
+    done = load_ingest(run)
+    if done is not None:
+        return done
+    original = next(p for p in sorted(run.input_dir.iterdir()) if p.is_file())
+    report, table = ingest_file(original, spec)
+    source = run.root / SOURCE_DIR
+    source.mkdir(exist_ok=True)
+    kept = source / original.name
+    shutil.copy2(original, kept)
+    kept.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+    if table is not None and report.changed:
+        canonical = run.input_dir / f"{original.stem}.csv"
+        original.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        original.unlink()
+        sha = write_canonical(table, canonical)
+        canonical.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+        report = report.model_copy(update={"canonical_sha256": sha})
+    elif table is not None:
+        report = report.model_copy(update={"canonical_sha256": report.source_sha256})
+    (run.root / INGEST_FILE).write_text(report.model_dump_json(indent=1), encoding="utf-8")
+    run.log(
+        "ingest",
+        changed=report.changed,
+        rejected=report.rejected.reason if report.rejected else None,
+        actions=[f"{a.outcome}:{a.label}:{a.column}" for a in report.actions],
+        canonical_sha256=report.canonical_sha256,
+    )
+    return report

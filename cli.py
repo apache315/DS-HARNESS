@@ -11,8 +11,11 @@ import os
 import sys
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from harness.checks import load_artifact
 from harness.events import load_prices, summarize
+from harness.ingest import load_ingest
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import (
@@ -26,7 +29,7 @@ from harness.orchestrator import (
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
 from harness.report import threshold_verdict
 from harness.run import Run
-from harness.schemas import AgentSpec, Brief, Metrics, load_spec
+from harness.schemas import AgentSpec, Brief, DataSpec, Metrics, load_spec
 from harness.tools import ToolRegistry, default_registry
 
 ROOT = Path(__file__).parent
@@ -119,25 +122,28 @@ def format_pipeline(result: PipelineResult) -> str:
     return "\n".join(lines)
 
 
+def load_data_spec(path: Path) -> DataSpec:
+    """Il file di dichiarazioni dell'utente: chiavi sconosciute o valori sbagliati = errore."""
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        return DataSpec.model_validate(data)
+    except ValidationError as e:
+        errors = (f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+        raise ValueError("; ".join(errors)) from None
+
+
 def check_csv(path: Path) -> str | None:
-    """Un problema del file spiegato subito, invece di un agente che fallisce a metà."""
+    """Un problema del file spiegato subito; formato, codifica e valori li controlla l'ingresso."""
     if not path.is_file():
         return f"file non trovato: {path}"
     if path.suffix.lower() != ".csv":
         return f"{path.name}: serve un file CSV (.csv); da Excel: File > Salva come > CSV"
-    import pandas as pd
-
-    try:
-        df = pd.read_csv(path)
-    except (ValueError, UnicodeDecodeError, OSError) as e:
-        return f"{path.name} non è un CSV leggibile ({type(e).__name__}: {e})"
-    if df.shape[1] < 2:
-        return (
-            f"{path.name} ha {df.shape[1]} colonna: servono le variabili e la colonna da "
-            "prevedere (se il separatore è ';', salva il file con la virgola)"
-        )
-    if len(df) < MIN_ROWS:
-        return f"{path.name} ha {len(df)} righe: ne servono almeno {MIN_ROWS}"
+    with path.open("rb") as f:
+        rows = sum(1 for line in f if line.strip()) - 1
+    if rows < MIN_ROWS:
+        return f"{path.name} ha {rows} righe: ne servono almeno {MIN_ROWS}"
     return None
 
 
@@ -146,6 +152,17 @@ def summarize_result(run: Run, result: PipelineResult) -> str:
     brief = load_artifact(run, "brief.json", Brief)
     metrics = load_artifact(run, "metrics.json", Metrics)
     lines = ["", "Risultato"]
+    if result.status == "rejected":
+        ingest = load_ingest(run)
+        stop = ingest.rejected if ingest else None
+        lines.append(
+            f"  esito: dati non accettati, nessun agente avviato ({stop.reason if stop else ''})"
+        )
+        lines += [f"  {d}" for d in (stop.details if stop else [])]
+        if stop:
+            lines.append(f"  cosa fare: {stop.remedy}; poi rilancia `run` con --spec")
+        lines.append(f"  file del run: {run.root}")
+        return "\n".join(lines)
     if result.status == "approved":
         lines.append("  esito: approvato, il modello supera la baseline e le verifiche automatiche")
     elif result.status == "not_converged":
@@ -177,6 +194,12 @@ def summarize_result(run: Run, result: PipelineResult) -> str:
 def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient | None) -> int:
     if args.command == "run" and (problem := check_csv(args.data)):
         parser.error(problem)
+    data_spec = None
+    if args.command == "run" and args.spec:
+        try:
+            data_spec = load_data_spec(args.spec)
+        except (OSError, ValueError) as e:
+            parser.error(f"file --spec non valido: {e}")
     if args.command == "resume":
         try:
             run, goal = Run.open(args.run), resume_goal(args.run)
@@ -206,7 +229,9 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     run.update_manifest(server=server, sampling=describe() if describe else None)
     print(f"run: {run.root}")
     prices = load_prices(ROOT / "prices.toml")
-    result = run_pipeline(run, goal, client, specs, registry, prices, stages=stages)
+    result = run_pipeline(
+        run, goal, client, specs, registry, prices, stages=stages, data_spec=data_spec
+    )
     print("\nDettaglio per fase")
     print(format_pipeline(result))
     print(summarize_result(run, result))
@@ -236,6 +261,12 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         'abbandona (colonna churn = yes). Soglia 0.75."',
     )
     r.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    r.add_argument(
+        "--spec",
+        type=Path,
+        help="file YAML con ciò che il codice non può sapere: encoding, delimiter, decimal, "
+        "na_values, exclude, date_format (vedi README)",
+    )
     r.add_argument(
         "--with-evaluator",
         action="store_true",

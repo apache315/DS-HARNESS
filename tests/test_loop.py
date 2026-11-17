@@ -61,21 +61,21 @@ def test_happy_path_from_recorded_responses(run):
     )
     result = run_agent(spec, "Analizza i dati.", run, client, default_registry(), prices)
 
+    # Lo script scrive il rapporto valido al passo 3: l'agente si ferma senza il passo di chiusura.
     assert result.status == "completed" and result.errors == []
-    assert result.steps == 4 and result.usage.input_tokens == 200 + 320 + 900 + 1100
-    assert result.usage.output_tokens == 40 + 40 + 150 + 20
-    assert result.cost_usd == pytest.approx((2520 * 3.0 + 250 * 15.0) / 1_000_000)
-    assert result.final_text.startswith("Rapporto qualit")
+    assert result.steps == 3 and result.usage.input_tokens == 200 + 320 + 900
+    assert result.usage.output_tokens == 40 + 40 + 150
+    assert result.cost_usd == pytest.approx((1420 * 3.0 + 230 * 15.0) / 1_000_000)
     report = json.loads((run.artifacts_dir / "quality_report.json").read_text())
     assert report["rows_in"] == 8 and report["missing_by_column"] == {"income": 2}
 
     expected = ["run_start", "agent_start"] + ["model_call", "tool_call"] * 2
-    expected += ["model_call", "script_run", "tool_call", "model_call", "agent_end"]
+    expected += ["model_call", "script_run", "tool_call", "outputs_complete", "agent_end"]
     assert kinds(run) == expected
     stats = summarize(run.root / "events.jsonl")["data_engineer"]
     assert (
-        stats.steps == 4
-        and stats.input_tokens == 2520
+        stats.steps == 3
+        and stats.input_tokens == 1420
         and stats.cost_usd == pytest.approx(result.cost_usd)
     )
     end = read_events(run.root / "events.jsonl")[-1]
@@ -83,7 +83,8 @@ def test_happy_path_from_recorded_responses(run):
 
 
 def test_model_sees_clean_context_tools_and_paths(run):
-    client = ReplayClient([reply(calls=(WRITE_REPORT,)), reply("fatto")])
+    listing = tool_call("list_files", "w", path="input")
+    client = ReplayClient([reply(calls=(listing,)), reply(calls=(WRITE_REPORT,))])
     go(run, client)
     first, second = client.calls
     assert len(first.messages) == 1 and first.system == "SYSTEM" and first.model == "m"
@@ -224,10 +225,10 @@ def test_agent_writes_the_report_with_a_script_and_cannot_write_it_by_hand(run):
     client = ReplayClient(
         [
             reply(calls=(script,)),
-            reply(calls=(tool_call("run_python", "b", path="scripts/profilo.py"),)),
             reply(calls=(tool_call("query_duckdb", "c", sql="SELECT count(*) FROM sample"),)),
             reply(calls=(hand,)),
-            reply("Fatto."),
+            reply(calls=(tool_call("run_python", "b", path="scripts/profilo.py"),)),
+            reply("non dovrebbe essere chiamato"),
         ]
     )
     spec = make_spec(
@@ -236,15 +237,13 @@ def test_agent_writes_the_report_with_a_script_and_cannot_write_it_by_hand(run):
     )
     result = run_agent(spec, "TASK", run, client, default_registry())
 
-    assert result.status == "completed" and result.steps == 5
-    script_out = client.calls[2].messages[-1].tool_results[0]
-    assert not script_out.is_error and '"rows": 8' in script_out.content
-    assert '"income": 2' in script_out.content
-    assert client.calls[3].messages[-1].tool_results[0].content.endswith("8")
-    refused = client.calls[4].messages[-1].tool_results[0]
+    assert result.status == "completed" and result.steps == 4  # fermo appena lo script scrive
+    assert client.calls[2].messages[-1].tool_results[0].content.endswith("8")
+    refused = client.calls[3].messages[-1].tool_results[0]
     assert refused.is_error and "lo scrive solo uno script" in refused.content
     report = json.loads((run.artifacts_dir / "quality_report.json").read_text())
     assert report["rows_in"] == 8  # il numero dello script, non quello scritto a mano
+    assert report["missing_by_column"] == {"income": 2}
     events = read_events(run.root / "events.jsonl")
     assert [e["kind"] for e in events].count("script_run") == 1
 
@@ -253,10 +252,10 @@ def test_invalid_output_gets_one_retry_with_the_schema_error(run):
     bad = tool_call("write_file", "w1", path="artifacts/brief.json", content="{}")
     fixed = tool_call("write_file", "w2", path="artifacts/brief.json", content=json.dumps(REPORT))
     client = ReplayClient(
-        [reply(calls=(bad,)), reply("fatto"), reply(calls=(fixed,)), reply("ora sì")]
+        [reply(calls=(bad,)), reply("fatto"), reply(calls=(fixed,)), reply("mai chiamato")]
     )
     result = go(run, client)
-    assert result.status == "completed" and result.steps == 4 and result.errors == []
+    assert result.status == "completed" and result.steps == 3 and result.errors == []
     feedback = client.calls[2].messages[-1]
     assert (
         feedback.role == "user"
@@ -318,25 +317,25 @@ def test_loop_compacts_when_the_window_is_nearly_full_and_shrinks_the_output_roo
     read = tool_call("read_file", "b", path="artifacts/big.txt")
     ls = tool_call("list_files", "c", path="input")
     replies = [
-        reply(calls=(big,), in_tokens=700),
-        reply(calls=(read,), in_tokens=700),
-        reply(calls=(ls,), in_tokens=700),
-        reply(calls=(ls,), in_tokens=700),
-        reply(calls=(WRITE_REPORT,), in_tokens=700),
-        reply("fatto", in_tokens=700),
+        reply(calls=(big,), in_tokens=800),
+        reply(calls=(read,), in_tokens=800),
+        reply(calls=(ls,), in_tokens=800),
+        reply(calls=(ls,), in_tokens=800),
+        reply(calls=(WRITE_REPORT,), in_tokens=800),
+        reply("fatto", in_tokens=800),
     ]
     client = ReplayClient(replies)
     result = go(run, client, max_context=1000)
     assert result.status == "completed"
 
     events = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "context_compacted"]
-    assert events and events[0]["saved_chars"] > 1000 and events[0]["input_tokens"] == 700
+    assert events and events[0]["saved_chars"] > 1000 and events[0]["input_tokens"] == 800
     last = client.calls[-1]
     old_read = next(m for m in last.messages if m.tool_results and m.tool_results[0].call_id == "b")
     assert old_read.tool_results[0].content.startswith("[abbreviato]")
     old_write = next(m for m in last.messages if m.tool_calls and m.tool_calls[0].id == "a")
     assert old_write.tool_calls[0].args["content"].startswith("[abbreviato]")
-    # finestra 1000, input 700: restano 236 token, ma non meno di 256
+    # finestra 1000, input 800: restano 136 token, ma non meno di 256
     assert client.calls[1].max_tokens == 256 and client.calls[0].max_tokens == 1000 - 64
 
 
@@ -371,3 +370,40 @@ def test_every_agent_declares_a_time_limit():
         assert "\nmax_seconds:" in text.split("---")[1], path.name
         spec = load_spec(path, default_registry().names())
         assert 0 < spec.max_seconds <= 900
+
+
+def test_compacted_scripts_carry_no_code_to_copy_and_cannot_be_written_back(run):
+    from harness.loop import COMPACT_MARK, compact_messages
+    from harness.tools import default_registry
+
+    msgs = long_turns(4)
+    compact_messages(msgs, keep_recent=2)
+    old = msgs[1].tool_calls[0].args["content"]
+    assert old.startswith(COMPACT_MARK) and "x" not in old and "non va riscritto" in old
+    out = default_registry().execute("write_file", {"path": "scripts/s0.py", "content": old}, run)
+    assert out.is_error and "nota di contesto" in out.content
+
+
+def test_the_agent_stops_as_soon_as_its_outputs_are_written_and_valid(run):
+    client = ReplayClient([reply(calls=(WRITE_REPORT,)), reply("non dovrebbe essere chiamato")])
+    result = go(run, client)
+    assert result.status == "completed" and result.steps == 1 and len(client.calls) == 1
+    done = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "outputs_complete"]
+    assert done == [{**done[0], "agent": "data_engineer", "step": 1, "outputs": ["brief.json"]}]
+
+
+def test_an_output_left_by_a_previous_round_must_be_rewritten_before_stopping(run):
+    """Al ritorno dell'orchestratore l'uscita vecchia è valida ma non basta: va riscritta."""
+    old = run.artifacts_dir / "brief.json"
+    old.write_text(json.dumps({**REPORT, "threshold": 0.7}))  # scritto in un giro precedente
+    listing = tool_call("list_files", "l", path="artifacts")
+    client = ReplayClient([reply(calls=(listing,)), reply(calls=(WRITE_REPORT,)), reply("mai")])
+    result = go(run, client)
+    assert result.status == "completed" and result.steps == 2
+
+
+def test_no_stop_when_a_tool_of_the_same_step_failed(run):
+    broken = tool_call("read_file", "r", path="input/non_esiste.csv")
+    client = ReplayClient([reply(calls=(WRITE_REPORT, broken)), reply("ho finito")])
+    result = go(run, client)
+    assert result.status == "completed" and result.steps == 2  # chiude l'agente, non il loop

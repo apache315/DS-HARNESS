@@ -71,15 +71,17 @@ uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di
 uv run python cli.py run --data X.csv --goal "..." --with-evaluator   # aggiunge l'Evaluator (spento di default)
 make bench-evaluator                      # esperimento con difetti nel Modeler, con e senza Evaluator (~45 min)
 make bench-general                        # criterio di M7: diabetes (regressione) e wine (3 classi) contro riferimenti a mano (~6 min)
+make bench-real                           # R5: CSV sporchi e ambigui (gestiti, rifiutati, poi dichiarati con --spec)
+make bench-public                         # R5: Adult e Bank Marketing di UCI dal file originale (scaricati una volta, sha256 verificato)
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
-`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `profile`, `orchestrator`,
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `profile`, `orchestrator`,
 `report`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `make_general`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/` versionato; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/` ed `expected_public/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
@@ -88,11 +90,13 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 ## Stato
 
 **Roadmap completa (M0-M8, tag `m2.1`-`m8`).** R1 e R2 fatti (revisione su sicurezza, ottimizzazioni e semplicità:
-[docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)); R3 fatto. Prossimo passo R4 nella sezione 9 di
-[docs/PLAN.md](docs/PLAN.md). Storia, misure e riserve di ogni milestone: [docs/REPORT.md](docs/REPORT.md), in fondo.
+[docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)); R3 fatto. R5 (dati reali difficili) in corso secondo
+[docs/PIANO_R5.md](docs/PIANO_R5.md): R5.1 e R5.2 fatti (tag `r5.1`, `r5.2`; esiti nella sezione 7), prossimo R5.3;
+R4 dopo R5. Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
 
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0
 le ripetizioni non sono indipendenti; ogni modifica a un prompt va seguita da un benchmark; Evaluator spento di
 default; la chiave NVIDIA è in `.env` come `NVIDIA_API_KEY` (non caricata: `cli.py` legge solo le righe `KDD_*`), solo
 per dati pubblici. R3 fatto: Gemma, Nemotron Ultra e Nemotron Super danno gli stessi esiti su M2.2, M4 e M7;
-l'Evaluator non aggiunge nulla alle verifiche del codice (sezioni 9-10 di `docs/REVISIONE_R1.md`). Resta R4.
+l'Evaluator non aggiunge nulla alle verifiche del codice (sezioni 9-10 di `docs/REVISIONE_R1.md`). Il loop ferma
+un agente appena le sue uscite sono riscritte e valide (R5.2).

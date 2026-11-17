@@ -1,0 +1,11 @@
+{
+  "dataset": "ragged_rows",
+  "target": "class",
+  "metric": "roc_auc",
+  "outcome": "rejected",
+  "cause": "numero diverso di colonne",
+  "fix": null,
+  "planted": {},
+  "description": "5 righe con un campo in più (separatore dentro un testo senza virgolette)",
+  "reference": null
+}

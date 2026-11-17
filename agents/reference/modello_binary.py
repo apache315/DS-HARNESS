@@ -28,7 +28,9 @@ def make(est):
     pre = ColumnTransformer([
         ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", StandardScaler())]), num),
         ("cat", Pipeline([("i", SimpleImputer(strategy="most_frequent")),
-                          ("o", OneHotEncoder(handle_unknown="ignore", sparse_output=not big))]), cat)])
+                          ("o", OneHotEncoder(handle_unknown="infrequent_if_exist",  # categorie rare
+                                              min_frequency=5, max_categories=50,     # in un gruppo
+                                              sparse_output=not big))]), cat)])
     return Pipeline([("pre", pre), ("clf", est)])
 
 

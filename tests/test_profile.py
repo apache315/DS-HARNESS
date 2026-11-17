@@ -8,8 +8,8 @@ import pandas as pd
 import pytest
 from pandas._libs.parsers import STR_NA_VALUES
 
+from harness.ingest import PANDAS_NA_VALUES
 from harness.profile import (
-    PANDAS_NA_VALUES,
     PROFILE_FILE,
     SUMMARY_CHARS,
     add_target,

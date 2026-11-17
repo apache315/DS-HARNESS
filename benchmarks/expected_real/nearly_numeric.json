@@ -1,0 +1,22 @@
+{
+  "dataset": "nearly_numeric",
+  "target": "class",
+  "metric": "roc_auc",
+  "outcome": "rejected",
+  "cause": "dei valori sono numeri",
+  "fix": {
+    "na_values": [
+      "unknown"
+    ]
+  },
+  "planted": {},
+  "description": "durata con il 3% di valori 'unknown', che non è nell'elenco dei mancanti",
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.7731,
+    "test": 0.8099,
+    "ci_low": 0.7523,
+    "ci_high": 0.8623,
+    "n_test": 300
+  }
+}

@@ -15,7 +15,9 @@ from pathlib import Path
 import duckdb
 from pydantic import BaseModel, Field, ValidationError
 
+from harness.ingest import csv_view_sql
 from harness.models import INVALID_ARGS_KEY, ToolResult, ToolSpec
+from harness.profile import load_profile
 from harness.run import MAX_RUN_BYTES, Run
 from harness.sandbox import run_python as sandbox_run_python
 
@@ -31,6 +33,17 @@ SCRIPT_ONLY_ARTIFACTS = {"metrics.json", "clean.parquet", "quality_report.json"}
 # Scritto solo dall'harness: decide se una fase è superata.
 HARNESS_ARTIFACTS = {"checks.json"}
 QUERY_TIMEOUT_S = 20.0
+COMPACT_MARK = "[abbreviato] "  # marca del contesto compattato dal loop (loop.py)
+MAX_SCRIPT_S = 300
+ROWS_PER_EXTRA_SECOND = 500  # misurato in R5: foresta in CV ~1,5 s ogni 1.000 righe di train
+
+
+def script_seconds(run: Run, requested: int) -> int:
+    """Il tempo di uno script lo decide il codice in base ai dati, non solo l'agente."""
+    profile = load_profile(run)
+    if profile is None:
+        return requested
+    return min(MAX_SCRIPT_S, max(requested, 60 + profile.rows // ROWS_PER_EXTRA_SECOND))
 
 
 class ReadFileArgs(BaseModel):
@@ -146,19 +159,24 @@ def _read_file(run: Run, a: ReadFileArgs) -> str:
         raise ToolError(
             f"{a.path} è troppo grande per read_file ({size} byte): usa query_duckdb o uno script"
         )
-    lines = target.read_text(encoding="utf-8").splitlines()
-    total = len(lines)
+    out: list[str] = []
+    chars, total, truncated = 0, 0, False
+    # Riga per riga: in memoria solo le righe chieste, non il file intero.
+    with target.open(encoding="utf-8", newline="") as f:
+        for i, raw in enumerate(f):
+            total = i + 1
+            if i < a.offset or len(out) >= a.limit or truncated:
+                continue
+            line = raw.rstrip("\r\n")
+            if out and chars + len(line) + 1 > MAX_READ_CHARS:
+                truncated = True
+                continue
+            out.append(line)
+            chars += len(line) + 1
     if total == 0:
         return f"[{a.path}: file vuoto]"
     if a.offset >= total:
         raise ValueError(f"offset {a.offset} oltre la fine del file ({total} righe)")
-    out: list[str] = []
-    size = 0
-    for line in lines[a.offset : a.offset + a.limit]:
-        if out and size + len(line) + 1 > MAX_READ_CHARS:
-            break
-        out.append(line)
-        size += len(line) + 1
     end = a.offset + len(out)
     header = f"[{a.path}: righe {a.offset}-{end - 1} di {total}"
     if end < total:
@@ -183,6 +201,11 @@ def _write_file(run: Run, a: WriteFileArgs) -> str:
             raise ToolError(f"{target.name} è scritto solo dall'harness")
     if target.exists() and not target.is_file():
         raise ToolError(f"{a.path} esiste e non è un file regolare")
+    if a.content.startswith(COMPACT_MARK):
+        raise ToolError(
+            "il contenuto è una nota di contesto abbreviato, non un file: se lo hai già scritto ed "
+            "eseguito vai avanti con il passo successivo, altrimenti scrivi il contenuto completo"
+        )
     # Un modello piccolo che ha perso il contesto riscrive lo stesso file in ciclo: glielo si dice.
     if target.is_file() and target.read_text(encoding="utf-8", errors="replace") == a.content:
         return (
@@ -239,16 +262,18 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
     if run.disk_usage() > MAX_RUN_BYTES:
         raise ToolError("spazio del run esaurito: nessuno script può più essere eseguito")
     # stdout e stderr insieme restano sotto il tetto: metà ciascuno.
-    res = sandbox_run_python(script, run.root, a.timeout_s, max_output_chars=MAX_RESULT_CHARS // 2)
+    seconds = script_seconds(run, a.timeout_s)
+    res = sandbox_run_python(script, run.root, seconds, max_output_chars=MAX_RESULT_CHARS // 2)
     run.log(
         "script_run",
         script=a.path,
         exit_code=res.exit_code,
         timed_out=res.timed_out,
+        timeout_s=seconds,
         duration_s=round(res.duration_s, 3),
     )
     if res.timed_out:
-        head = f"[TIMEOUT dopo {a.timeout_s}s: processo terminato]"
+        head = f"[TIMEOUT dopo {seconds}s: processo terminato]"
     else:
         head = f"[exit_code={res.exit_code}, durata {res.duration_s:.1f}s]"
     parts = [head, "--- stdout ---", res.stdout]
@@ -275,13 +300,16 @@ def _query_duckdb(run: Run, a: QueryDuckdbArgs) -> str:
     con = duckdb.connect(":memory:")
     try:
         views: list[str] = []
-        readers = {".csv": "read_csv_auto", ".parquet": "read_parquet"}
+        readers = {
+            ".csv": csv_view_sql,
+            ".parquet": lambda f: f"read_parquet({_sql_quote(str(f))})",
+        }
         for folder in (run.input_dir, run.artifacts_dir):  # input/ vince in caso di nomi uguali
             for f in sorted(folder.iterdir()):
                 name = _view_name(f)
                 is_plain = f.is_file() and not f.is_symlink()  # niente FIFO né symlink
                 if is_plain and f.suffix in readers and name not in views:
-                    source = f"{readers[f.suffix]}({_sql_quote(str(f))})"
+                    source = readers[f.suffix](f)  # CSV letti come pandas: stessi tipi e mancanti
                     con.execute(f'CREATE VIEW "{name}" AS SELECT * FROM {source}')
                     views.append(name)
         # Create le viste, si chiude l'accesso esterno: la query vede solo input/ e artifacts/,

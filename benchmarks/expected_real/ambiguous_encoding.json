@@ -1,0 +1,20 @@
+{
+  "dataset": "ambiguous_encoding",
+  "target": "class",
+  "metric": "roc_auc",
+  "outcome": "rejected",
+  "cause": "UTF-8",
+  "fix": {
+    "encoding": "cp1252"
+  },
+  "planted": {},
+  "description": "credit-g in cp1252 (Excel su Windows) con lettere accentate",
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.7696,
+    "test": 0.8058,
+    "ci_low": 0.7494,
+    "ci_high": 0.859,
+    "n_test": 300
+  }
+}
