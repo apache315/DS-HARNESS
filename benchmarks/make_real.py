@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
@@ -133,9 +134,11 @@ VARIANTS: dict[str, Callable[[pd.DataFrame, np.random.Generator], Variant]] = {
 }
 
 
-def reference(df: pd.DataFrame) -> dict:
-    """Pipeline manuale sulla tabella pulita: split fisso, logistica con one-hot, IC bootstrap."""
-    X, y = df.drop(columns=TARGET), (df[TARGET] == "bad").astype(int)
+def reference(
+    df: pd.DataFrame, target: str = TARGET, positive: str = "bad", model: str = "logistic"
+) -> dict:
+    """Pipeline manuale sulla tabella pulita: split fisso, modello con one-hot, IC bootstrap."""
+    X, y = df.drop(columns=target), (df[target].astype(str) == positive).astype(int)
     X_tr, X_te, y_tr, y_te = train_test_split(
         X, y, test_size=TEST_FRACTION, random_state=SEED, stratify=y
     )
@@ -147,10 +150,14 @@ def reference(df: pd.DataFrame) -> dict:
                           ("o", OneHotEncoder(handle_unknown="infrequent_if_exist",
                                               min_frequency=5))]), cat),
     ])  # fmt: skip
-    model = Pipeline([("pre", pre), ("clf", LogisticRegression(C=0.1, max_iter=1000))])
+    clf = (
+        LogisticRegression(C=0.1, max_iter=1000) if model == "logistic"
+        else RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED)
+    )  # fmt: skip
+    pipe = Pipeline([("pre", pre), ("clf", clf)])
     cv = StratifiedKFold(5, shuffle=True, random_state=SEED)
-    cvs = cross_val_score(model, X_tr, y_tr, cv=cv, scoring="roc_auc")
-    p = model.fit(X_tr, y_tr).predict_proba(X_te)[:, 1]
+    cvs = cross_val_score(pipe, X_tr, y_tr, cv=cv, scoring="roc_auc")
+    p = pipe.fit(X_tr, y_tr).predict_proba(X_te)[:, 1]
     rng, yt, boots = np.random.default_rng(SEED), y_te.to_numpy(), []
     for _ in range(BOOTSTRAP):
         i = rng.integers(0, len(yt), len(yt))
@@ -158,7 +165,7 @@ def reference(df: pd.DataFrame) -> dict:
             boots.append(roc_auc_score(yt[i], p[i]))
     lo, hi = np.percentile(boots, [2.5, 97.5])
     return {
-        "model": "logistic", "cv_mean": round(float(cvs.mean()), 4),
+        "model": model, "cv_mean": round(float(cvs.mean()), 4),
         "test": round(float(roc_auc_score(y_te, p)), 4),
         "ci_low": round(float(lo), 4), "ci_high": round(float(hi), 4), "n_test": len(y_te),
     }  # fmt: skip

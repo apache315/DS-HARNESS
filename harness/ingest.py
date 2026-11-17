@@ -301,6 +301,15 @@ def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action])
     drop: list[str] = []
     for col in raw.columns:
         values = raw[col]
+        stripped = values.str.strip()
+        padded = int((stripped != values).sum())
+        if padded and col not in spec.exclude:
+            # ", " come separatore (Adult di UCI): lo spazio fa parte del valore per pandas.
+            values = out[col] = stripped
+            actions.append(
+                Action(column=col, outcome="handled", label="spazi",
+                       description=f"{padded} valori con spazi all'inizio o alla fine: tolti")
+            )  # fmt: skip
         if col in spec.exclude:
             drop.append(col)
             actions.append(

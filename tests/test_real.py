@@ -114,3 +114,32 @@ def test_runner_rejects_without_model_calls_and_judges_the_fixed_runs(generated,
     assert "[nearly_numeric as_is 1] valid (rejected) OK" in out
     assert "[nearly_numeric with_fix 1] valid (approved)" in out
     assert "[ok] ragged_rows: rifiutato" in out
+
+
+def test_runner_uses_the_goal_of_each_dataset(generated, tmp_path):
+    """I dati pubblici hanno un loro obiettivo; senza, vale quello di credit-g."""
+    import json
+
+    from benchmarks.run_real import main
+    from harness.orchestrator import PipelineResult
+    from harness.preflight import Check
+
+    _, data, _ = generated
+    expected = tmp_path / "expected"
+    expected.mkdir()
+    exp = json.loads((data.parent / "expected" / "ragged_rows.json").read_text())
+    exp.update(outcome="approved", cause=None, goal="Prevedi y.")
+    (expected / "ragged_rows.json").write_text(json.dumps(exp))
+    goals = []
+
+    def runner(run, goal, *a, **kw):
+        goals.append(goal)
+        return PipelineResult(status="failed", stopped_at="plan", stages={})
+
+    main(
+        ["--data-dir", str(data), "--expected-dir", str(expected), "--repeats", "1",
+         "--runs-dir", str(tmp_path / "runs"), "--out-dir", str(tmp_path / "out")],
+        client_factory=lambda: None, preflight=lambda m, c=None: [Check("s", True, "ok")],
+        pipeline_runner=runner,
+    )  # fmt: skip
+    assert goals == ["Prevedi y."]

@@ -497,7 +497,7 @@ dal codice); `bench-general` ha ora 2 ripetizioni di default, come gli altri ben
 Fatto sul branch `r5.2`: ingresso dei dati in `harness/ingest.py` (gestito, escluso, dichiarato o rifiutato),
 file di dichiarazioni `--spec`, esito `rejected`, originale in `source/` e azioni in `ingest.json`, viste DuckDB
 come pandas, `read_file` riga per riga, tempo degli script dai dati, script di riferimento con righe senza target e
-categorie rare, dataset `benchmarks/make_real.py` e runner `make bench-real`. `make check`: 463 test verdi.
+categorie rare, dataset `benchmarks/make_real.py` e runner `make bench-real`. `make check`: 465 test verdi.
 Deviazione: i duplicati esatti l'ingresso li dichiara e non li toglie (li toglie già il Data Engineer e M2.2 lo
 misura). Caso trovato durante il lavoro: `1.169` accanto a `250` veniva letto come pandas (1,169); ora si ferma.
 
@@ -538,8 +538,24 @@ Riserve:
 - su `clean` il Data Engineer fa ancora 9 step invece di 6: Gemma scrive un `prepara.py` che fallisce e lo
   corregge al giro dopo (a temperatura 0 succede in entrambe le ripetizioni);
 - i secondi per run non si confrontano: Gemma ricaricata durante il giro produceva 35 token/s contro 55;
-- **Adult e Bank Marketing non fatti**: il criterio "approvati dal file originale" della tabella delle fasi resta
-  aperto.
+
+Dati pubblici reali (`make bench-public`, `real-20261117-104302`): Adult e Bank Marketing di UCI (CC BY 4.0),
+scaricati da URL fissi con sha256 verificato. Bank Marketing entra dal file originale (`;` gestito, `pdays` = 999
+dichiarato come sentinella, 12 duplicati dichiarati). Adult non ha intestazione: si aggiunge quella di
+`adult.names`, il resto dei byte resta com'è; si usa solo `adult.data` (32.561 righe), perché `adult.test` ha le
+etichette con il punto finale. In Adult ogni valore ha uno spazio davanti (", State-gov", anche nel target):
+l'ingresso ora toglie gli spazi intorno ai valori e lo dichiara per colonna.
+
+| Dataset | Pipeline | Riferimento a mano (migliore per CV) | Esito |
+| --- | --- | --- | --- |
+| Adult | approvato 2/2, random forest, test 0.921 | random forest 0.918 [0.913, 0.924] | ok |
+| Bank Marketing | approvato 2/2, random forest, test 0.945 | random forest 0.947 [0.942, 0.952] | ok |
+
+Nessuna colonna segnalata come leakage (la più alta: `duration` in Bank Marketing, AUC da sola 0.82). Il primo
+giro usava come riferimento la sola logistica e segnava "fuori" entrambi i run perché la pipeline andava meglio
+(0.921 sopra [0.903, 0.916]); con decine di migliaia di righe la random forest vince la CV. Il riferimento ora sceglie
+tra logistica e random forest con la CV, come la pipeline (scelta dell'utente); i riferimenti dei dati sintetici
+restano logistici e non cambiano.
 
 ### Possibilità aperte (non decise)
 

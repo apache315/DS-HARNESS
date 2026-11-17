@@ -1,7 +1,8 @@
 """Criterio di R5 sui dati sporchi: gestiti senza degrado, ambigui fermati e poi dichiarati.
 
 Uso: uv run python -m benchmarks.make_real && uv run python -m benchmarks.run_real
-Per ogni dataset di benchmarks/expected_real:
+(dati pubblici reali: make_public, poi --data-dir benchmarks/data/public --expected-dir
+benchmarks/expected_public). Per ogni dataset delle attese:
 - atteso `approved`: la pipeline sul file così com'è va approvata, con il test dentro l'intervallo
   del riferimento fatto a mano e ogni difetto piantato dichiarato dall'ingresso;
 - atteso `rejected`: il file così com'è si ferma all'ingresso con la causa attesa e nessuna chiamata
@@ -132,7 +133,7 @@ def main(
                             server=server)  # fmt: skip
         t0 = time.monotonic()
         result = pipeline_runner(
-            run, GOAL, client_factory(), specs, registry,
+            run, exp.get("goal") or GOAL, client_factory(), specs, registry,
             stages=pipeline_stages(False), data_spec=data_spec,
         )  # fmt: skip
         down = result.status == "failed" and (

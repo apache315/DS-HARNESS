@@ -1,0 +1,22 @@
+{
+  "dataset": "adult",
+  "target": "income",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "description": "Adult (UCI): reddito oltre 50.000 dollari; virgola seguita da spazio, '?' nelle categoriche, intestazione aggiunta da adult.names",
+  "goal": "Prevedi se una persona ha un reddito annuo oltre 50.000 dollari (income = >50K). Metrica ROC-AUC, soglia 0.75.",
+  "planted": {
+    "income": "handled",
+    "workclass": "handled"
+  },
+  "reference": {
+    "model": "random_forest",
+    "cv_mean": 0.9143,
+    "test": 0.9184,
+    "ci_low": 0.9127,
+    "ci_high": 0.9242,
+    "n_test": 9769
+  }
+}

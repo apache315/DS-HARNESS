@@ -84,6 +84,16 @@ def test_numbers_in_local_formats_and_coded_missing_are_converted_and_declared(t
     assert "'?'" in next(a.description for a in report.actions if a.column == "score")
 
 
+def test_spaces_after_the_separator_are_removed_and_declared(tmp_path):
+    rows = [f"{i}, {'ab'[i % 2]} , {i * 3}, {'?' if i % 7 == 0 else 'x'}" for i in range(60)]
+    report, table = ingest_file(write(tmp_path, "d.csv", "n,c,v,k\n" + "\n".join(rows)))
+    out = canonical_frame(table)
+    assert set(out["c"]) == {"a", "b"} and out["v"].iloc[2] == 6
+    assert set(out["k"]) == {"?", "x"}  # in una categorica il punto di domanda resta una categoria
+    assert {("c", "handled", "spazi"), ("v", "handled", "spazi")} <= labels(report)
+    assert report.changed
+
+
 def test_in_a_categorical_column_a_question_mark_stays_a_category(tmp_path):
     rows = [f"{i},{'?' if i % 5 == 0 else ('red' if i % 2 else 'blue')}" for i in range(60)]
     report, table = ingest_file(write(tmp_path, "d.csv", "x,colour\n" + "\n".join(rows)))
