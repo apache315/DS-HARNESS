@@ -358,3 +358,17 @@ def test_the_spec_file_is_read_and_checked(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         main([*args, "--spec", str(spec)], client=ReplayClient([]))
     assert e.value.code == 2 and "encodign" in capsys.readouterr().err
+
+
+def test_run_id_names_the_run_folder_and_open_shows_the_report(tmp_path, monkeypatch, capsys):
+    seen, opened = fake_pipeline(monkeypatch), []
+    monkeypatch.setattr("cli.webbrowser.open", opened.append)
+    args = ["run", "--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path / "r")]
+    assert main([*args, "--run-id", "ui-1", "--open"], client=ReplayClient([])) == 0
+    assert seen["run"].root == tmp_path / "r" / "ui-1"
+    assert opened == [(tmp_path / "r" / "ui-1" / "artifacts" / "report.html").resolve().as_uri()]
+    assert main([*args, "--run-id", "ui-2"], client=ReplayClient([])) == 0 and len(opened) == 1
+    for bad in ("../fuori", "a/b", "-x", "ui-1"):  # un nome, mai un percorso; mai uno già usato
+        with pytest.raises(SystemExit) as e:
+            main([*args, f"--run-id={bad}"], client=ReplayClient([]))
+        assert e.value.code == 2

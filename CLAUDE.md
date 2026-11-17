@@ -73,13 +73,14 @@ make bench-evaluator                      # esperimento con difetti nel Modeler,
 make bench-general                        # criterio di M7: diabetes (regressione) e wine (3 classi) contro riferimenti a mano (~6 min)
 make bench-real                           # R5: CSV sporchi e ambigui (gestiti, rifiutati, poi dichiarati con --spec)
 make bench-public                         # R5: Adult e Bank Marketing di UCI dal file originale (scaricati una volta, sha256 verificato)
+uv run python cli.py ui                   # pagina locale (127.0.0.1, token): carica il CSV, segui il run, leggi il report
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `profile`, `orchestrator`,
-`report`) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `doctor`) · `Makefile` ·
+`report`, `ui` = pagina locale) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `ui`, `doctor`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
 `benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/` ed `expected_public/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·
@@ -91,7 +92,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 **Roadmap completa (M0-M8, tag `m2.1`-`m8`).** R1 e R2 fatti (revisione su sicurezza, ottimizzazioni e semplicità:
 [docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)); R3 fatto. R5 (dati reali difficili) in corso secondo
-[docs/PIANO_R5.md](docs/PIANO_R5.md): R5.1, R5.2 e R5.3 fatti (tag `r5.1`, `r5.2`, `r5.3`; esiti nella sezione 7), prossimo R5.4;
+[docs/PIANO_R5.md](docs/PIANO_R5.md): R5.1-R5.4 fatti (tag `r5.1`-`r5.4`; esiti nella sezione 7), prossimo R5.5;
 R4 dopo R5. Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
 
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0

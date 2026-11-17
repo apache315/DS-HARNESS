@@ -27,7 +27,8 @@ from harness.schemas import (
 )
 
 CSS = (
-    "body{font-family:sans-serif;line-height:1.5;max-width:820px;margin:auto;padding:16px}"
+    ":root{color-scheme:light}body{font-family:sans-serif;line-height:1.5;max-width:820px;"
+    "margin:auto;padding:16px;background:#fff;color:#222}"
     "table{border-collapse:collapse;width:100%;margin:12px 0}"
     "th,td{border:1px solid #ccc;padding:6px;text-align:left}"
     ".banner{background:#f8d7da;border:1px solid #c0392b;padding:10px;font-weight:bold}"
@@ -156,7 +157,7 @@ def _num(x: float | None) -> str:
     return "" if x is None else f"{x:.4g}"
 
 
-def _understanding(p: DataProfile) -> str:
+def understanding(p: DataProfile) -> str:
     """Data understanding: grafici e tabelle dal profilo calcolato dal codice."""
     parts = [
         "<h2>Comprensione dei dati</h2>",
@@ -279,7 +280,7 @@ def render_report(run: Run) -> Path:
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
         _warnings(profile, quality),
-        _understanding(profile) if profile else "",
+        understanding(profile) if profile else "",
         _data(quality) if quality else "",
         _verdict(review) if review else _checks_only(),
         f"<h2>Problemi trovati durante il lavoro</h2><ul>{_items(history)}</ul>",

@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sys
+import webbrowser
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -28,7 +29,7 @@ from harness.orchestrator import (
 )
 from harness.preflight import Check, check_environment, failed, format_checks, server_entry
 from harness.report import threshold_verdict
-from harness.run import Run
+from harness.run import RUN_ID, Run
 from harness.schemas import AgentSpec, Brief, DataSpec, Metrics, Rejection, load_spec
 from harness.tools import ToolRegistry, default_registry
 
@@ -134,6 +135,12 @@ def load_data_spec(path: Path) -> DataSpec:
         raise ValueError("; ".join(errors)) from None
 
 
+def _run_id(value: str) -> str:
+    if not RUN_ID.fullmatch(value):
+        raise argparse.ArgumentTypeError("solo lettere, cifre, '-' e '_' (al più 80)")
+    return value
+
+
 def check_csv(path: Path) -> str | None:
     """Un problema del file spiegato subito; formato, codifica e valori li controlla l'ingresso."""
     if not path.is_file():
@@ -227,7 +234,11 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
             return 2
         server = describe_server(next(iter(specs.values())).model)
     if args.command == "run":
-        run, goal = Run.create(args.data, base=args.runs_dir), args.goal
+        try:
+            run = Run.create(args.data, base=args.runs_dir, run_id=args.run_id)
+        except FileExistsError:
+            parser.error(f"il run {args.run_id} esiste già")
+        goal = args.goal
     describe = getattr(client, "describe", None)
     run.update_manifest(server=server, sampling=describe() if describe else None)
     print(f"run: {run.root}")
@@ -238,6 +249,9 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     print("\nDettaglio per fase")
     print(format_pipeline(result))
     print(summarize_result(run, result))
+    report = run.artifacts_dir / "report.html"
+    if getattr(args, "open", False) and report.is_file():
+        webbrowser.open(report.resolve().as_uri())
     return 0 if result.status == "approved" else 1
 
 
@@ -271,12 +285,19 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         "na_values, exclude, date_format (vedi README)",
     )
     r.add_argument(
+        "--run-id", type=_run_id, help="nome della cartella del run (di solito automatico)"
+    )
+    r.add_argument("--open", action="store_true", help="apre il report nel browser a fine run")
+    r.add_argument(
         "--with-evaluator",
         action="store_true",
         help="aggiunge la revisione dell'Evaluator (spenta di default: vedi docs/decisions.md)",
     )
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
+    u = sub.add_parser("ui", help="pagina locale per lanciare e seguire un run (solo 127.0.0.1)")
+    u.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    u.add_argument("--no-browser", action="store_true", help="stampa l'indirizzo senza aprirlo")
     d = sub.add_parser("doctor", help="controlla che sandbox, server e modello siano pronti")
     d.add_argument("--agent", default="data_engineer")
     args = parser.parse_args(argv)
@@ -289,6 +310,12 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
             parser.error(f"KDD_EXTRA_BODY non è JSON valido: {e}")
         print(format_checks(checks))
         return 1 if failed(checks) else 0
+
+    if args.command == "ui":
+        from harness.ui import serve, subprocess_launcher
+
+        serve(args.runs_dir, subprocess_launcher(ROOT / "cli.py"), check_csv, not args.no_browser)
+        return 0
 
     if args.command in ("run", "resume"):
         return _pipeline_command(args, parser, registry, client)
