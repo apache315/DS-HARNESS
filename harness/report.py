@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from harness import ui_pages
 from harness.checks import load_artifact
 from harness.profile import load_profile
 from harness.run import Run
@@ -26,14 +27,9 @@ from harness.schemas import (
     strength,
 )
 
-CSS = (
-    ":root{color-scheme:light}body{font-family:sans-serif;line-height:1.5;max-width:820px;"
-    "margin:auto;padding:16px;background:#fff;color:#222}"
-    "table{border-collapse:collapse;width:100%;margin:12px 0}"
-    "th,td{border:1px solid #ccc;padding:6px;text-align:left}"
-    ".banner{background:#f8d7da;border:1px solid #c0392b;padding:10px;font-weight:bold}"
-    "svg{display:block;margin:8px 0}svg text{font:12px sans-serif;fill:#222}"
-    ".bar{fill:#4a78a8}.hot{fill:#c0392b}.small{font-size:13px;color:#555}"
+CSS = ui_pages.CSS + (  # lo stesso aspetto della pagina locale; il report resta un file a sé
+    ".banner{border-left:4px solid var(--stop);font-weight:600;padding:12px 16px;"
+    "border-radius:6px;background:color-mix(in srgb,var(--stop) 9%,var(--surface))}"
 )
 CHART_ROWS = 15
 TABLE_ROWS = 30
@@ -288,7 +284,8 @@ def render_report(run: Run) -> Path:
     ]
     page = (
         "<!doctype html><html lang='it'><head><meta charset='utf-8'><title>Report</title>"
-        f"<style>{CSS}</style></head><body>{''.join(parts)}</body></html>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<style>{CSS}</style></head><body><main>{''.join(parts)}</main></body></html>"
     )
     path = run.artifacts_dir / "report.html"
     path.write_text(page, encoding="utf-8")
