@@ -62,16 +62,19 @@ uv run python cli.py run --data percorso/del/tuo.csv \
   --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."
 ```
 
-Oppure dalla pagina locale, senza riga di comando:
+Oppure dalla pagina locale, senza riga di comando: fai doppio clic su **`Avvia kdd-agents.command`**
+nella cartella del progetto (puoi trascinarlo nel Dock), oppure
 
 ```bash
-uv run python cli.py ui
+make ui        # uguale a: uv run python cli.py ui
 ```
 
-Si apre il browser su una pagina servita solo a questo computer: carichi il CSV (fino a 200 MB) o ne
-scrivi il percorso, scrivi l'obiettivo e, se servono, le dichiarazioni. La pagina segue il run fase per
-fase, mostra il profilo dei dati appena è pronto, la causa se l'ingresso si ferma (con il modulo per
-rilanciare con la dichiarazione mancante) e alla fine il report. Il run è lo stesso di `cli.py run`.
+Si apre il browser su una pagina servita solo a questo computer; la pagina resta attiva finché è aperta
+la finestra del Terminale. Carichi il CSV (fino a 200 MB) o ne scrivi il percorso, scrivi cosa vuoi
+prevedere e, se servono, le dichiarazioni. La pagina segue l'analisi fase per fase, mostra il profilo dei
+dati appena è pronto, la causa se l'ingresso si ferma (con il modulo per rilanciare con la dichiarazione
+mancante) e alla fine il risultato e il report. Da **Cambia**, accanto al nome del modello, scegli server,
+modello e chiave API e li verifichi prima di partire. Il run è lo stesso di `cli.py run`.
 
 Come scrivere l'obiettivo (`--goal`):
 
@@ -150,7 +153,9 @@ sul test, test coerente con la validazione, numeri del report uguali a quelli ca
 
 ## Usare un altro server o modello
 
-Copia `.env.example` in `.env` e togli il `#` dalle righe che ti servono:
+Dalla pagina locale: **Cambia** accanto al nome del modello, poi **Salva e verifica** (scrive le righe
+`KDD_*` di `.env` e fa gli stessi controlli di `make doctor`). Oppure a mano: copia `.env.example` in
+`.env` e togli il `#` dalle righe che ti servono:
 
 ```bash
 cp .env.example .env

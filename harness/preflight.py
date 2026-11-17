@@ -17,6 +17,7 @@ from harness.models import Message, ModelClient, ModelError
 from harness.sandbox import sandbox_available
 
 MIN_CONTEXT = 8192  # sotto questa soglia il prompt degli agenti e i risultati dei tool non entrano
+DEFAULT_BASE_URL = "http://127.0.0.1:8888/v1"  # Unsloth Studio
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 

@@ -9,14 +9,15 @@ Nessun JavaScript: durante il run la pagina si ricarica da sola.
 
 import email.message
 import hmac
-import html
 import json
 import mmap
+import os
 import re
 import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import webbrowser
 from collections.abc import Callable
@@ -30,35 +31,27 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 from pydantic import ValidationError
 
+from harness import ui_pages
+from harness.checks import load_artifact
+from harness.preflight import DEFAULT_BASE_URL, Check, data_destination
 from harness.profile import load_profile
-from harness.report import understanding
+from harness.report import threshold_verdict, understanding
 from harness.run import RUN_ID, Run
-from harness.schemas import DataSpec, Rejection
+from harness.schemas import Brief, DataSpec, Metrics
 
 MAX_UPLOAD = 200 * 1024 * 1024  # il CSV caricato
 MAX_FIELDS = 64 * 1024  # tutto il resto del modulo
 MAX_HEADERS = 4096
 CHUNK = 1024 * 1024
-REFRESH_S = 2
 CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; "
     "frame-ancestors 'none'; base-uri 'none'"
 )
-STATUS = {"running": "in corso", "approved": "approvato", "not_converged": "non convergente",
-          "rejected": "fermato", "failed": "interrotto", "done": "fatto", "starting": "in avvio",
-          "not_started": "non partito"}  # fmt: skip
 TEXT_FIELDS = ("encoding", "delimiter", "decimal", "date_format", "time_column", "group_column")
 LIST_FIELDS = ("na_values", "exclude")  # separati da virgole nel modulo
-STYLE = (
-    ":root{color-scheme:light}body{font-family:sans-serif;line-height:1.5;max-width:820px;"
-    "margin:auto;padding:16px;background:#fff;color:#222}"
-    "label{display:block;margin-top:10px}input[type=text],textarea{width:100%}"
-    "fieldset{margin-top:14px}table{border-collapse:collapse;width:100%;margin:12px 0}"
-    "th,td{border:1px solid #ccc;padding:6px;text-align:left}.err{background:#f8d7da;"
-    "border:1px solid #c0392b;padding:10px}svg{display:block;margin:8px 0}"
-    "svg text{font:12px sans-serif;fill:#222}.bar{fill:#4a78a8}.hot{fill:#c0392b}"
-    ".small{font-size:13px;color:#555}pre{white-space:pre-wrap}"
-)
+URL = re.compile(r"https?://[A-Za-z0-9.\[\]:-]+(/[A-Za-z0-9._~/-]*)?")
+MODEL_NAME = re.compile(r"[\w.:/@+-]{1,200}")
+API_KEY = re.compile(r"[\x21-\x7e]{1,500}")  # stampabile, senza spazi né a capo: una riga di .env
 
 
 class Handle(Protocol):
@@ -161,14 +154,63 @@ def spec_from(fields: dict[str, str]) -> DataSpec | None:
         raise FormError("; ".join(str(x["msg"]) for x in e.errors())) from None
 
 
+def write_env(path: Path, values: dict[str, str | None]) -> None:
+    """Riscrive in `.env` le righe delle chiavi date (None = tolta); le altre restano come sono.
+
+    Il file resta leggibile solo dall'utente: può contenere una chiave API.
+    """
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    kept = [ln for ln in lines if ln.split("=", 1)[0].strip() not in values]
+    kept += [f"{k}={v}" for k, v in values.items() if v]
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(kept) + "\n")
+    os.replace(tmp, path)
+
+
+def settings_from(fields: dict[str, str], current_key: str | None) -> dict[str, str | None]:
+    """Server, modello e chiave dal modulo, controllati prima di toccare `.env`."""
+    url = fields.get("base_url", "").strip()
+    if not URL.fullmatch(url):
+        raise FormError("indirizzo del server non valido: serve http://… o https://…, es. "
+                        f"{DEFAULT_BASE_URL}")  # fmt: skip
+    model = fields.get("model", "").strip()
+    if model and not MODEL_NAME.fullmatch(model):
+        raise FormError("nome del modello non valido")
+    key = fields.get("api_key", "")
+    if fields.get("forget_key"):
+        key = None
+    elif not key:
+        key = current_key
+    elif not API_KEY.fullmatch(key):
+        raise FormError("chiave non valida: solo caratteri stampabili, senza spazi")
+    if not (where := data_destination(url, key)).ok:
+        raise FormError(f"{where.detail}: con una chiave serve un indirizzo https")
+    extra = fields.get("extra_body", "").strip()
+    if extra:
+        try:
+            parsed = json.loads(extra)
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            raise FormError("opzioni extra non valide: serve un oggetto JSON, per esempio {}")
+        extra = json.dumps(parsed, ensure_ascii=True, separators=(",", ":"))  # una sola riga
+    return {"KDD_BASE_URL": url, "KDD_MODEL": model or None, "KDD_API_KEY": key,
+            "KDD_EXTRA_BODY": extra or None}  # fmt: skip
+
+
 class App:
     """Stato della pagina: dove stanno i run, il token, il run in corso."""
 
     def __init__(self, runs_dir: Path, launcher: Launcher, check: Callable[[Path], str | None],
-                 token: str | None = None) -> None:  # fmt: skip
+                 token: str | None = None, env_file: Path | None = None,
+                 default_model: str = "", doctor: Callable[[], list[Check]] | None = None,
+                 ) -> None:  # fmt: skip
         self.runs = runs_dir.resolve()
         self.jobs = self.runs / "ui"  # caricamenti, dichiarazioni e log dei run lanciati da qui
         self.launcher, self.check = launcher, check
+        self.env_file, self.default_model, self.doctor = env_file, default_model, doctor
         self.token = token or secrets.token_urlsafe(24)
         self._lock = threading.Lock()
         self._current: tuple[str, Handle] | None = None
@@ -205,6 +247,29 @@ class App:
                 raise RuntimeError(self._current[0])
             self._current = (run_id, self.launcher(args, job / "log.txt"))
 
+    def model_info(self) -> dict[str, Any]:
+        """Server e modello in uso (mai la chiave: solo se c'è)."""
+        url = os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL)
+        key = os.environ.get("KDD_API_KEY")
+        custom = os.environ.get("KDD_MODEL", "")
+        return {"base_url": url, "model": custom or self.default_model, "custom_model": custom,
+                "default_model": self.default_model, "has_key": bool(key),
+                "extra_body": os.environ.get("KDD_EXTRA_BODY", ""),
+                "destination": data_destination(url, key),
+                "editable": self.env_file is not None}  # fmt: skip
+
+    def save_settings(self, values: dict[str, str | None]) -> None:
+        """In `.env` per i prossimi avvii e nell'ambiente di qui per i run lanciati dalla pagina."""
+        if self.env_file is None:
+            raise FormError("impostazioni non modificabili da questa pagina")
+        with self._lock:
+            write_env(self.env_file, values)
+            for key, value in values.items():
+                if value:
+                    os.environ[key] = value
+                else:
+                    os.environ.pop(key, None)
+
     def run_dir(self, run_id: str) -> Path | None:
         """La cartella di un run sotto `runs/`, o None: mai un percorso fuori."""
         if not RUN_ID.fullmatch(run_id) or run_id == "ui":
@@ -212,76 +277,6 @@ class App:
         path = (self.runs / run_id).resolve()
         started_here = (self.jobs / run_id).is_dir()  # `cli.py` non ha ancora creato il run
         return path if path.parent == self.runs and (path.is_dir() or started_here) else None
-
-
-def _e(text: Any) -> str:
-    return html.escape(str(text), quote=True)
-
-
-def _page(title: str, body: str, refresh: bool = False) -> str:
-    meta = f"<meta http-equiv='refresh' content='{REFRESH_S}'>" if refresh else ""
-    return (
-        "<!doctype html><html lang='it'><head><meta charset='utf-8'>"
-        f"<meta name='viewport' content='width=device-width,initial-scale=1'>{meta}"
-        f"<title>{_e(title)}</title><style>{STYLE}</style></head><body>{body}</body></html>"
-    )
-
-
-def _form(token: str, goal: str = "", spec: dict | None = None, origin: str | None = None,
-          error: str | None = None) -> str:  # fmt: skip
-    spec = spec or {}
-
-    def text(key: str, label: str, hint: str) -> str:
-        value = spec.get(key, "")
-        value = ", ".join(value) if isinstance(value, list) else value
-        value = "tab" if value == "\t" else value
-        return (f"<label>{label} <span class='small'>{hint}</span>"
-                f"<input type='text' name='{key}' value='{_e(value)}'></label>")  # fmt: skip
-
-    source = (
-        f"<input type='hidden' name='origin' value='{_e(origin)}'>"
-        "<p class='small'>Stesso file del run precedente.</p>"
-        if origin else
-        "<label>File CSV (fino a 200 MB) <input type='file' name='csv_file' accept='.csv'></label>"
-        "<label>oppure percorso del CSV su questo computer "
-        "<span class='small'>(nel Finder: tasto destro con ⌥ premuto, Copia come percorso)</span>"
-        "<input type='text' name='csv_path'></label>"
-    )  # fmt: skip
-    checked = " checked" if spec.get("time_order") else ""
-    return (
-        (f"<p class='err'>{_e(error)}</p>" if error else "")
-        + f"<form method='post' action='/start?t={_e(token)}' enctype='multipart/form-data'>"
-        + source
-        + "<label>Obiettivo <span class='small'>cosa prevedere, con la colonna e una soglia se la "
-        "sai</span><textarea name='goal' rows='3' required>"
-        + _e(goal)
-        + "</textarea></label><fieldset><legend>Dichiarazioni (facoltative: ciò che il codice non "
-        "può sapere)</legend>"
-        + text("exclude", "Colonne da escludere", "separate da virgole")
-        + text("time_column", "Colonna del tempo", "train sul passato, test sul futuro")
-        + f"<label><input type='checkbox' name='time_order'{checked}> Le righe sono già in "
-        "ordine di tempo</label>"
-        + text(
-            "group_column",
-            "Colonna dell'entità",
-            "le righe di una stessa entità non stanno sia nel train sia nel test",
-        )
-        + text("encoding", "Codifica", "es. latin-1")
-        + text("delimiter", "Separatore", "un carattere, oppure tab")
-        + text("decimal", "Separatore decimale", ". oppure ,")
-        + text("na_values", "Valori mancanti", "es. -999, n/d")
-        + text("date_format", "Formato delle date", "es. %d/%m/%Y")
-        + "</fieldset><p><button type='submit'>Avvia il run</button></p></form>"
-    )
-
-
-def _stages(state: dict) -> str:
-    rows = "".join(
-        f"<tr><td>{_e(name)}</td><td>{_e(STATUS.get(rec.get('status', ''), rec.get('status')))}"
-        f"</td><td>{_e(rec.get('duration_s') or '')}</td></tr>"
-        for name, rec in state.get("stages", {}).items()
-    )
-    return f"<table><tr><th>Fase</th><th>Stato</th><th>Secondi</th></tr>{rows}</table>"
 
 
 def _read_json(path: Path) -> dict:
@@ -298,6 +293,23 @@ def _profile(run_dir: Path) -> str:
     except (OSError, ValueError):
         return ""
     return understanding(profile) if profile else ""
+
+
+def _result(run_dir: Path) -> str:
+    """Il numero che decide, in una riga: lo stesso del report e di `cli.py run`."""
+    run = Run(run_dir)
+    try:
+        metrics = load_artifact(run, "metrics.json", Metrics)
+        brief = load_artifact(run, "brief.json", Brief)
+    except (OSError, ValueError):
+        return ""
+    if metrics is None:
+        return ""
+    t = metrics.test
+    ci = f" (IC95% {t.ci_low:.3f}-{t.ci_high:.3f})" if t.ci_low is not None else ""
+    verdict = f"; {threshold_verdict(t, brief.threshold)}" if brief else ""
+    return (f"{metrics.metric} sul test {t.value:.3f}{ci}, baseline {metrics.baseline.test:.3f}"
+            f"{verdict}. Modello scelto: {metrics.best_model}.")  # fmt: skip
 
 
 def _log_tail(job: Path, lines: int = 20) -> str:
@@ -333,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _error(self, status: int, message: str) -> None:
         self.close_connection = True
-        self._send(status, _page("Errore", f"<p class='err'>{_e(message)}</p>"))
+        self._send(status, ui_pages.error(message))
 
     def _allowed(self) -> bool:
         """Host atteso e token giusto, prima di qualunque altra cosa."""
@@ -354,6 +366,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self._home()
+        if path == "/model":
+            return self._send(HTTPStatus.OK, ui_pages.model(self.app.token, self.app.model_info()))
         found = re.fullmatch(r"/run/([^/]+)(/report)?", path)
         run_dir = self.app.run_dir(found.group(1)) if found else None
         if run_dir is None:
@@ -365,32 +379,27 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         if not self._allowed():
             return
-        if urlsplit(self.path).path != "/start":
+        path = urlsplit(self.path).path
+        if path not in ("/start", "/model"):
             return self._error(HTTPStatus.NOT_FOUND, "pagina non trovata")
         length = self.headers.get("Content-Length", "")
         if not length.isdigit():
             return self._error(HTTPStatus.LENGTH_REQUIRED, "manca la lunghezza della richiesta")
-        if int(length) > MAX_UPLOAD + MAX_FIELDS:
-            return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "file oltre 200 MB")
+        if int(length) > (MAX_UPLOAD if path == "/start" else 0) + MAX_FIELDS:
+            return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "richiesta oltre il limite "
+                               "(il file può arrivare a 200 MB)")  # fmt: skip
         boundary = self.headers.get_param("boundary")
         if self.headers.get_content_type() != "multipart/form-data" or not isinstance(
             boundary, str
         ) or not re.fullmatch(r"[0-9A-Za-z'()+_,./:=?-]{1,70}", boundary):  # fmt: skip
             return self._error(HTTPStatus.BAD_REQUEST, "modulo non valido")
+        if path == "/model":
+            return self._save_model(boundary, int(length))
         if busy := self.app.running():
             return self._error(HTTPStatus.CONFLICT, f"un run è già in corso: {busy}")
         run_id, job = self.app.new_job()
-        body = job / "request.body"
         try:
-            with body.open("wb") as out:  # su disco a blocchi: 200 MB non passano dalla memoria
-                left = int(length)
-                while left:
-                    chunk = self.rfile.read(min(CHUNK, left))
-                    if not chunk:
-                        raise FormError("richiesta interrotta")
-                    out.write(chunk)
-                    left -= len(chunk)
-            fields, upload = read_multipart(body, boundary, job)
+            fields, upload = self._receive(job, boundary, int(length))
             data, goal, spec = self._inputs(fields, upload)
             self.app.start(run_id, job, data, goal, spec)
         except FormError as e:
@@ -399,9 +408,40 @@ class Handler(BaseHTTPRequestHandler):
         except RuntimeError as e:
             shutil.rmtree(job, ignore_errors=True)
             return self._error(HTTPStatus.CONFLICT, f"un run è già in corso: {e}")
+        self._send(HTTPStatus.SEE_OTHER, "", f"/run/{run_id}?t={self.app.token}")
+
+    def _receive(
+        self, folder: Path, boundary: str, length: int
+    ) -> tuple[dict[str, str], Path | None]:
+        """Il corpo su disco a blocchi (200 MB non passano dalla memoria), poi i campi."""
+        body = folder / "request.body"
+        try:
+            with body.open("wb") as out:
+                while length:
+                    chunk = self.rfile.read(min(CHUNK, length))
+                    if not chunk:
+                        raise FormError("richiesta interrotta")
+                    out.write(chunk)
+                    length -= len(chunk)
+            return read_multipart(body, boundary, folder)
         finally:
             body.unlink(missing_ok=True)
-        self._send(HTTPStatus.SEE_OTHER, "", f"/run/{run_id}?t={self.app.token}")
+
+    def _save_model(self, boundary: str, length: int) -> None:
+        self.app.jobs.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(dir=self.app.jobs, prefix=".modulo-"))
+        try:
+            fields, _ = self._receive(folder, boundary, length)
+            self.app.save_settings(settings_from(fields, os.environ.get("KDD_API_KEY")))
+        except FormError as e:
+            page = ui_pages.model(self.app.token, self.app.model_info(), error=str(e))
+            return self._send(HTTPStatus.BAD_REQUEST, page)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        checks = self.app.doctor() if self.app.doctor else []
+        self._send(
+            HTTPStatus.OK, ui_pages.model(self.app.token, self.app.model_info(), checks=checks)
+        )
 
     def _inputs(
         self, fields: dict[str, str], upload: Path | None
@@ -428,54 +468,22 @@ class Handler(BaseHTTPRequestHandler):
         return data, goal, spec_from(fields)
 
     def _home(self, error: str | None = None, status: int = HTTPStatus.OK) -> None:
-        busy = self.app.running()
-        note = (
-            f"<p>Un run è in corso: <a href='/run/{_e(busy)}?t={_e(self.app.token)}'>"
-            f"{_e(busy)}</a>.</p>" if busy else ""
-        )  # fmt: skip
-        body = "<h1>Nuova analisi</h1>" + note + _form(self.app.token, error=error)
-        self._send(status, _page("Nuova analisi", body))
+        page = ui_pages.home(self.app.token, self.app.running(), self.app.model_info(), error)
+        self._send(status, page)
 
     def _progress(self, run_dir: Path) -> None:
-        run_id, token = run_dir.name, self.app.token
+        run_id = run_dir.name
         state = _read_json(run_dir / "state.json")
         request = self.app.request_of(run_id) or {}
-        running = self.app.running() == run_id
-        raw = state.get("status") or ("starting" if running else "not_started")
-        status = STATUS.get(raw, raw)
-        live = " (la pagina si aggiorna da sola)" if running else ""
-        parts = [f"<h1>Run {_e(run_id)}</h1>",
-                 f"<p>{_e(request.get('goal', state.get('goal', '')))}</p>",
-                 f"<p><b>Stato: {_e(status)}</b>{live}</p>"]  # fmt: skip
-        if state:
-            parts.append(_stages(state))
-        report = run_dir / "artifacts" / "report.html"
-        if report.is_file():
-            parts.append(
-                f"<p><a href='/run/{_e(run_id)}/report?t={_e(token)}'>Apri il report</a></p>"
-            )
-        if raw := state.get("rejected"):
-            stop = Rejection.model_validate(raw)
-            parts += [
-                "<h2>Il run si è fermato</h2>",
-                f"<p class='err'>{_e(stop.reason)}</p>",
-                "<ul>" + "".join(f"<li>{_e(d)}</li>" for d in stop.details) + "</ul>",
-                f"<p>Cosa fare: {_e(stop.remedy)}</p>",
-            ]
-            if request:
-                again = _form(token, request.get("goal", ""), request.get("spec"), run_id)
-                parts += ["<h2>Rilancia con le dichiarazioni</h2>", again]
-        elif state.get("status") == "failed":
-            parts.append(f"<p>Interrotto. Per riprendere: <code>uv run python cli.py resume --run "
-                         f"{_e(run_dir)}</code></p>")  # fmt: skip
-        elif not state and not running:
-            parts.append(
-                f"<h2>Uscita del comando</h2><pre>{_e(_log_tail(self.app.jobs / run_id))}</pre>"
-            )
-        if not report.is_file():
-            parts.append(_profile(run_dir))
-        parts.append(f"<p><a href='/?t={_e(token)}'>Nuova analisi</a></p>")
-        self._send(HTTPStatus.OK, _page(f"Run {run_id}", "".join(parts), refresh=running))
+        has_report = (run_dir / "artifacts" / "report.html").is_file()
+        page = ui_pages.progress(
+            run_id=run_id, token=self.app.token, goal=request.get("goal", state.get("goal", "")),
+            state=state, running=self.app.running() == run_id, has_report=has_report,
+            request=request, log_tail=_log_tail(self.app.jobs / run_id),
+            profile_html="" if has_report else _profile(run_dir), run_dir=str(run_dir),
+            result=_result(run_dir) if state.get("status") in ("approved", "not_converged") else "",
+        )  # fmt: skip
+        self._send(HTTPStatus.OK, page)
 
     def _report(self, run_dir: Path) -> None:
         report = (run_dir / "artifacts" / "report.html").resolve()
@@ -493,8 +501,9 @@ def make_server(app: App) -> ThreadingHTTPServer:
 
 
 def serve(runs_dir: Path, launcher: Launcher, check: Callable[[Path], str | None],
-          open_browser: bool = True) -> None:  # fmt: skip
-    app = App(runs_dir, launcher, check)
+          open_browser: bool = True, **settings: Any) -> None:  # fmt: skip
+    """`settings`: env_file, default_model e doctor per la pagina del modello (da `cli.py`)."""
+    app = App(runs_dir, launcher, check, **settings)
     server = make_server(app)
     url = f"http://127.0.0.1:{server.server_address[1]}/?t={app.token}"
     print(f"pagina: {url}\n(Ctrl+C per fermarla; i run lanciati restano in {app.runs})", flush=True)
