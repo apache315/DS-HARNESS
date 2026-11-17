@@ -26,6 +26,10 @@ FIELDS = [  # le dichiarazioni del file --spec: chiave, etichetta, suggerimento
     ("time_column", "Colonna del tempo", "il train usa il passato, il test il futuro"),
     ("group_column", "Colonna dell'entità", "le righe di una stessa entità restano tutte nel "
      "train o tutte nel test"),
+    ("pii_mask", "Altri dati personali da togliere", "separati da virgole; quelli riconosciuti "
+     "(codice fiscale, email, telefono…) li toglie già il codice"),
+    ("pii_keep", "Non sono dati personali", "separate da virgole; solo con un modello su questo "
+     "computer"),
     ("encoding", "Codifica", "per esempio cp1252 (Excel su Windows) o latin-1"),
     ("delimiter", "Separatore", "un carattere, oppure tab"),
     ("decimal", "Separatore decimale", ". oppure ,"),

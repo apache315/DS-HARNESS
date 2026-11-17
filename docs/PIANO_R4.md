@@ -301,3 +301,16 @@ Scostamenti dal piano, tutti piccoli:
   https://docs.cloud.google.com/sensitive-data-protection/docs/pseudonymization
 - python-stdnum: https://arthurdejong.org/python-stdnum/
 - Rizzo PII: https://huggingface.co/rizzoaiacademy/rizzo-pii-0.3B
+
+### R4.2 · fatta il 2026-11-17 (tag `r4.2`)
+
+- **Modulo:** due campi nelle dichiarazioni, "Altri dati personali da togliere" (`pii_mask`) e "Non sono
+  dati personali" (`pii_keep`, "solo con un modello su questo computer").
+- **Rifiuto prima del lancio:** con un modello remoto `pii_keep` viene rifiutato dalla pagina stessa
+  (400). Non parte nulla e non resta nessuna cartella. La regola è `preflight.remote_server()`, la
+  stessa che usa `cli.py`.
+- **Pagina di avanzamento:** finché il report non c'è, mostra la sezione "Dati personali" del report
+  (`report.privacy`), senza valori. Un test lo verifica con un run vero dalla pagina.
+- **README:** sezione "Dati personali". Le frasi su `source/` e sulla copia del CSV sono corrette.
+- **Scostamento:** dopo un errore il modulo non torna compilato. È così per tutti i campi già da R5.4,
+  e non lo cambio qui.

@@ -95,7 +95,8 @@ Prima di partire il codice legge il file e lo rende uniforme, senza indovinare:
   `1.169` che può valere 1,169 o 1169, una colonna quasi tutta numerica con qualche valore strano, righe
   con un numero diverso di colonne. Nessun agente parte.
 
-Il file originale resta in `runs/<id>/source/`; cosa è stato fatto è in `ingest.json` e nel report. Per
+Nel run entra solo la tabella canonica, senza le colonne personali; l'originale resta dove l'hai messo
+(nel run ci sono il suo nome e lo sha256). Cosa è stato fatto è in `ingest.json` e nel report. Per
 superare un rifiuto dichiari ciò che il codice non può sapere in un file YAML e rilanci con `--spec`:
 
 ```yaml
@@ -105,6 +106,7 @@ decimal: ","              # separatore dei decimali, se ambiguo
 na_values: ["unknown", "-999"]   # altri modi in cui il file scrive un valore mancante
 exclude: [customer_id]    # colonne da non usare
 date_format: "%d/%m/%Y"   # formato delle date, se ambiguo
+pii_mask: [medico]        # altri dati personali da togliere (sezione "Dati personali")
 ```
 
 Limiti di questa versione: al più 100.000 righe e 500 colonne, almeno 30 righe, un solo file.
@@ -230,11 +232,40 @@ servizio remoto i dati escono dal computer (usalo solo con dati pubblici o anoni
 limiti di richieste: se il servizio smette di rispondere il run si ferma e si riprende con `resume`. Con un altro
 modello verifica i risultati (`make bench-pipeline` misura il comportamento su dati con difetti noti).
 
+## Dati personali
+
+All'ingresso il codice cerca le colonne con dati personali e le toglie prima che le veda qualunque
+agente o modello, locale o in cloud:
+
+- **dai soli valori**: codice fiscale (anche omocodico), partita IVA, IBAN, numero di carta, con la cifra
+  di controllo verificata; email;
+- **dal nome della colonna e dai valori**: telefono, nome e cognome, indirizzo, targa (per esempio una
+  colonna `telefono` con numeri di telefono; gli stessi numeri in `misura` restano).
+
+Se la colonna personale è la colonna dei gruppi (`group_column`), invece di toglierla ogni valore diventa
+uno pseudonimo (`p_` e 16 caratteri), con una chiave creata per quel run e mai salvata: lo split per
+gruppi funziona, il valore vero non c'è più. Il report ha la sezione "Dati personali": quali colonne,
+come sono state riconosciute e cosa ne è stato fatto, mai i valori.
+
+Due dichiarazioni, nel file `--spec` o nella pagina:
+
+```yaml
+pii_mask: [medico_curante]   # altri dati personali che il codice non riconosce
+pii_keep: [codice_articolo]  # non sono dati personali: solo con un modello su questo computer
+```
+
+Con un modello in cloud `pii_keep` ferma il run prima che parta. Limiti: un nome di persona in una
+colonna dal nome qualunque non viene riconosciuto (usa `pii_mask`); CAP, età e sesso restano, e il report
+li elenca, perché insieme possono identificare una persona; lo pseudonimo è pseudonimizzazione, non
+anonimizzazione, quindi per il GDPR i dati restano personali. I file caricati dalla pagina restano in
+`runs/ui/` sul tuo computer.
+
 ## Sicurezza e privacy
 
 - **Locale**: i dati non escono dal computer, se usi un server locale; con un server remoto
   `make doctor` e ogni run lo dicono prima di partire.
-- **Dati in sola lettura**: il CSV viene copiato nel run e mai modificato.
+- **Dati in sola lettura**: il tuo CSV non viene mai modificato; nel run entra la tabella canonica, senza
+  i dati personali riconosciuti (sezione "Dati personali").
 - **Codice generato in sandbox**: gli script degli agenti non hanno rete, leggono e scrivono solo dentro
   il run, non vedono le tue variabili d'ambiente né `.env`, non possono avviare altri programmi né
   usare i servizi di sistema (appunti, apertura di URL e app).

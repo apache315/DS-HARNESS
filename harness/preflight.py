@@ -6,6 +6,7 @@ Interfaccia: `check_environment(...) -> list[Check]`, `failed(checks)`, `format_
 """
 
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -79,6 +80,19 @@ def server_entry(
 def is_local(base_url: str) -> bool:
     host = urllib.parse.urlsplit(base_url).hostname or ""
     return host in LOCAL_HOSTS or host.endswith(".localhost")
+
+
+PII_KEEP_REMOTE = (
+    "`pii_keep` tiene dati personali nella tabella: solo con un modello su questo computer. "
+    "Con un server remoto toglila e la colonna viene mascherata"
+)
+
+
+def remote_server() -> bool:
+    """Il modello configurato (righe `KDD_*`) sta su un altro computer: i dati del run escono."""
+    if os.environ.get("KDD_PROVIDER", "").lower() == "anthropic":
+        return True
+    return not is_local(os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL))
 
 
 def data_destination(base_url: str, api_key: str | None) -> Check:

@@ -151,6 +151,38 @@ def test_form_declarations_become_a_data_spec():
     assert spec.exclude == ["a", "b"] and spec.time_column == "data" and spec.delimiter == "\t"
     with pytest.raises(ValueError, match="un solo split"):
         spec_from({"time_column": "data", "group_column": "cliente"})
+    spec = spec_from({"pii_mask": "medico, note", "pii_keep": "codice"})
+    assert spec.pii_mask == ["medico", "note"] and spec.pii_keep == ["codice"]
+
+
+def test_pii_keep_with_a_remote_model_is_refused_before_starting(page, tmp_path, monkeypatch):
+    csv = tmp_path / "dati.csv"
+    csv.write_text("codice,y\n" + "1,0\n" * 40)
+    monkeypatch.setenv("KDD_BASE_URL", "https://api.openai.com/v1")
+    launcher = Launcher()
+    app, server = page(launcher)
+    status, _, text = post_form(server, {"goal": "g", "csv_path": str(csv), "pii_keep": "codice"})
+    assert status == 400 and "solo con un modello su questo computer" in text
+    assert launcher.calls == [] and not any(app.jobs.iterdir())
+
+
+def test_the_run_page_lists_personal_columns_without_values(page, tmp_path):
+    from tests.test_pii import planted
+
+    path, secrets = planted(tmp_path)
+    from tests.replay import reply
+
+    # un Planner che non scrive il brief: il run finisce dopo l'ingresso, senza report
+    app, server = page(Launcher(lambda: ReplayClient([reply("fatto")] * 20)))
+    status, headers, _ = post_form(server, {"goal": "Prevedi y", "csv_path": str(path),
+                                            "pii_mask": "x"})  # fmt: skip
+    assert status == 303
+    wait_done(app)
+    status, _, text = request(server, "GET", headers["Location"])
+    assert status == 200 and "<h2>Dati personali</h2>" in text
+    assert "email: email, riconosciuta dai valori; tolta" in text
+    assert "x: dato personale, riconosciuta dichiarata da te; tolta" in text
+    assert not [s for s in secrets if html.escape(s) in text or s in text]
 
 
 @pytest.mark.skipif(not sandbox_available(), reason="sandbox-exec non disponibile")
