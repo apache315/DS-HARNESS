@@ -153,9 +153,15 @@ sul test, test coerente con la validazione, numeri del report uguali a quelli ca
 
 ## Usare un altro server o modello
 
-Dalla pagina locale: **Cambia** accanto al nome del modello, poi **Salva e verifica** (scrive le righe
-`KDD_*` di `.env` e fa gli stessi controlli di `make doctor`). Oppure a mano: copia `.env.example` in
-`.env` e togli il `#` dalle righe che ti servono:
+Dalla pagina locale: **Cambia** accanto al nome del modello, scegli il **fornitore** (Unsloth Studio,
+Ollama o LM Studio sul tuo computer; Anthropic, OpenAI, Google Gemini, DeepSeek, Qwen, Kimi, GLM o NVIDIA
+con una chiave; oppure un altro server compatibile OpenAI, di cui scrivi l'indirizzo), il nome del modello
+e la chiave, poi **Salva e verifica**: scrive le righe `KDD_*` di `.env` e fa gli stessi controlli di
+`make doctor`. L'indirizzo del servizio lo mette il programma; la chiave di un fornitore viene tolta se
+passi a un altro, così non arriva mai a un servizio diverso. Claude usa l'API nativa di Anthropic (SDK
+ufficiale), gli altri il formato compatibile OpenAI.
+
+Oppure a mano: copia `.env.example` in `.env` e togli il `#` dalle righe che ti servono:
 
 ```bash
 cp .env.example .env
@@ -164,11 +170,16 @@ cp .env.example .env
 - `KDD_BASE_URL`: indirizzo del server, es. `http://127.0.0.1:11434/v1` per Ollama;
 - `KDD_MODEL`: nome esatto del modello come lo espone il server;
 - `KDD_API_KEY`: solo se il server chiede una chiave;
+- `KDD_PROVIDER=anthropic`: Claude con l'API di Anthropic (l'indirizzo non serve);
+- `KDD_MAX_TOKENS_FIELD=max_completion_tokens` e `KDD_TEMPERATURE=none`: per i modelli recenti di OpenAI;
 - `KDD_EXTRA_BODY`: opzioni extra della richiesta in JSON (quella di default spegne il ragionamento di
   Gemma, che altrimenti riempie il contesto); con un server che non la accetta metti `{}`.
 
 `.env` lo legge il programma da solo (solo le righe `KDD_*`) ed è ignorato da git. **Le chiavi vanno solo in `.env`, mai in
 `.env.example`**, che è versionato.
+
+Gli esiti dei benchmark sono misurati solo con Gemma in locale e con Nemotron via NVIDIA: con un altro
+fornitore il collegamento è verificato, il comportamento degli agenti no (vedi sotto).
 
 Il progetto è provato con Gemma in locale e con `nvidia/nemotron-3-ultra-550b-a55b` via API NVIDIA
 (`KDD_BASE_URL=https://integrate.api.nvidia.com/v1`, `KDD_EXTRA_BODY={}`): stessi esiti sui benchmark. Con un

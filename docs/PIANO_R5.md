@@ -675,6 +675,13 @@ Ritocchi dopo la prova dell'utente (stesso giorno, branch `r5.4-modello`):
   850 pixel. "Apri il report" che non mostra nulla vuol dire server della pagina spento: si riavvia con il
   doppio clic.
 
+Fornitori (stesso giorno, branch `fornitori`): la pagina del modello sceglie il fornitore e mette da sola
+l'indirizzo (Unsloth Studio, Ollama, LM Studio, Anthropic, OpenAI, Google Gemini, DeepSeek, Qwen, Kimi, GLM,
+NVIDIA, altro server). Claude passa da `AnthropicClient` con l'SDK ufficiale; gli altri dal client compatibile
+OpenAI, con i parametri dei modelli recenti di OpenAI. La chiave di un fornitore viene tolta se si passa a un
+altro. Provato nel browser senza chiavi vere (la verifica dice che manca la chiave); con chiavi vere e
+benchmark non provato.
+
 ### Possibilità aperte (non decise)
 
 - Nessuna. Il leakage tolto dallo script, segnato qui il 2026-11-17, è stato fatto in R5.2 (sopra).

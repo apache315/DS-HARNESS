@@ -40,12 +40,13 @@ Regole che ne derivano: nessuna funzione oltre la milestone corrente; ogni ottim
   dell'agente e registrata nel log.
 - Test con risposte registrate (replay): nessuna chiamata API reale nei test.
 - Niente `[build-system]`: non è un pacchetto pubblicato; pytest importa dalla root (`pythonpath = ["."]`).
-- Dipendenze extra rispetto al piano: `pyyaml` (frontmatter delle spec, richiesto dal piano ma non elencato) e,
+- Dipendenze extra rispetto al piano: `anthropic` (SDK ufficiale, solo per `KDD_PROVIDER=anthropic`), `pyyaml` (frontmatter delle spec, richiesto dal piano ma non elencato) e,
   solo dev, `ipykernel`, `nbformat`, `nbconvert` per eseguire il notebook M0 da riga di comando.
-- **Model agnostic:** il loop dipende solo dal Protocol `ModelClient` (`harness/models.py`, tipi neutri). Oggi c'è un
-  client, `OpenAICompatClient`, per qualunque server `/v1/chat/completions` (Unsloth Studio, llama.cpp, Ollama, LM Studio,
-  vLLM): si cambia con `KDD_BASE_URL` e `KDD_MODEL`. Un provider con API diversa = una nuova classe con `complete(...)`
-  e il suo uso in `cli.py`; loop, tool e test restano invariati.
+- **Model agnostic:** il loop dipende solo dal Protocol `ModelClient` (`harness/models.py`, tipi neutri). Due client:
+  `OpenAICompatClient` per qualunque server `/v1/chat/completions` (Unsloth Studio, Ollama, LM Studio, vLLM, e OpenAI,
+  Google, DeepSeek, Qwen, Kimi, GLM, NVIDIA) e `AnthropicClient` (`harness/anthropic_client.py`, SDK ufficiale) con
+  `KDD_PROVIDER=anthropic`. Si cambia con le righe `KDD_*` di `.env`, o dalla pagina del modello di `make ui`. Un
+  provider con API diversa = una nuova classe con `complete(...)` e il suo uso in `cli.py`; loop, tool e test invariati.
 - Percorsi dei tool sempre relativi alla radice del run (`input/x.csv`, `artifacts/x.json`); scrittura solo in
   `artifacts/` e `scripts/`, controllata in `Run.resolve(write=True)`.
 - Budget: `spec.max_tokens` è il totale cumulativo input+output di `run_agent`, controllato prima di ogni chiamata.

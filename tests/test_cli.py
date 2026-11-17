@@ -28,8 +28,11 @@ def fake_local_client(monkeypatch, checks=None):
     built = {}
     replay = ReplayClient.from_file(FIXTURES / "data_engineer_happy.json")
 
-    def factory(base_url, api_key=None, seed=None, extra_body=None):
+    def factory(base_url, api_key=None, seed=None, extra_body=None, temperature=0.0,
+                max_tokens_field="max_tokens"):  # fmt: skip
         built.update(base_url=base_url, api_key=api_key, seed=seed, extra_body=extra_body)
+        if temperature != 0.0 or max_tokens_field != "max_tokens":
+            built.update(temperature=temperature, max_tokens_field=max_tokens_field)
         return replay
 
     monkeypatch.setattr("cli.OpenAICompatClient", factory)
@@ -372,3 +375,25 @@ def test_run_id_names_the_run_folder_and_open_shows_the_report(tmp_path, monkeyp
         with pytest.raises(SystemExit) as e:
             main([*args, f"--run-id={bad}"], client=ReplayClient([]))
         assert e.value.code == 2
+
+
+def test_openai_reasoning_models_get_their_parameters_from_the_environment(tmp_path, monkeypatch):
+    built, _ = fake_local_client(monkeypatch)
+    env = {"KDD_BASE_URL": "https://api.openai.com/v1", "KDD_MODEL": "m", "KDD_API_KEY": "k",
+           "KDD_EXTRA_BODY": "{}", "KDD_TEMPERATURE": "none",
+           "KDD_MAX_TOKENS_FIELD": "max_completion_tokens"}  # fmt: skip
+    assert run_cli(tmp_path, monkeypatch, env) == 0
+    assert built["temperature"] is None and built["max_tokens_field"] == "max_completion_tokens"
+
+
+def test_anthropic_provider_builds_the_anthropic_client(monkeypatch):
+    from cli import build_client, server_settings
+    from harness.anthropic_client import AnthropicClient
+
+    for key, value in {"KDD_PROVIDER": "anthropic", "KDD_API_KEY": "k"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("KDD_BASE_URL", raising=False)
+    monkeypatch.delenv("KDD_EXTRA_BODY", raising=False)
+    client = build_client()
+    assert isinstance(client, AnthropicClient) and client.describe()["extra_body"] == {}
+    assert server_settings() == ("https://api.anthropic.com", "k")

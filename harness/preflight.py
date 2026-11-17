@@ -90,6 +90,45 @@ def data_destination(base_url: str, api_key: str | None) -> Check:
     )  # fmt: skip
 
 
+def _sandbox(sandbox_ok: Callable[[], bool]) -> Check:
+    ok = sandbox_ok()
+    no = "sandbox-exec non disponibile: il codice generato non può girare in sicurezza"
+    return Check("sandbox", ok, "sandbox-exec disponibile" if ok else no)
+
+
+def check_anthropic(
+    model: str,
+    client: Any | None,
+    *,
+    api_key: str | None,
+    base_url: str = "https://api.anthropic.com",
+    min_context: int = MIN_CONTEXT,
+    sandbox_ok: Callable[[], bool] = sandbox_available,
+) -> list[Check]:
+    """Come `check_environment`, per l'API di Anthropic: chiave, modello, contesto, risposta."""
+    checks = [_sandbox(sandbox_ok), data_destination(base_url, api_key)]
+    if not api_key:
+        checks.append(Check("chiave", False, "serve una chiave API Anthropic (KDD_API_KEY)"))
+        return checks
+    if client is None:
+        return checks
+    try:
+        window = client.context_window(model)
+    except ModelError as e:
+        checks.append(Check("modello", False, f"{model}: {e}"))
+        return checks
+    checks.append(Check("modello", True, model))
+    checks.append(
+        Check("contesto", window >= min_context, f"{window} token (minimo {min_context})")
+    )
+    try:
+        client.complete(model, "", [Message(role="user", text="ok")], [], 16)
+        checks.append(Check("risposta", True, "il modello risponde"))
+    except ModelError as e:
+        checks.append(Check("risposta", False, f"il modello non risponde: {e}"))
+    return checks
+
+
 def check_environment(
     base_url: str,
     model: str,
@@ -100,16 +139,7 @@ def check_environment(
     fetch: Fetch = _fetch_json,
     sandbox_ok: Callable[[], bool] = sandbox_available,
 ) -> list[Check]:
-    checks = [
-        Check(
-            "sandbox",
-            sandbox_ok(),
-            "sandbox-exec disponibile"
-            if sandbox_ok()
-            else "sandbox-exec non disponibile: il codice generato non può girare in sicurezza",
-        )
-    ]
-    checks.append(data_destination(base_url, api_key))
+    checks = [_sandbox(sandbox_ok), data_destination(base_url, api_key)]
     if not checks[-1].ok:
         return checks
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}

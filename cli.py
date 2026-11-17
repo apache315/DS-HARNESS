@@ -30,6 +30,7 @@ from harness.orchestrator import (
 from harness.preflight import (
     DEFAULT_BASE_URL,
     Check,
+    check_anthropic,
     check_environment,
     failed,
     format_checks,
@@ -44,6 +45,7 @@ ROOT = Path(__file__).parent
 MIN_ROWS = 30  # sotto, CV e intervallo sul test non dicono nulla
 DEFAULT_TASK = "Analizza il dataset in input e scrivi il rapporto richiesto."
 # Gemma con ragionamento spento: con un contesto di 8192 token il ragionamento lo satura.
+ANTHROPIC_URL = "https://api.anthropic.com"
 DEFAULT_SEED = 42
 DEFAULT_EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'
 
@@ -71,19 +73,35 @@ def load_env(path: Path) -> list[str]:
     return loaded
 
 
+def anthropic_provider() -> bool:
+    return os.environ.get("KDD_PROVIDER", "").lower() == "anthropic"
+
+
 def server_settings() -> tuple[str, str | None]:
-    return os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL), os.environ.get("KDD_API_KEY")
+    default = ANTHROPIC_URL if anthropic_provider() else DEFAULT_BASE_URL
+    return os.environ.get("KDD_BASE_URL", default), os.environ.get("KDD_API_KEY")
 
 
 def build_client() -> ModelClient:
-    """Client del server locale, configurato dalle variabili KDD_* (vedi .env.example)."""
+    """Client del modello, configurato dalle variabili KDD_* (vedi .env.example)."""
     base_url, api_key = server_settings()
+    if anthropic_provider():
+        from harness.anthropic_client import AnthropicClient
+
+        extra = os.environ.get("KDD_EXTRA_BODY")  # il default è per Gemma: qui non vale
+        return AnthropicClient(api_key, extra_body=json.loads(extra) if extra else None)
+    temperature = os.environ.get("KDD_TEMPERATURE", "0").strip().lower()
+    field = os.environ.get("KDD_MAX_TOKENS_FIELD", "max_tokens")
     return OpenAICompatClient(
         base_url,
         api_key=api_key,
+        temperature=None if temperature in ("", "none") else float(temperature),
         # Seed fisso anche lato server: stessi input, stesse scelte di campionamento.
         seed=int(os.environ.get("KDD_SEED", DEFAULT_SEED)),
         extra_body=json.loads(os.environ.get("KDD_EXTRA_BODY", DEFAULT_EXTRA_BODY)),
+        max_tokens_field="max_completion_tokens"
+        if field == "max_completion_tokens"
+        else "max_tokens",
     )
 
 
@@ -98,11 +116,15 @@ def load_agent(name: str, registry: ToolRegistry) -> AgentSpec:
 def run_preflight(model: str, client: ModelClient | None = None) -> list[Check]:
     """Controlli preliminari; con `client` verifica anche che il modello risponda."""
     base_url, api_key = server_settings()
+    if anthropic_provider():
+        return check_anthropic(model, client, api_key=api_key, base_url=base_url)
     return check_environment(base_url, model, api_key=api_key, client=client)
 
 
 def describe_server(model: str) -> dict | None:
     """Voce del modello nell'elenco del server (quantizzazione, contesto), per il manifest."""
+    if anthropic_provider():
+        return {"id": model, "provider": "anthropic"}
     base_url, api_key = server_settings()
     try:
         return server_entry(base_url, model, api_key=api_key)
@@ -229,8 +251,8 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     if client is None:
         try:
             client = build_client()
-        except json.JSONDecodeError as e:
-            parser.error(f"KDD_EXTRA_BODY non è JSON valido: {e}")
+        except ValueError as e:  # anche JSON non valido in KDD_EXTRA_BODY
+            parser.error(f"impostazioni KDD_* non valide: {e}")
         checks = [
             c for m in sorted({s.model for s in specs.values()}) for c in run_preflight(m, client)
         ]
@@ -312,8 +334,8 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     if args.command == "doctor":
         try:
             checks = run_preflight(load_agent(args.agent, registry).model, build_client())
-        except json.JSONDecodeError as e:
-            parser.error(f"KDD_EXTRA_BODY non è JSON valido: {e}")
+        except ValueError as e:  # anche JSON non valido in KDD_EXTRA_BODY
+            parser.error(f"impostazioni KDD_* non valide: {e}")
         print(format_checks(checks))
         return 1 if failed(checks) else 0
 
@@ -323,8 +345,8 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         def doctor() -> list[Check]:  # legge l'ambiente al momento: vale il server appena salvato
             try:
                 return run_preflight(load_agent("data_engineer", registry).model, build_client())
-            except json.JSONDecodeError as e:
-                return [Check("server", False, f"KDD_EXTRA_BODY non è JSON valido: {e}")]
+            except ValueError as e:
+                return [Check("server", False, f"impostazioni KDD_* non valide: {e}")]
 
         default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
         serve(args.runs_dir, subprocess_launcher(ROOT / "cli.py"), check_csv, not args.no_browser,
@@ -341,8 +363,8 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     if client is None:
         try:
             client = build_client()
-        except json.JSONDecodeError as e:
-            parser.error(f"KDD_EXTRA_BODY non è JSON valido: {e}")
+        except ValueError as e:  # anche JSON non valido in KDD_EXTRA_BODY
+            parser.error(f"impostazioni KDD_* non valide: {e}")
         checks = run_preflight(spec.model, client)
         if failed(checks):
             print(format_checks(checks), file=sys.stderr)
