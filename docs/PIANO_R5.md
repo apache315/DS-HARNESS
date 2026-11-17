@@ -497,7 +497,7 @@ dal codice); `bench-general` ha ora 2 ripetizioni di default, come gli altri ben
 Fatto sul branch `r5.2`: ingresso dei dati in `harness/ingest.py` (gestito, escluso, dichiarato o rifiutato),
 file di dichiarazioni `--spec`, esito `rejected`, originale in `source/` e azioni in `ingest.json`, viste DuckDB
 come pandas, `read_file` riga per riga, tempo degli script dai dati, script di riferimento con righe senza target e
-categorie rare, dataset `benchmarks/make_real.py` e runner `make bench-real`. `make check`: 458 test verdi.
+categorie rare, dataset `benchmarks/make_real.py` e runner `make bench-real`. `make check`: 463 test verdi.
 Deviazione: i duplicati esatti l'ingresso li dichiara e non li toglie (li toglie già il Data Engineer e M2.2 lo
 misura). Caso trovato durante il lavoro: `1.169` accanto a `250` veniva letto come pandas (1,169); ora si ferma.
 
@@ -506,27 +506,41 @@ Due correzioni nate dai benchmark: con il prompt più lungo il Data Engineer sup
 (`injection` 0/2, `ambiguous_formats` con dichiarazione 0/2, un `wine`). Ora l'argomento compattato è una nota senza
 codice, `write_file` rifiuta una nota copiata e la soglia è al 75%.
 
-Regressione con Gemma dopo le correzioni (2 ripetizioni):
+Altre due correzioni nate dai benchmark (2026-11-17):
+
+- **Leakage tolto dallo script.** Dopo la correzione della compattazione il Data Engineer non toglieva più al primo
+  tentativo la colonna che `profilo.py` marca come sospetta: la trovava il controllo del codice e gliela rimandava
+  (un giro in più, ~70% dei token in più del giro 3). Ora `prepara.py` toglie da solo le colonne sospette del
+  profilo, con la stessa regola del controllo. Il test nuovo ha mostrato un difetto vecchio: i duplicati tolti
+  prima delle colonne lasciavano righe uguali tra train e test; ora si tolgono dopo.
+- **Stop a uscite complete.** Finito `prepara.py`, il Data Engineer rileggeva il brief e riscriveva gli script; a
+  contesto pieno entrava in ciclo (`dirty_values` 1/2 fallito per `max_steps`, `clean` 10 step). Ora il loop ferma
+  ogni agente appena tutte le sue uscite sono state riscritte in questo giro e passano lo schema (evento
+  `outputs_complete`). È una regola del codice, non del prompt: toglie a ogni agente anche il passo di chiusura.
+
+Regressione con Gemma dopo tutte le correzioni (2 ripetizioni; `bench-20261117-085641`, `pbench-20261117-090159`,
+`general-20261117-092612`, `real-20261117-093601`), confronto con R5.1 (`pbench-20261116-205754`):
 
 | Misura | R5.1 | R5.2 | Esito |
 | --- | --- | --- | --- |
-| `bench` (M2.2) | 14/14 | 14/14 | ok |
-| `bench-pipeline` (M4) | 12/12 | 12/12, criteri tutti superati | ok |
-| `bench-general` (M7) | 4/4 | 4/4 | ok |
-| `bench-real` (nuovo) | - | 7/7: sporchi approvati nel riferimento con i difetti dichiarati, ambigui rifiutati senza chiamate al modello e approvati con la dichiarazione | ok |
-| Token per run della pipeline | 52.517 | 69.099 (+32%; +13% su R2) | peggio |
-| Iterazioni medie | 0,3 | 0,6 | peggio |
+| `bench` (M2.2) | 14/14 | 14/14, token del Data Engineer 21.605 -> 16.534 (-23%, rispetto al giro 4) | ok |
+| `bench-pipeline` (M4) | 12/12 | 12/12, criteri tutti superati, leakage tolto al primo giro 4/4 | ok |
+| `bench-general` (M7) | 4/4 | 4/4 (diabetes R² 0.478, wine F1 1.000) | ok |
+| `bench-real` (nuovo) | - | 7/7 dataset, 18/18 run: sporchi approvati nel riferimento con i difetti dichiarati (`dirty_values` 2/2), ambigui rifiutati senza chiamate al modello e approvati con la dichiarazione | ok |
+| Token per run della pipeline | 52.517 | 47.438 (-10%) | meglio |
+| Iterazioni medie | 0,33 | 0,33 (solo `no_signal`, come deve) | uguale |
+| Step per run (tutti gli agenti) | 15,7 | 12,3 | meglio |
 
-Da dove vengono i token in più: ~70% dal giro di correzione sul leakage (`leak_numeric` 50k -> 79k,
-`leak_categorical` 50k -> 91k), il resto dalla compattazione più tardi (contesti più lunghi: `clean` +10%).
+Con Nemotron Super (`pbench-20261117-083950`, solo dati pubblici): 12/12 validi, criteri di M4 tutti superati,
+token per run 58.182 contro 66.951 di R3 sugli stessi dataset (-13%): la correzione non dipende da Gemma.
+
+Riserve:
+- su `clean` il Data Engineer fa ancora 9 step invece di 6: Gemma scrive un `prepara.py` che fallisce e lo
+  corregge al giro dopo (a temperatura 0 succede in entrambe le ripetizioni);
+- i secondi per run non si confrontano: Gemma ricaricata durante il giro produceva 35 token/s contro 55;
+- **Adult e Bank Marketing non fatti**: il criterio "approvati dal file originale" della tabella delle fasi resta
+  aperto.
 
 ### Possibilità aperte (non decise)
 
-- **Leakage tolto dallo script, non dal modello** (2026-11-17, da decidere). Nel benchmark di R5.2 dopo la
-  correzione della compattazione il Data Engineer non toglie più al primo tentativo la colonna che `profilo.py`
-  marca come sospetta (3 run di leakage su 4): la trova il controllo del codice e gliela rimanda, al secondo giro
-  la toglie. Esito finale corretto, un giro in più (~30-40 s e qualche migliaio di token). Causa: il prompt dice
-  di togliere solo le colonne "segnalate" senza dire se basta lo script o serve il controllo, e Gemma cambia
-  lettura con piccole differenze di contesto. Proposta: in `prepara.py`
-  `drop = [c["column"] for c in report["leakage_checks"] if c["suspect"]]`, stessa regola del controllo, quindi
-  stesso esito senza il giro. Tocca il prompt: serve un benchmark dopo.
+- Nessuna. Il leakage tolto dallo script, segnato qui il 2026-11-17, è stato fatto in R5.2 (sopra).
