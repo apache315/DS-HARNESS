@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from harness.checks import load_artifact
 from harness.events import load_prices, summarize
+from harness.ingest import load_ingest
 from harness.join import JOIN_FILE, JoinError, load_join_spec, report_path, run_join
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
@@ -36,6 +37,7 @@ from harness.preflight import (
     check_environment,
     failed,
     format_checks,
+    is_local,
     server_entry,
 )
 from harness.report import threshold_verdict
@@ -113,6 +115,17 @@ def load_agent(name: str, registry: ToolRegistry) -> AgentSpec:
     if override := os.environ.get("KDD_MODEL"):
         spec = spec.model_copy(update={"model": override})
     return spec
+
+
+def remote_server() -> bool:
+    """Il modello configurato sta su un altro computer: i dati del run escono da questo."""
+    return anthropic_provider() or not is_local(server_settings()[0])
+
+
+PII_KEEP_REMOTE = (
+    "`pii_keep` tiene dati personali nella tabella: solo con un modello su questo computer. "
+    "Con un server remoto toglila e la colonna viene mascherata"
+)
 
 
 def run_preflight(model: str, client: ModelClient | None = None) -> list[Check]:
@@ -270,8 +283,13 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
         except FileNotFoundError as e:
             parser.error(str(e))
         stages = resume_stages(args.run)
+        done = load_ingest(run)
+        keep = done.spec.pii_keep if done else []
     else:
         stages = pipeline_stages(args.with_evaluator)
+        keep = data_spec.pii_keep if data_spec else []
+    if keep and remote_server():
+        parser.error(PII_KEEP_REMOTE)
     specs = {s.agent: load_agent(s.agent, registry) for s in PIPELINE}
     server = None
     if client is None:

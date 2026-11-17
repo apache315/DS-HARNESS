@@ -18,6 +18,7 @@ from scipy.stats import chi2_contingency, spearmanr
 from sklearn.metrics import roc_auc_score
 
 from harness.events import read_events
+from harness.ingest import load_ingest
 from harness.run import Run
 from harness.schemas import (
     METRIC_FOR,
@@ -101,6 +102,20 @@ def check_brief(run: Run) -> list[CheckResult]:
             "brief.json",
         )
     )
+    ingest = load_ingest(run)
+    removed = {f.column for f in ingest.pii if f.action == "tolta"} if ingest else set()
+    if brief.target in removed:
+        out.append(
+            CheckResult(
+                "brief: target non è un dato personale",
+                "blocker",
+                False,
+                f"`{brief.target}` è un dato personale ed è stata tolta dalla tabella: scegli "
+                "un'altra colonna, oppure mettila in `pii_keep` (solo con un modello su questo "
+                "computer)",
+                "ingest.json",
+            )  # fmt: skip
+        )
     out.append(
         CheckResult(
             "brief: metrica adatta al problema",

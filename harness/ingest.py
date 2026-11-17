@@ -18,14 +18,15 @@ import csv
 import hashlib
 import io
 import re
-import shutil
+import secrets
 import stat
 from pathlib import Path
 
 import pandas as pd
 
+from harness import pii
 from harness.run import Run
-from harness.schemas import Action, DataSpec, IngestReport, Rejection
+from harness.schemas import Action, DataSpec, IngestReport, PiiFinding, Rejection
 
 MAX_ROWS = 100_000  # limiti provvisori: oltre, gli script di oggi non stanno nei tempi (R5.6)
 NEAR_DUPLICATE_SHARE = 0.01  # sotto, due righe uguali per caso non sono un'entità ripetuta
@@ -274,7 +275,35 @@ def _check_limits(text: str) -> None:
               "usa un campione casuale del file (le tabelle grandi arrivano con R5.6)")  # fmt: skip
 
 
-def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action]) -> pd.DataFrame:
+PII_ACTIONS = {  # (esito, etichetta per gli agenti) di ogni azione sui dati personali
+    "tolta": ("excluded", "dato personale"),
+    "pseudonimo": ("handled", "pseudonimo"),
+    "dichiarata": ("declared", "forse dato personale"),
+    "tenuta": ("declared", "dato personale tenuto"),
+}
+
+
+def _pii_description(f: PiiFinding) -> str:
+    what = (
+        f"dato personale ({f.kind.replace('_', ' ')})"
+        if f.kind
+        else "dato personale dichiarato da te"
+    )
+    if f.action == "dichiarata" and f.evidence == "nome":
+        return (f"il nome della colonna fa pensare a un {what}, i valori no: se lo è, mettila "
+                "in `pii_mask`")  # fmt: skip
+    if f.action == "dichiarata":
+        return f"{f.share:.1%} delle righe contiene un {what}: se va tolta, mettila in `pii_mask`"
+    return {
+        "tolta": f"{what}: colonna tolta",
+        "pseudonimo": f"{what}: ogni valore sostituito da uno pseudonimo (chiave mai scritta)",
+        "tenuta": "dichiarata da te in `pii_keep`: tenuta così com'è",
+    }[f.action]
+
+
+def _canonical(
+    text: str, delimiter: str, spec: DataSpec, actions: list[Action], found: list[PiiFinding]
+) -> pd.DataFrame:
     raw = pd.read_csv(
         io.StringIO(text), sep=delimiter, dtype=str, keep_default_na=False, na_filter=False
     )
@@ -284,10 +313,21 @@ def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action])
             "togli le colonne che non servono o mettile in `exclude` nel file --spec",
         )
     declared = [c for c in (spec.time_column, spec.group_column) if c]
-    unknown = [c for c in [*spec.exclude, *declared] if c not in raw.columns]
+    named = [*spec.exclude, *declared, *spec.pii_keep, *spec.pii_mask]
+    unknown = [c for c in named if c not in raw.columns]
     if unknown:
         _stop(f"colonne dichiarate che non esistono: {', '.join(unknown)}",
               "correggi i nomi nel file --spec (contano maiuscole e spazi)")  # fmt: skip
+    missing = set(PANDAS_NA_VALUES) | set(MISSING_CODES) | set(spec.na_values)
+    # Prima di tutto il resto: nessun messaggio successivo può citare un valore personale.
+    found += pii.detect(raw, spec, missing)
+    raw = pii.apply(raw, found, secrets.token_bytes(32), missing)
+    for f in found:
+        if f.kind in pii.QUASI:  # solo nel report: agli agenti non serve saperlo
+            continue
+        outcome, label = PII_ACTIONS[f.action]
+        actions.append(Action(column=f.column, outcome=outcome, label=label,
+                              description=_pii_description(f)))  # fmt: skip
     if delimiter != ",":
         shown = "tab" if delimiter == "\t" else repr(delimiter)
         actions.append(
@@ -298,7 +338,6 @@ def _canonical(text: str, delimiter: str, spec: DataSpec, actions: list[Action])
                 description=f"separatore {shown} -> ','",
             )  # fmt: skip
         )
-    missing = set(PANDAS_NA_VALUES) | set(MISSING_CODES) | set(spec.na_values)
     out = raw.copy()
     drop: list[str] = []
     for col in raw.columns:
@@ -445,15 +484,17 @@ def ingest_file(
         source_file=path.name, source_sha256=hashlib.sha256(raw).hexdigest(), spec=spec
     )
     actions: list[Action] = []
+    found: list[PiiFinding] = []
     try:
         text = _decode(raw, spec, actions)
         _check_limits(text)
         delimiter = _delimiter(text, spec)
-        table = _canonical(text, delimiter, spec, actions)
+        table = _canonical(text, delimiter, spec, actions, found)
     except _Stop as stop:
-        return report.model_copy(update={"rejected": stop.rejection, "actions": actions}), None
+        update = {"rejected": stop.rejection, "actions": actions, "pii": found}
+        return report.model_copy(update=update), None
     changed = any(a.outcome != "declared" for a in actions)
-    update = {"actions": actions, "changed": changed, "rows": len(table)}
+    update = {"actions": actions, "pii": found, "changed": changed, "rows": len(table)}
     return report.model_copy(update=update), table
 
 
@@ -464,7 +505,6 @@ def write_canonical(table: pd.DataFrame, path: Path) -> str:
 
 
 INGEST_FILE = "ingest.json"
-SOURCE_DIR = "source"
 
 
 def load_ingest(run: Run) -> IngestReport | None:
@@ -475,20 +515,17 @@ def load_ingest(run: Run) -> IngestReport | None:
 
 
 def ingest_run(run: Run, spec: DataSpec | None = None) -> IngestReport:
-    """Una volta per run: l'originale va in `source/`, la tabella canonica in `input/`.
+    """Una volta per run: la tabella canonica prende il posto dell'originale in `input/`.
 
-    `ingest.json` e `source/` stanno fuori da `artifacts/` e `scripts/`: gli agenti non li scrivono.
+    L'originale non resta nel run (R4): gli script leggono tutto il run, e l'originale può avere
+    dati personali. Bastano il suo sha256 e il nome in `ingest.json`, fuori da `artifacts/` e
+    `scripts/`: gli agenti non lo scrivono.
     """
     done = load_ingest(run)
     if done is not None:
         return done
     original = next(p for p in sorted(run.input_dir.iterdir()) if p.is_file())
     report, table = ingest_file(original, spec)
-    source = run.root / SOURCE_DIR
-    source.mkdir(exist_ok=True)
-    kept = source / original.name
-    shutil.copy2(original, kept)
-    kept.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
     if table is not None and report.changed:
         canonical = run.input_dir / f"{original.stem}.csv"
         original.chmod(stat.S_IRUSR | stat.S_IWUSR)

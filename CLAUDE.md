@@ -40,7 +40,7 @@ Regole che ne derivano: nessuna funzione oltre la milestone corrente; ogni ottim
   dell'agente e registrata nel log.
 - Test con risposte registrate (replay): nessuna chiamata API reale nei test.
 - Niente `[build-system]`: non è un pacchetto pubblicato; pytest importa dalla root (`pythonpath = ["."]`).
-- Dipendenze extra rispetto al piano: `anthropic` (SDK ufficiale, solo per `KDD_PROVIDER=anthropic`), `pyyaml` (frontmatter delle spec, richiesto dal piano ma non elencato) e,
+- Dipendenze extra rispetto al piano: `anthropic` (SDK ufficiale, solo per `KDD_PROVIDER=anthropic`), `python-stdnum` (checksum dei dati personali, R4), `pyyaml` (frontmatter delle spec, richiesto dal piano ma non elencato) e,
   solo dev, `ipykernel`, `nbformat`, `nbconvert` per eseguire il notebook M0 da riga di comando.
 - **Model agnostic:** il loop dipende solo dal Protocol `ModelClient` (`harness/models.py`, tipi neutri). Due client:
   `OpenAICompatClient` per qualunque server `/v1/chat/completions` (Unsloth Studio, Ollama, LM Studio, vLLM, e OpenAI,
@@ -82,10 +82,10 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 
 ## Struttura
 
-`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `profile`, `join`, `orchestrator`,
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `pii`, `profile`, `join`, `orchestrator`,
 `report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `join`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/` ed `expected_relational/` versionati; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/` ed `expected_relational/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
@@ -95,8 +95,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 **Roadmap completa (M0-M8, tag `m2.1`-`m8`).** R1 e R2 fatti (revisione su sicurezza, ottimizzazioni e semplicità:
 [docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)); R3 fatto. R5 (dati reali difficili) in corso secondo
-[docs/PIANO_R5.md](docs/PIANO_R5.md): R5 fatto il 2026-11-17 (tag `r5.1`-`r5.7`; esiti nella sezione 7; R5.6 non fatta, criterio 14 aperto). **Dopo R5, da non dimenticare (richiesta dell'utente del 2026-11-17): R4 mascheramento dei dati personali, poi la riscrittura della documentazione;**
-R4 dopo R5. Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
+[docs/PIANO_R5.md](docs/PIANO_R5.md): R5 fatto il 2026-11-17 (tag `r5.1`-`r5.7`; esiti nella sezione 7; R5.6 non fatta, criterio 14 aperto). **R4 (dati personali) in corso secondo [docs/PIANO_R4.md](docs/PIANO_R4.md): R4.1 fatta (tag `r4.1`), poi R4.2-R4.4; dopo R4 la riscrittura della documentazione.** Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
 
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0
 le ripetizioni non sono indipendenti; ogni modifica a un prompt va seguita da un benchmark; Evaluator spento di

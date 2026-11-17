@@ -13,13 +13,16 @@ from typing import Any
 
 from harness import ui_pages
 from harness.checks import load_artifact
+from harness.ingest import load_ingest
 from harness.join import JOIN_FILE, JoinReport, load_join_report
+from harness.pii import QUASI
 from harness.profile import load_profile
 from harness.run import Run
 from harness.schemas import (
     SUSPECT_AT,
     Brief,
     DataProfile,
+    IngestReport,
     Metrics,
     Narrative,
     QualityReport,
@@ -249,6 +252,41 @@ def _checks_only() -> str:
     )
 
 
+PII_ACTION = {
+    "tolta": "tolta",
+    "pseudonimo": "sostituita da uno pseudonimo",
+    "dichiarata": "lasciata, da controllare",
+    "tenuta": "tenuta, come hai dichiarato",
+}
+PII_EVIDENCE = {"valori": "dai valori", "nome e valori": "dal nome e dai valori",
+                "nome": "dal solo nome", "utente": "dichiarata da te"}  # fmt: skip
+
+
+def _privacy(ingest: IngestReport | None) -> str:
+    """Le colonne personali: tipo, prova e azione, mai un valore."""
+    if ingest is None:
+        return ""
+    quasi = [f.column for f in ingest.pii if f.kind in QUASI]
+    lines = []
+    for f in ingest.pii:
+        if f.kind in QUASI:
+            continue
+        kind = f.kind.replace("_", " ") if f.kind else "dato personale"
+        lines.append(f"{f.column}: {kind}, riconosciuta {PII_EVIDENCE[f.evidence]}; "
+                     f"{PII_ACTION[f.action]}")  # fmt: skip
+    if not lines:
+        lines.append("Nessun dato personale riconosciuto. Il riconoscimento è automatico e ha "
+                     "limiti (nomi in colonne dal nome qualunque): se ce ne sono, dichiarali in "
+                     "`pii_mask`.")  # fmt: skip
+    elif any(f.action == "pseudonimo" for f in ingest.pii):
+        lines.append("Lo pseudonimo è pseudonimizzazione, non anonimizzazione: per il GDPR i dati "
+                     "restano personali.")  # fmt: skip
+    if quasi:
+        lines.append(f"Quasi-identificatori: {', '.join(quasi)}. Da soli non identificano una "
+                     "persona, insieme ad altre colonne sì: restano nella tabella.")  # fmt: skip
+    return f"<h2>Dati personali</h2><ul>{_items(lines)}</ul>"
+
+
 def render_report(run: Run) -> Path:
     narrative = load_artifact(run, "narrative.json", Narrative)
     if narrative is None:
@@ -294,6 +332,7 @@ def render_report(run: Run) -> Path:
         _warnings(profile, quality, load_join_report(run.root / JOIN_FILE)),
         understanding(profile) if profile else "",
         _data(quality) if quality else "",
+        _privacy(load_ingest(run)),
         _verdict(review) if review else _checks_only(),
         f"<h2>Problemi trovati durante il lavoro</h2><ul>{_items(history)}</ul>",
         f"<h2>Limiti</h2><ul>{_items(failed_checks + narrative.note)}</ul>",

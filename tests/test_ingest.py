@@ -12,7 +12,6 @@ from harness.ingest import (
     INGEST_FILE,
     MAX_COLUMNS,
     MAX_ROWS,
-    SOURCE_DIR,
     ingest_file,
     ingest_run,
 )
@@ -247,19 +246,19 @@ def test_every_changed_cell_is_explained_by_an_action(tmp_path):
             assert col in explained, col
 
 
-def test_the_run_keeps_the_original_and_reads_only_the_canonical_table(tmp_path, clean):
+def test_the_run_reads_only_the_canonical_table_and_keeps_no_copy(tmp_path, clean):
     path = tmp_path / "dati.csv"
     path.write_text(clean.to_csv(index=False, sep=";"))
     run = Run.create(path, base=tmp_path / "runs", run_id="r")
     report = ingest_run(run)
     canonical = run.input_dir / "dati.csv"
     assert pd.read_csv(canonical).equals(clean)
-    assert (run.root / SOURCE_DIR / "dati.csv").read_bytes() == path.read_bytes()
+    assert not (run.root / "source").exists()  # R4: l'originale non resta nel run
+    assert report.source_sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
     assert report.canonical_sha256 == hashlib.sha256(canonical.read_bytes()).hexdigest()
     assert ingest_run(run) == report  # una volta sola per run
-    for name in (INGEST_FILE, f"{SOURCE_DIR}/dati.csv"):
-        with pytest.raises(ValueError):
-            run.resolve(name, write=True)
+    with pytest.raises(ValueError):
+        run.resolve(INGEST_FILE, write=True)
     kinds = [json.loads(x)["kind"] for x in (run.root / "events.jsonl").read_text().splitlines()]
     assert "ingest" in kinds
 
