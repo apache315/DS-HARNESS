@@ -302,6 +302,11 @@ aggrega.
   `run` come sempre. Le catene (pagamenti → ordini → clienti) si fanno in due passaggi dichiarati con lo stesso
   comando: nessun codice in più, nessuna ricerca di percorsi.
 - **Fuori:** chiavi trovate dal sistema, profondità automatica, generatori di feature, join scritti da un agente.
+- **Spiegato all'utente** (richiesta del 2026-11-17): nel README e nella pagina locale, con un esempio. Hai
+  `clienti.csv` (una riga per cliente, colonna `id_cliente`) e `ordini.csv` (tante righe per cliente, con la
+  stessa colonna); dichiari che `ordini.id_cliente` punta a `clienti.id_cliente`. Il codice verifica l'unione,
+  riassume gli ordini di ogni cliente (quanti, somma, media, minimo, massimo) e scrive una sola tabella, su cui
+  parte l'analisi di sempre; se l'unione non torna si ferma e dice perché.
 
 | Opzione per le aggregazioni | Stato | Pro | Contro |
 | --- | --- | --- | --- |
@@ -666,6 +671,9 @@ Ritocchi dopo la prova dell'utente (stesso giorno, branch `r5.4-modello`):
   pagina; `.env` con permessi 600 e le altre righe intatte; nessun a capo nei valori; con una chiave solo https
   verso un server remoto. Un server remoto è segnalato in prima pagina.
 - **Avvio.** Doppio clic su `Avvia kdd-agents.command`, oppure `make ui`.
+- **Report.** Stesso aspetto della pagina (tema chiaro e scuro); prima era più largo dello schermo sotto gli
+  850 pixel. "Apri il report" che non mostra nulla vuol dire server della pagina spento: si riavvia con il
+  doppio clic.
 
 ### Possibilità aperte (non decise)
 
