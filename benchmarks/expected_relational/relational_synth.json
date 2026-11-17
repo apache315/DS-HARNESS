@@ -1,0 +1,19 @@
+{
+  "dataset": "relational_synth",
+  "target": "abbandona",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "goal": "Prevedi se il cliente abbandona (colonna abbandona = si). Metrica ROC-AUC, soglia 0.7.",
+  "description": "clienti e ordini uniti con chiavi e tempo dichiarati (cli.py join)",
+  "planted": {},
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.7513,
+    "test": 0.7187,
+    "ci_low": 0.6664,
+    "ci_high": 0.7675,
+    "n_test": 450
+  }
+}

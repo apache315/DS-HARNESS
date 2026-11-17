@@ -682,6 +682,46 @@ OpenAI, con i parametri dei modelli recenti di OpenAI. La chiave di un fornitore
 altro. Provato nel browser senza chiavi vere (la verifica dice che manca la chiave); con chiavi vere e
 benchmark non provato.
 
+### R5.5 Più CSV (2026-11-17)
+
+Fatto sul branch `r5.5`, dentro il tetto di 2 sessioni:
+- **`cli.py join --spec unione.yaml --out tabella.csv`** (`harness/join.py`). L'utente dichiara la tabella delle
+  entità, la sua chiave e, per ogni tabella figlia, la colonna che la punta; facoltative le colonne del tempo.
+  Il codice si ferma se:
+  - la chiave è ripetuta o vuota;
+  - le chiavi hanno tipi diversi;
+  - più del 10% delle righe figlie non ha un'entità;
+  - una colonna non esiste;
+  - le date sono illeggibili;
+  - le righe in uscita non sono quelle delle entità.
+- **Aggregazione con DuckDB** (un `LEFT JOIN ... GROUP BY` per tabella figlia, elenco fisso): con le colonne del
+  tempo entrano solo le righe strettamente precedenti alla data della previsione. Il rapporto
+  `tabella.join.json` viaggia con il CSV; `run` lo copia nel run e il report dice da dove viene la tabella (e
+  "aggregati senza filtro nel tempo" se mancano le date).
+- **Tabella unita a mano** (il caso misurato in 2.5): avvertenza nel report se una colonna ha almeno 30 valori
+  ripetuti, sempre con lo stesso target, su almeno metà delle righe. Provata senza modello su tutti i dataset
+  dei benchmark: scatta solo su `joined_by_hand`.
+- **Una cartella passata come `--data`** dice di unire prima con `join`.
+- **Spiegato all'utente** nel README ("Più tabelle") e nella pagina, sotto il file. Nella pagina l'unione per ora
+  si spiega e si lancia dal Terminale.
+- **Test** (`tests/test_join.py`): numeri uguali a pandas cella per cella, invarianza alle righe future, ogni
+  arresto. `make check`: 556 test verdi.
+
+`make bench-relational` con Gemma (`real-20261117-155405`), 6/6 run superati:
+
+| Dataset | Pipeline | Riferimento a mano | Esito |
+| --- | --- | --- | --- |
+| `relational_synth` (1.500 clienti, 6.763 ordini, unione con `join`) | approvato 2/2, test 0.723 | logistica 0.719 [0.666, 0.768] | ok |
+| `joined_by_hand` (una riga per ordine), così com'è | approvato 2/2 con l'avvertenza, test 0.765 | random forest 0.763 [0.737, 0.788] | ok |
+| `joined_by_hand` con `group_column: id_cliente` | approvato 2/2, test 0.661 | - | ok |
+
+La tabella unita a mano dà 0.765 con lo split casuale e 0.661 con i clienti da una parte sola: è lo scarto del
+piano (0.745 contro 0.604), ora detto nel report. Il leakage piantato (disdette dopo la data di riferimento)
+resta fuori dall'unione con le date; senza date il rapporto lo segnala.
+
+Non rifatti: `bench`, `bench-pipeline`, `bench-general`, `bench-real`, `bench-public`. I prompt non sono
+cambiati; il giudizio dei dati reali cambia solo per `fix_reference: null`, che usa solo `joined_by_hand`.
+
 ### Possibilità aperte (non decise)
 
 - Nessuna. Il leakage tolto dallo script, segnato qui il 2026-11-17, è stato fatto in R5.2 (sopra).

@@ -19,7 +19,6 @@ STATUS = {  # stato del run -> (parola, tono)
 STAGE_LABEL = {"ingest": "Ingresso", "plan": "Piano", "prepare": "Preparazione",
                "model": "Modello", "evaluate": "Revisione", "report": "Report"}  # fmt: skip
 DEFAULT_STAGES = ["plan", "prepare", "model", "report"]
-CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 LOCAL = ("unsloth", "ollama", "lmstudio")
 FIELDS = [  # le dichiarazioni del file --spec: chiave, etichetta, suggerimento
     ("exclude", "Colonne da escludere", "separate da virgole; per esempio quelle note solo dopo "
@@ -74,6 +73,8 @@ padding:9px 16px;margin-right:14px;background:var(--accent);color:var(--on-accen
 details{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;
 margin:6px 0 28px}
 summary{cursor:pointer;font-weight:600}
+.more{border:0;padding:0;margin:0 0 18px;font-size:14px;color:var(--muted)}
+.more summary{font-weight:500;color:var(--accent)}.more p{margin:10px 0 0}
 summary .hint{display:inline;margin-left:8px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 22px;margin-top:20px}
 .check{display:flex;gap:10px;align-items:flex-start;margin:0 0 22px;font-weight:600}
@@ -137,6 +138,21 @@ padding:12px;font:13px/1.5 ui-monospace,Menlo,monospace}
 """
 
 
+MORE_TABLES = (  # R5.5: la spiegazione dell'unione, dove si sceglie il file
+    "<details class='more'><summary>Hai più tabelle, per esempio clienti e ordini?</summary>"
+    "<p>L'analisi vuole una riga per ciò che prevedi: se prevedi l'abbandono dei clienti, una riga "
+    "per cliente. Se hai <code>clienti.csv</code> (una riga per cliente, con il target) e "
+    "<code>ordini.csv</code> (tante righe per cliente), uniscili prima, dichiarando tu come si "
+    "collegano: per esempio che <code>ordini.id_cliente</code> punta a "
+    "<code>clienti.id_cliente</code>. Il programma controlla l'unione, riassume gli ordini di ogni "
+    "cliente (quanti, somma, media, minimo, massimo) e scrive una sola tabella da caricare qui; se "
+    "l'unione non torna si ferma e dice perché. Con le date, contano solo gli ordini precedenti al "
+    "momento della previsione.</p><p>Per ora si fa dal Terminale: "
+    "<code>uv run python cli.py join --spec unione.yaml --out tabella.csv</code>. Come scrivere "
+    "<code>unione.yaml</code> è nel README, alla sezione «Più tabelle».</p></details>"
+)
+
+
 def _e(text: Any) -> str:
     return html.escape(str(text), quote=True)
 
@@ -179,7 +195,8 @@ def form(token: str, goal: str = "", spec: dict | None = None, origin: str | Non
             "<label class='drop'><span>Il file CSV</span>"
             "<input type='file' name='csv_file' accept='.csv,text/csv'>"
             "<span class='hint'>Scegli il file o trascinalo qui, fino a 200 MB.</span></label>"
-            "<label class='field'><span>Oppure il percorso del file su questo computer</span>"
+            + MORE_TABLES
+            + "<label class='field'><span>Oppure il percorso del file su questo computer</span>"
             "<input type='text' name='csv_path' placeholder='/Users/…/dati.csv'></label>"
         )  # fmt: skip
     checked = " checked" if spec.get("time_order") else ""
@@ -247,7 +264,6 @@ def _providers(info: dict) -> str:
 
 def model(token: str, info: dict, error: str | None = None, checks: list | None = None) -> str:
     """Fornitore, modello e chiave. La chiave non torna mai nella pagina."""
-    suggestions = "".join(f"<option value='{m}'>" for m in CLAUDE_MODELS)
     if info["has_key"]:
         key_hint = ("una chiave è salvata: lascia vuoto per tenerla (se cambi fornitore viene "
                     "tolta, perché non arrivi a un altro servizio)")  # fmt: skip
@@ -282,11 +298,10 @@ def model(token: str, info: dict, error: str | None = None, checks: list | None 
         + _providers(info)
         + "</select></label>"
         "<label class='field'><span>Nome del modello<span class='key'>KDD_MODEL</span>"
-        "<span class='hint'>come lo chiama il fornitore, per esempio claude-sonnet-5-5; con "
+        "<span class='hint'>come lo chiama il fornitore nella sua documentazione; con "
         f"Unsloth Studio vuoto = {_e(info['default_model'])}. Se sbagli, la verifica elenca "
         "quelli disponibili.</span></span>"
-        f"<input type='text' name='model' list='models' value='{_e(info['custom_model'])}'>"
-        f"<datalist id='models'>{suggestions}</datalist></label>"
+        f"<input type='text' name='model' value='{_e(info['custom_model'])}'></label>"
         "<label class='field'><span>Chiave API<span class='key'>KDD_API_KEY</span>"
         f"<span class='hint'>{_e(key_hint)}</span></span><input type='password' name='api_key' "
         "autocomplete='off' spellcheck='false'></label>"

@@ -155,3 +155,23 @@ def test_warnings_ask_what_the_code_cannot_decide():
     assert "average precision 0.646" in _secondary(m) and "prevalenza nel test 0.010" in _secondary(
         m
     )
+
+
+def test_warnings_tell_where_the_table_comes_from_and_when_rows_repeat_an_entity():
+    from harness.join import ChildReport, JoinReport
+    from harness.report import _warnings
+    from harness.schemas import DataProfile, TargetProfile
+
+    target = TargetProfile(name="y", task_type="classification", repeated_entity=["id_cliente"])
+    profile = DataProfile(file="d.csv", rows=10, columns=3, duplicates=0, column_profiles=[],
+                          target=target)  # fmt: skip
+    text = _warnings(profile, None)
+    assert "Righe ripetute per la stessa entità (id_cliente)" in text and "cli.py join" in text
+    child = ChildReport(file="ordini.csv", rows=9, orphans=0, used=9, columns=[],
+                        time_filtered=False)  # fmt: skip
+    joined = JoinReport(entities="clienti.csv", rows=3, key="id", children=[child],
+                        notes=["ordini.csv: aggregati senza filtro nel tempo"])  # fmt: skip
+    text = _warnings(profile.model_copy(update={"target": None}), None, joined)
+    assert (
+        "unione dichiarata di clienti.csv" in text and "Ordini.csv: aggregati senza filtro" in text
+    )

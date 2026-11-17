@@ -1,0 +1,23 @@
+{
+  "dataset": "joined_by_hand",
+  "target": "abbandona",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "goal": "Prevedi se il cliente abbandona (colonna abbandona = si). Metrica ROC-AUC, soglia 0.7.",
+  "description": "una riga per ordine con il target del cliente: unione fatta a mano",
+  "planted": {},
+  "reference": {
+    "model": "random_forest",
+    "cv_mean": 0.7256,
+    "test": 0.7628,
+    "ci_low": 0.7367,
+    "ci_high": 0.7881,
+    "n_test": 1888
+  },
+  "warning": "Righe ripetute per la stessa entità",
+  "fix": {
+    "group_column": "id_cliente"
+  },
+  "fix_reference": null
+}

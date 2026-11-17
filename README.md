@@ -119,6 +119,44 @@ uv run python cli.py run --data benchmarks/data/general/diabetes.csv \
   --goal "Prevedi la progressione della malattia a un anno (colonna progression)."
 ```
 
+## Più tabelle (per esempio clienti e ordini)
+
+L'analisi vuole **una riga per ciò che vuoi prevedere**: se prevedi l'abbandono dei clienti, una riga per
+cliente. Se i dati stanno in più file, per esempio `clienti.csv` (una riga per cliente, con il target) e
+`ordini.csv` (tante righe per cliente), prima li unisci, dichiarando tu come si collegano. Il programma non
+indovina le chiavi.
+
+Scrivi un file `unione.yaml` nella stessa cartella dei CSV:
+
+```yaml
+entities: clienti.csv   # la tabella con una riga per entità e il target
+key: id_cliente         # la sua chiave
+time: data_rif          # facoltativo: il momento in cui fai la previsione
+children:
+  - file: ordini.csv
+    key: id_cliente     # la colonna di ordini.csv che punta a clienti.id_cliente
+    time: data_ordine   # facoltativo: contano solo gli ordini precedenti a data_rif
+```
+
+```bash
+uv run python cli.py join --spec cartella/unione.yaml --out cartella/tabella.csv
+```
+
+Il programma controlla che `id_cliente` sia unico in `clienti.csv`, che le chiavi abbiano lo stesso tipo,
+che quasi tutti gli ordini trovino il loro cliente e che alla fine resti una riga per cliente; se qualcosa
+non torna si ferma e dice cosa. Poi riassume gli ordini di ogni cliente: quanti, somma, media, minimo e
+massimo di ogni colonna numerica, quanti valori diversi di ogni colonna di testo. Scrive `tabella.csv`, su cui
+lanci l'analisi di sempre (`run` o la pagina), e `tabella.join.json`, il rapporto che il report cita.
+
+**Perché il tempo conta.** Un ordine fatto *dopo* il momento della previsione (per esempio una disdetta) contiene
+già la risposta: con `time` delle due tabelle restano fuori; senza, il report avverte che il risultato può essere
+ottimistico. Più livelli (pagamenti → ordini → clienti) si fanno in due passaggi: prima unisci i pagamenti
+agli ordini, poi gli ordini ai clienti.
+
+**Se hai già unito a mano** (una riga per ordine con il target del cliente), lo stesso cliente finisce sia
+nel train sia nel test e il risultato è ottimistico: il report lo segnala ("righe ripetute per la stessa
+entità"); dichiara `group_column: id_cliente` oppure rifai l'unione con `join`.
+
 ## Leggere il risultato
 
 - **Il riassunto** in fondo all'output: esito, metrica sul test con intervallo di confidenza, baseline,
