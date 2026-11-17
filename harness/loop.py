@@ -2,8 +2,9 @@
 
 Interfaccia: `run_agent(spec, task, run, client, registry, prices) -> AgentResult`.
 Ogni agente parte con contesto pulito (solo il task). Gli output dichiarati si validano alla fine,
-con un ritorno all'agente se non sono validi; oltre il 60% della finestra i risultati vecchi si
-abbreviano. Guardrail: step, token, tempo.
+con un ritorno all'agente se non sono validi; oltre il 75% della finestra i risultati vecchi si
+abbreviano. L'agente si ferma appena ha riscritto tutte le uscite e sono valide. Guardrail: step,
+token, tempo.
 """
 
 import time
@@ -105,6 +106,14 @@ def compact_messages(messages: list[Message], keep_recent: int = KEEP_RECENT_RES
     return saved
 
 
+def _stamps(run: Run, outputs: list[str]) -> dict[str, tuple[int, int] | None]:
+    stamps: dict[str, tuple[int, int] | None] = {}
+    for name in outputs:
+        path = run.artifacts_dir / name
+        stamps[name] = (path.stat().st_mtime_ns, path.stat().st_size) if path.is_file() else None
+    return stamps
+
+
 def _initial_message(spec: AgentSpec, task: str, run: Run, outputs: list[str]) -> Message:
     lines = [task, "", "Percorsi, relativi alla radice del run:"]
     for name in spec.inputs:
@@ -156,6 +165,7 @@ def run_agent(
     model_error = False
     server_unavailable = False
     retries_left = OUTPUT_RETRIES
+    before = _stamps(run, expected_outputs)
 
     run.log(
         "agent_start",
@@ -275,6 +285,18 @@ def run_agent(
                     result_preview=result.content[:RESULT_PREVIEW_CHARS],
                 )
             messages.append(Message(role="user", tool_results=results))
+            # Lavoro finito = ogni uscita riscritta in questo giro e valida. Senza questo stop
+            # Gemma rifaceva il lavoro e a contesto pieno entrava in ciclo (R5.2).
+            now = _stamps(run, expected_outputs)
+            if (
+                expected_outputs
+                and not any(r.is_error for r in results)
+                and all(now[n] is not None and now[n] != before[n] for n in expected_outputs)
+                and not run.validate(expected_outputs)
+            ):
+                status = "completed"
+                run.log("outputs_complete", agent=spec.name, step=step, outputs=expected_outputs)
+                break
             continue
 
         if resp.stop_reason == "end_turn":

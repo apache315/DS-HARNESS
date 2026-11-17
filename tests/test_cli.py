@@ -46,7 +46,7 @@ def test_run_agent_end_to_end_with_recorded_model(tmp_path, capsys):
     )
     assert code == 0
     out = capsys.readouterr().out
-    assert "stato: completed" in out and "step: 4" in out and "n/d" in out
+    assert "stato: completed" in out and "step: 3" in out and "n/d" in out
     (run_dir,) = tmp_path.iterdir()
     assert (run_dir / "artifacts" / "quality_report.json").is_file()
     assert read_events(run_dir / "events.jsonl")[-1]["kind"] == "agent_end"
