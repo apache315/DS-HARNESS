@@ -3,8 +3,9 @@
 Uso: uv run python -m benchmarks.make_real && uv run python -m benchmarks.run_real
 (dati pubblici reali: make_public, poi --data-dir benchmarks/data/public --expected-dir
 benchmarks/expected_public). Per ogni dataset delle attese:
-- atteso `approved`: la pipeline sul file così com'è va approvata, con il test dentro l'intervallo
-  del riferimento fatto a mano (se c'è), ogni difetto piantato dichiarato dall'ingresso e
+- atteso `approved`: la pipeline sul file così com'è va approvata, con il test non sotto
+  l'intervallo del riferimento fatto a mano (se c'è; un modello migliore non è un difetto, il
+  leakage lo cercano le verifiche), ogni difetto piantato dichiarato dall'ingresso e
   l'avvertenza attesa nel report (`warning`);
 - atteso `rejected`: il file così com'è si ferma con la causa attesa, all'ingresso senza chiamate al
   modello o dopo il brief (`stopped_at: plan`, classi rare);
@@ -70,8 +71,8 @@ def judge(run: Run, result: PipelineResult, exp: dict, phase: str) -> tuple[bool
     path = run.artifacts_dir / "metrics.json"
     metrics = Metrics.model_validate_json(path.read_text(encoding="utf-8"))
     ref = exp.get("fix_reference") or exp["reference"] if phase == "with_fix" else exp["reference"]
-    if ref and not ref["ci_low"] <= metrics.test.value <= ref["ci_high"]:
-        return False, f"test {metrics.test.value:.3f} fuori da [{ref['ci_low']}, {ref['ci_high']}]"
+    if ref and metrics.test.value < ref["ci_low"]:
+        return False, f"test {metrics.test.value:.3f} sotto il riferimento [{ref['ci_low']}, …]"
     ingest = load_ingest(run)
     actions = ingest.actions if ingest else []
     by_column = {a.column: a.outcome for a in actions if a.column}

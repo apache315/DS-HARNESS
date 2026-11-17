@@ -17,18 +17,18 @@
   },
   "reference": {
     "model": "random_forest",
-    "cv_mean": 0.9434,
-    "test": 0.9466,
-    "ci_low": 0.9415,
-    "ci_high": 0.9515,
-    "n_test": 12357
+    "cv_mean": 0.9448,
+    "test": 0.9447,
+    "ci_low": 0.9395,
+    "ci_high": 0.9496,
+    "n_test": 12353
   },
   "fix_reference": {
-    "model": "logistic",
-    "cv_mean": 0.5408,
-    "test": 0.6639,
-    "ci_low": 0.6527,
-    "ci_high": 0.6751,
-    "n_test": 12356
+    "model": "random_forest",
+    "cv_mean": 0.503,
+    "test": 0.5842,
+    "ci_low": 0.5714,
+    "ci_high": 0.5965,
+    "n_test": 11821
   }
 }

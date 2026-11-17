@@ -152,3 +152,23 @@ def test_runner_uses_the_goal_of_each_dataset(generated, tmp_path):
         pipeline_runner=runner,
     )  # fmt: skip
     assert goals == ["Prevedi y."]
+
+
+@pytest.mark.parametrize("value,ok", [(0.70, False), (0.80, True), (0.95, True)])
+def test_judge_accepts_a_test_at_or_above_the_reference(tmp_path, value, ok):
+    """Sotto l'intervallo del riferimento è un degrado; sopra è un modello migliore."""
+    import json
+
+    from benchmarks.run_real import judge
+    from harness.orchestrator import PipelineResult
+    from harness.run import Run
+    from tests.test_checks import metrics
+
+    csv = tmp_path / "x.csv"
+    csv.write_text("a,y\n1,0\n")
+    run = Run.create(csv, base=tmp_path / "runs", run_id="r")
+    (run.artifacts_dir / "metrics.json").write_text(json.dumps(metrics(test=value)))
+    exp = {"outcome": "approved", "planted": {},
+           "reference": {"test": 0.80, "ci_low": 0.75, "ci_high": 0.85}}  # fmt: skip
+    passed, note = judge(run, PipelineResult("approved", None, {}), exp, "as_is")
+    assert passed is ok, note
