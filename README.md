@@ -261,7 +261,9 @@ modello verifica i risultati (`make bench-pipeline` misura il comportamento su d
 make check            # ruff e test (nessuna chiamata al modello)
 make bench-pipeline   # pipeline su dati con difetti piantati (Gemma, ~11 min)
 make bench-general    # diabetes e wine contro riferimenti fatti a mano (~6 min)
-make bench-real       # CSV sporchi e ambigui: gestiti, oppure rifiutati e poi dichiarati (~15 min)
+make bench-real       # CSV sporchi e ambigui: gestiti, oppure rifiutati e poi dichiarati (~35 min)
+make bench-public     # Adult e Bank Marketing di UCI dal file originale (~12 min)
+make bench-relational # clienti e ordini uniti con join, e la stessa tabella unita a mano (~7 min)
 ```
 
 Piano e architettura: [docs/PLAN.md](docs/PLAN.md). Storia e risultati: [docs/REPORT.md](docs/REPORT.md).
