@@ -254,6 +254,9 @@ class DataSpec(BaseModel):
     time_column: str | None = None
     time_order: bool = False  # le righe del file sono già in ordine di tempo
     group_column: str | None = None
+    # Dati personali (R4): colonne da mascherare in più, o da tenere (solo con un server locale).
+    pii_keep: list[str] = []
+    pii_mask: list[str] = []
 
     @model_validator(mode="after")
     def _one_split(self) -> Self:
@@ -262,6 +265,10 @@ class DataSpec(BaseModel):
             raise ValueError("dichiara un solo split: time_column, time_order oppure group_column")
         if self.time_column and self.time_column in self.exclude:
             raise ValueError("la colonna del tempo non può stare anche in exclude")
+        if both := sorted(set(self.pii_keep) & set(self.pii_mask)):
+            raise ValueError(f"{', '.join(both)}: una colonna non può stare in pii_keep e pii_mask")
+        if self.time_column and self.time_column in self.pii_mask:
+            raise ValueError("la colonna del tempo non può stare in pii_mask: serve allo split")
         return self
 
     def split_kind(self) -> str:
@@ -287,6 +294,18 @@ class Rejection(BaseModel):
     details: list[str] = []
 
 
+class PiiFinding(BaseModel):
+    """Una colonna personale, dichiarata o sospetta (R4): mai un valore, solo tipo e quota."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str
+    kind: str | None  # codice_fiscale, partita_iva, iban, carta, email, telefono, nome, ...
+    evidence: Literal["valori", "nome e valori", "nome", "utente"]
+    share: float  # quota delle righe con un valore valido per il tipo
+    action: Literal["tolta", "pseudonimo", "dichiarata", "tenuta"]
+
+
 class IngestReport(BaseModel):
     """Cosa ha fatto l'ingresso: scritto dall'harness in `ingest.json`, nella radice del run."""
 
@@ -300,6 +319,7 @@ class IngestReport(BaseModel):
     rows: int = 0
     spec: DataSpec = DataSpec()
     actions: list[Action] = []
+    pii: list[PiiFinding] = []
     rejected: Rejection | None = None
 
 

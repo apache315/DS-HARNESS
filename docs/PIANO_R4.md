@@ -269,7 +269,27 @@ riconosciuti in colonne dal nome qualunque. Condizioni:
 
 ## 8. Esiti
 
-(da compilare)
+### R4.1 · fatta il 2026-11-17 (tag `r4.1`)
+
+| Criterio | Esito | Misura |
+|---|---|---|
+| 1. Riconoscimento (test) | sì | 5 tipi dai soli valori, 4 con nome e valori; omocodici, minuscole, spazi, zeri iniziali, colonne quasi vuote |
+| 2. Nessun falso positivo | sì, anticipato | 35 CSV dei benchmark esistenti: nessuna colonna mascherata; solo età e sesso elencati come quasi-identificatori |
+| 5. Regola del cloud | sì | `pii_keep` con un server remoto o con Anthropic: `cli.py` si ferma prima di creare il run (test) |
+| 6. L'originale non è nel run | sì | niente `source/`; nessun valore piantato in nessun file del run dopo l'ingresso (test) |
+| 7. Velocità | sì | 0,42 s su 100.000 righe × 50 colonne |
+| 9. `make check` | sì | 580 test |
+
+Scostamenti dal piano, tutti piccoli:
+- `PiiFinding.kind` è una stringa e comprende anche `cap`, `eta` e `sesso`. I quasi-identificatori
+  vanno solo nel report, non nelle azioni dell'ingresso: altrimenti credit-g e gli altri benchmark
+  avrebbero detto agli agenti "forse dato personale" su `age`, cambiando il task di ogni run.
+- `remote_server()` sta in `cli.py`, accanto a `server_settings()`; `preflight` espone `is_local()`,
+  usato anche da `data_destination`.
+- La quota è delle **righe** (valori distinti pesati con la loro frequenza), non dei valori distinti:
+  con 5 codici fiscali in 200 note uguali la quota è 2,5%, non 83%.
+- Un valore di testo libero con un codice fiscale valido rende la colonna `dichiarata` solo per codice
+  fiscale, IBAN ed email.
 
 ## Fonti
 

@@ -76,11 +76,16 @@ def server_entry(
     return next((m for m in data.get("data", []) if m.get("id") == model), None)
 
 
+def is_local(base_url: str) -> bool:
+    host = urllib.parse.urlsplit(base_url).hostname or ""
+    return host in LOCAL_HOSTS or host.endswith(".localhost")
+
+
 def data_destination(base_url: str, api_key: str | None) -> Check:
     """Dove vanno righe del CSV e output degli script: un server remoto va detto prima."""
     parts = urllib.parse.urlsplit(base_url)
     host = parts.hostname or ""
-    if host in LOCAL_HOSTS or host.endswith(".localhost"):
+    if is_local(base_url):
         return Check("dati", True, "server locale: i dati restano sul computer")
     if api_key and parts.scheme != "https":
         return Check("dati", False, f"{host}: la chiave viaggerebbe in chiaro su {parts.scheme}")
