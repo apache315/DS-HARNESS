@@ -70,7 +70,8 @@ def judge(run: Run, result: PipelineResult, exp: dict, phase: str) -> tuple[bool
         return False, f"esito {result.status}"
     path = run.artifacts_dir / "metrics.json"
     metrics = Metrics.model_validate_json(path.read_text(encoding="utf-8"))
-    ref = exp.get("fix_reference") or exp["reference"] if phase == "with_fix" else exp["reference"]
+    # Con la dichiarazione vale `fix_reference` se c'è; `null` = nessun intervallo da rispettare.
+    ref = exp.get("fix_reference", exp["reference"]) if phase == "with_fix" else exp["reference"]
     if ref and metrics.test.value < ref["ci_low"]:
         return False, f"test {metrics.test.value:.3f} sotto il riferimento [{ref['ci_low']}, …]"
     ingest = load_ingest(run)

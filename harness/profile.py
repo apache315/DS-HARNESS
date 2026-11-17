@@ -32,6 +32,7 @@ COLUMNS_PER_QUERY = 50  # su 500 colonne una sola query supera 1 GB di memoria (
 MAX_CLASSES_SHOWN = 20
 # Il piano chiede 30 casi per classe; 34 perché con il 30% di test restino almeno 10 casi nel test.
 MIN_CLASS_CASES = 34
+MIN_REPEATED = 30  # valori ripetuti oltre i quali una colonna sembra un'entità
 INTEGER_TYPES = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT")
 NUMERIC_TYPES = (*INTEGER_TYPES, *("U" + t for t in INTEGER_TYPES), "FLOAT", "DOUBLE", "DECIMAL")
 DATE_TYPES = ("DATE", "TIME", "TIMESTAMP")
@@ -157,8 +158,24 @@ def add_target(profile: DataProfile, csv: Path, brief: Brief) -> DataProfile:
         counts=counts,
         histogram=histogram,
         association=association,
+        repeated_entity=repeated_entities(df, brief.target),
     )
     return profile.model_copy(update={"target": target})
+
+
+def repeated_entities(df: pd.DataFrame, target: str) -> list[str]:
+    """Colonne in cui almeno MIN_REPEATED valori tornano in più righe, sempre con lo stesso target,
+    e coprono metà delle righe: il segno di una tabella figlia unita a mano (piano 2.5)."""
+    found = []
+    for col in df.columns:
+        if col == target:
+            continue
+        groups = df.groupby(col, dropna=True)[target].agg(["size", "nunique"])
+        repeated = groups[groups["size"] > 1]
+        if (len(repeated) >= MIN_REPEATED and (repeated["nunique"] == 1).all()
+                and repeated["size"].sum() >= len(df) / 2):  # fmt: skip
+            found.append(str(col))
+    return found
 
 
 def load_profile(run: Run) -> DataProfile | None:

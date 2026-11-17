@@ -339,6 +339,8 @@ class TargetProfile(BaseModel):
     counts: dict[str, int] = {}  # classificazione: righe per classe, le più frequenti
     histogram: list[tuple[float, float, int]] = []  # regressione: (da, a, righe)
     association: list[Association] = []  # dalla più forte
+    # Colonne con molti valori ripetuti e target costante dentro ciascuno: una tabella unita a mano.
+    repeated_entity: list[str] = []
 
 
 class DataProfile(BaseModel):

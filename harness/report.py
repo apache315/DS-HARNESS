@@ -13,6 +13,7 @@ from typing import Any
 
 from harness import ui_pages
 from harness.checks import load_artifact
+from harness.join import JOIN_FILE, JoinReport, load_join_report
 from harness.profile import load_profile
 from harness.run import Run
 from harness.schemas import (
@@ -95,11 +96,26 @@ def _split_text(q: QualityReport) -> str:
     return f"split: {s.n_train} train e {s.n_test} test ({how})"
 
 
-def _warnings(p: DataProfile | None, q: QualityReport | None) -> str:
+def _warnings(
+    p: DataProfile | None, q: QualityReport | None, joined: JoinReport | None = None
+) -> str:
     """Ciò che il codice non può decidere: lo dice, con la domanda da porsi."""
     actions = p.ingest if p else []
     kind = q.split.kind if q and q.split else "random"
     out = []
+    if joined:
+        children = ", ".join(c.file for c in joined.children)
+        out.append(f"La tabella viene dall'unione dichiarata di {joined.entities} (una riga per "
+                   f"entità, chiave {joined.key}) con {children}.")  # fmt: skip
+        out += [n[0].upper() + n[1:] + "." for n in joined.notes]
+    repeated = p.target.repeated_entity if p and p.target else []
+    if repeated and kind != "group":
+        out.append(
+            f"Righe ripetute per la stessa entità ({', '.join(repeated)}): lo stesso valore torna "
+            "in più righe sempre con lo stesso target. Se sono la stessa entità, la stessa può "
+            "finire sia nel train sia nel test: dichiara `group_column`, oppure fai una riga per "
+            "entità con `cli.py join`."
+        )
     dates = [a.column for a in actions if a.label == "data" and a.column]
     if dates and kind == "random":
         out.append(
@@ -275,7 +291,7 @@ def render_report(run: Run) -> Path:
         banner,
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
-        _warnings(profile, quality),
+        _warnings(profile, quality, load_join_report(run.root / JOIN_FILE)),
         understanding(profile) if profile else "",
         _data(quality) if quality else "",
         _verdict(review) if review else _checks_only(),

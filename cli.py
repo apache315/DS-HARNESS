@@ -8,6 +8,7 @@ Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."
 import argparse
 import json
 import os
+import shutil
 import sys
 import webbrowser
 from pathlib import Path
@@ -16,6 +17,7 @@ from pydantic import ValidationError
 
 from harness.checks import load_artifact
 from harness.events import load_prices, summarize
+from harness.join import JOIN_FILE, JoinError, load_join_spec, report_path, run_join
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import (
@@ -171,6 +173,9 @@ def _run_id(value: str) -> str:
 
 def check_csv(path: Path) -> str | None:
     """Un problema del file spiegato subito; formato, codifica e valori li controlla l'ingresso."""
+    if path.is_dir():
+        return (f"{path} è una cartella: serve un solo CSV con una riga per entità da prevedere; "
+                "se hai più tabelle uniscile prima con `cli.py join` (vedi README)")  # fmt: skip
     if not path.is_file():
         return f"file non trovato: {path}"
     if path.suffix.lower() != ".csv":
@@ -180,6 +185,27 @@ def check_csv(path: Path) -> str | None:
     if rows < MIN_ROWS:
         return f"{path.name} ha {rows} righe: ne servono almeno {MIN_ROWS}"
     return None
+
+
+def join_command(spec_path: Path, out: Path) -> int:
+    """Unione dichiarata, senza modello: verifica, aggrega, scrive il CSV e il suo rapporto."""
+    try:
+        if not spec_path.is_file():
+            raise JoinError(f"file non trovato: {spec_path}")
+        report = run_join(load_join_spec(spec_path), spec_path.parent, out)
+    except JoinError as e:
+        print(f"unione fermata: {e}", file=sys.stderr)
+        return 2
+    print(f"tabella: {out} ({report.rows} righe, una per entità di {report.entities})")
+    for c in report.children:
+        when = "solo righe precedenti al momento della previsione" if c.time_filtered else (
+            "tutte le righe")  # fmt: skip
+        print(f"  {c.file}: {c.rows} righe, {c.used} negli aggregati ({when}), "
+              f"{c.orphans} senza entità, {len(c.columns)} colonne aggiunte")  # fmt: skip
+    for note in report.notes:
+        print(f"  attenzione: {note}")
+    print(f'rapporto: {report_path(out)}\npoi: uv run python cli.py run --data {out} --goal "..."')
+    return 0
 
 
 def summarize_result(run: Run, result: PipelineResult) -> str:
@@ -267,6 +293,8 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
         except FileExistsError:
             parser.error(f"il run {args.run_id} esiste già")
         goal = args.goal
+        if (joined := report_path(args.data)).is_file():  # tabella da `join`: il report lo dice
+            shutil.copy2(joined, run.root / JOIN_FILE)
     describe = getattr(client, "describe", None)
     run.update_manifest(server=server, sampling=describe() if describe else None)
     print(f"run: {run.root}")
@@ -321,6 +349,12 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         action="store_true",
         help="aggiunge la revisione dell'Evaluator (spenta di default: vedi docs/decisions.md)",
     )
+    j = sub.add_parser("join", help="unisce più CSV con chiavi dichiarate (una riga per entità)")
+    j.add_argument("--spec", type=Path, required=True, help="file YAML: entità, chiave, tabelle "
+                   "figlie (vedi README)")  # fmt: skip
+    j.add_argument(
+        "--out", type=Path, required=True, help="il CSV da scrivere, poi da usare con run"
+    )
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
     u = sub.add_parser("ui", help="pagina locale per lanciare e seguire un run (solo 127.0.0.1)")
@@ -338,6 +372,9 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
             parser.error(f"impostazioni KDD_* non valide: {e}")
         print(format_checks(checks))
         return 1 if failed(checks) else 0
+
+    if args.command == "join":
+        return join_command(args.spec, args.out)
 
     if args.command == "ui":
         from harness.ui import serve, subprocess_launcher
