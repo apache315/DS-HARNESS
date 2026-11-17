@@ -10,6 +10,7 @@ dependencies = [
     "pyarrow",
     "scikit-learn",
     "pyyaml>=6.0.3",
+    "anthropic>=2.9.0",
 ]
 
 # Dev-only: pytest e ruff come da piano; ipykernel/nbformat/nbconvert servono solo a eseguire

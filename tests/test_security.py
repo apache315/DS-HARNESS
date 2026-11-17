@@ -473,10 +473,10 @@ SECRET = "sk-prova-0123456789abcdef"
 @pytest.fixture
 def model_page(tmp_path, monkeypatch):
     from harness.preflight import Check
-    from harness.ui import App, make_server
+    from harness.ui import ENV_KEYS, App, make_server
     from tests.test_ui import Launcher
 
-    for key in ("KDD_BASE_URL", "KDD_MODEL", "KDD_API_KEY"):
+    for key in ENV_KEYS:
         monkeypatch.delenv(key, raising=False)  # ripristinate da monkeypatch a fine test
     env = tmp_path / ".env"
     env.write_text("# commento\nNVIDIA_API_KEY=resta-com-e\nKDD_SEED=7\n")
@@ -506,8 +506,8 @@ def test_api_key_goes_to_env_only_and_never_back_to_a_page(model_page):
     from tests.test_ui import request
 
     server, env, calls = model_page
-    status, _, text = save_model(server, base_url="https://api.example.com/v1", model="m-1",
-                                 api_key=SECRET)  # fmt: skip
+    status, _, text = save_model(server, provider="other", base_url="https://api.example.com/v1",
+                                 model="m-1", api_key=SECRET)  # fmt: skip
     assert status == 200 and "Pronto" in text and SECRET not in text
     lines = env.read_text().splitlines()
     assert "NVIDIA_API_KEY=resta-com-e" in lines and "KDD_SEED=7" in lines and "# commento" in lines
@@ -518,26 +518,56 @@ def test_api_key_goes_to_env_only_and_never_back_to_a_page(model_page):
         _, _, page = request(server, "GET", f"{path}?t=tok-di-prova")
         assert SECRET not in page
         assert "una chiave è salvata" in page or path == "/"
-        assert "escono dal computer" in page  # server remoto: detto prima di partire
+        assert "escono dal computer" in page  # servizio remoto: detto prima di partire
     save_model(
-        server, base_url="https://api.example.com/v1", model="m-2", extra_body='{"a":\n 1}'
-    )  # chiave vuota: resta; JSON su più righe -> una riga
-    assert 'KDD_EXTRA_BODY={"a":1}' in env.read_text().splitlines()
+        server,
+        provider="other",
+        base_url="https://api.example.com/v1",
+        model="m-2",
+        extra_body='{"a":\n 1}',
+    )  # chiave vuota, stesso servizio: resta; JSON su una riga
     assert f"KDD_API_KEY={SECRET}" in env.read_text() and os.environ["KDD_MODEL"] == "m-2"
-    save_model(server, base_url="http://127.0.0.1:11434/v1", forget_key="on")
+    assert 'KDD_EXTRA_BODY={"a":1}' in env.read_text().splitlines()
+    save_model(server, provider="unsloth", forget_key="on")
     assert "KDD_API_KEY" not in env.read_text() and "KDD_API_KEY" not in os.environ
     assert "KDD_MODEL" not in env.read_text()  # vuoto = il modello delle spec
 
 
+def test_a_saved_key_never_follows_a_change_of_provider(model_page):
+    server, env, _ = model_page
+    save_model(server, provider="anthropic", model="claude-sonnet-5-5", api_key=SECRET)
+    text = env.read_text()
+    assert "KDD_PROVIDER=anthropic" in text and f"KDD_API_KEY={SECRET}" in text
+    save_model(server, provider="anthropic", model="claude-opus-5-5")  # stesso fornitore: resta
+    assert f"KDD_API_KEY={SECRET}" in env.read_text()
+    save_model(server, provider="deepseek", model="deepseek-v4-flash")  # altro fornitore: tolta
+    text = env.read_text()
+    assert SECRET not in text and "KDD_API_KEY" not in os.environ and "KDD_PROVIDER" not in text
+    assert "KDD_BASE_URL=https://api.deepseek.com" in text and "KDD_EXTRA_BODY={}" in text
+
+
+def test_openai_preset_sets_the_parameters_of_its_reasoning_models(model_page):
+    server, env, _ = model_page
+    save_model(server, provider="openai", model="m", api_key=SECRET)
+    lines = env.read_text().splitlines()
+    assert "KDD_MAX_TOKENS_FIELD=max_completion_tokens" in lines and "KDD_TEMPERATURE=none" in lines
+    save_model(server, provider="unsloth")  # tornando a Gemma le opzioni di OpenAI spariscono
+    assert "KDD_MAX_TOKENS_FIELD" not in env.read_text() and "KDD_EXTRA_BODY" not in env.read_text()
+
+
 @pytest.mark.parametrize("fields,message", [
-    ({"base_url": "file:///etc/passwd"}, "indirizzo del server non valido"),
-    ({"base_url": "http://127.0.0.1:8888/v1\nKDD_X=1"}, "indirizzo del server non valido"),
-    ({"base_url": "http://127.0.0.1:8888/v1", "model": "m\nKDD_X=1"}, "nome del modello"),
-    ({"base_url": "http://127.0.0.1:8888/v1", "api_key": "a b"}, "chiave non valida"),
-    ({"base_url": "http://127.0.0.1:8888/v1", "api_key": "k\nKDD_X=1"}, "chiave non valida"),
-    ({"base_url": "http://api.example.com/v1", "api_key": "k"}, "in chiaro"),
-    ({"base_url": "http://127.0.0.1:8888/v1", "extra_body": "[1]"}, "opzioni extra"),
-    ({"base_url": "http://127.0.0.1:8888/v1", "extra_body": "{"}, "opzioni extra"),
+    ({"provider": "other", "base_url": "file:///etc/passwd", "model": "m"}, "indirizzo"),
+    ({"provider": "other", "base_url": "http://127.0.0.1:8888/v1\nKDD_X=1", "model": "m"},
+     "indirizzo"),
+    ({"provider": "unsloth", "model": "m\nKDD_X=1"}, "nome del modello"),
+    ({"provider": "unsloth", "api_key": "a b"}, "chiave non valida"),
+    ({"provider": "unsloth", "api_key": "k\nKDD_X=1"}, "chiave non valida"),
+    ({"provider": "other", "base_url": "http://api.example.com/v1", "model": "m", "api_key": "k"},
+     "in chiaro"),
+    ({"provider": "unsloth", "extra_body": "[1]"}, "opzioni extra"),
+    ({"provider": "unsloth", "extra_body": "{"}, "opzioni extra"),
+    ({"provider": "openai"}, "nome del modello"),
+    ({"provider": "inventato", "model": "m"}, "fornitore sconosciuto"),
 ])  # fmt: skip
 def test_model_settings_refuse_bad_values_and_leave_env_untouched(model_page, fields, message):
     server, env, calls = model_page
@@ -548,5 +578,5 @@ def test_model_settings_refuse_bad_values_and_leave_env_untouched(model_page, fi
 
 def test_model_settings_are_read_only_without_an_env_file(ui):
     app, server, _ = ui
-    status, _, text = save_model(server, base_url="http://127.0.0.1:8888/v1")
+    status, _, text = save_model(server, provider="unsloth")
     assert status == 400 and "non modificabili" in text

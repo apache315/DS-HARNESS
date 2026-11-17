@@ -19,13 +19,8 @@ STATUS = {  # stato del run -> (parola, tono)
 STAGE_LABEL = {"ingest": "Ingresso", "plan": "Piano", "prepare": "Preparazione",
                "model": "Modello", "evaluate": "Revisione", "report": "Report"}  # fmt: skip
 DEFAULT_STAGES = ["plan", "prepare", "model", "report"]
-SERVERS = [  # suggerimenti per l'indirizzo: qualunque server /v1/chat/completions va bene
-    ("http://127.0.0.1:8888/v1", "Unsloth Studio, su questo computer"),
-    ("http://127.0.0.1:11434/v1", "Ollama, su questo computer"),
-    ("http://127.0.0.1:1234/v1", "LM Studio, su questo computer"),
-    ("http://127.0.0.1:8080/v1", "llama.cpp, su questo computer"),
-    ("https://integrate.api.nvidia.com/v1", "NVIDIA, remoto, con chiave"),
-]
+CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+LOCAL = ("unsloth", "ollama", "lmstudio")
 FIELDS = [  # le dichiarazioni del file --spec: chiave, etichetta, suggerimento
     ("exclude", "Colonne da escludere", "separate da virgole; per esempio quelle note solo dopo "
      "l'evento"),
@@ -64,7 +59,7 @@ a{color:var(--accent);text-underline-offset:3px}
 .field>span{display:block;font-weight:600;margin-bottom:6px}
 .hint{display:block;font-size:13px;line-height:1.45;color:var(--muted);font-weight:400;margin-top:2px}
 .key{font:12px ui-monospace,Menlo,monospace;color:var(--muted);font-weight:400;margin-left:6px}
-input[type=text],input[type=password],textarea{width:100%;font:inherit;color:inherit;
+input[type=text],input[type=password],select,textarea{width:100%;font:inherit;color:inherit;
 background:var(--surface);
 border:1px solid var(--line);border-radius:8px;padding:10px 12px}
 textarea{min-height:5.5em;resize:vertical}
@@ -226,21 +221,40 @@ def _where(info: dict) -> str:
 
 def model_strip(token: str, info: dict) -> str:
     change = f"<a href='/model?t={_e(token)}'>Cambia</a>" if info.get("editable") else ""
+    where = info["base_url"] if info["provider"] == "other" else info["provider_label"]
     return (
         f"<p class='model'><span>Modello <b>{_e(info['model'])}</b></span>"
-        f"<span>su <b>{_e(info['base_url'])}</b></span>{change}</p>" + _where(info)
+        f"<span>con <b>{_e(where)}</b></span>{change}</p>" + _where(info)
+    )
+
+
+def _providers(info: dict) -> str:
+    groups = [("Sul tuo computer", [p for p in info["providers"] if p[0] in LOCAL]),
+              ("Servizi remoti, con una chiave",
+               [p for p in info["providers"] if p[0] not in LOCAL and p[0] != "other"]),
+              ("Altro", [p for p in info["providers"] if p[0] == "other"])]  # fmt: skip
+    return "".join(
+        f"<optgroup label='{_e(name)}'>"
+        + "".join(
+            f"<option value='{_e(p)}'{' selected' if p == info['provider'] else ''}>"
+            f"{_e(label)}</option>"
+            for p, label in items
+        )  # fmt: skip
+        + "</optgroup>"
+        for name, items in groups
     )
 
 
 def model(token: str, info: dict, error: str | None = None, checks: list | None = None) -> str:
-    """Server, modello e chiave: dove parlano gli agenti. La chiave non torna mai nella pagina."""
-    options = "".join(f"<option value='{_e(u)}'>{_e(label)}</option>" for u, label in SERVERS)
+    """Fornitore, modello e chiave. La chiave non torna mai nella pagina."""
+    suggestions = "".join(f"<option value='{m}'>" for m in CLAUDE_MODELS)
     if info["has_key"]:
-        key_hint = "una chiave è salvata: lascia vuoto per tenerla"
+        key_hint = ("una chiave è salvata: lascia vuoto per tenerla (se cambi fornitore viene "
+                    "tolta, perché non arrivi a un altro servizio)")  # fmt: skip
         forget = ("<label class='check'><input type='checkbox' name='forget_key'>"
                   "<span>Togli la chiave salvata</span></label>")  # fmt: skip
     else:
-        key_hint, forget = "solo se il server la chiede", ""
+        key_hint, forget = "serve per i servizi remoti; la dà il fornitore nella sua console", ""
     result = ""
     if checks is not None:
         rows = "".join(
@@ -255,33 +269,42 @@ def model(token: str, info: dict, error: str | None = None, checks: list | None 
             verdict = ("<p class='err' role='alert'>Salvato, ma qualcosa non va: correggi e "
                        "verifica di nuovo prima di avviare un'analisi.</p>")  # fmt: skip
         result = f"<h2>Verifica</h2>{verdict}<ul class='checks'>{rows}</ul>"
+    custom_url = info["base_url"] if info["provider"] == "other" else ""
     body = (
-        "<h1>Modello</h1><p class='lead'>Gli agenti parlano con un server compatibile OpenAI "
-        "(<code>/v1/chat/completions</code>): sul tuo computer, come Unsloth Studio, Ollama o "
-        "LM Studio, oppure remoto con una chiave.</p>"
+        "<h1>Modello</h1><p class='lead'>Scegli chi fa girare il modello: un programma sul tuo "
+        "computer, come Unsloth Studio con Gemma, oppure un servizio remoto con una chiave. "
+        "L'indirizzo del servizio lo mette il programma.</p>"
         + model_strip("", {**info, "editable": False})
         + (f"<p class='err' role='alert'>{_e(error)}</p>" if error else "")
         + result
         + f"<form method='post' action='/model?t={_e(token)}' enctype='multipart/form-data'>"
-        "<label class='field'><span>Indirizzo del server<span class='key'>KDD_BASE_URL</span>"
-        "<span class='hint'>scegli un suggerimento o scrivi l'indirizzo; di solito finisce con "
-        "/v1</span></span><input type='text' name='base_url' list='servers' required "
-        f"value='{_e(info['base_url'])}'><datalist id='servers'>{options}</datalist></label>"
+        "<label class='field'><span>Fornitore</span><select name='provider'>"
+        + _providers(info)
+        + "</select></label>"
         "<label class='field'><span>Nome del modello<span class='key'>KDD_MODEL</span>"
-        "<span class='hint'>come lo chiama il server; vuoto = "
-        f"{_e(info['default_model'])}</span></span>"
-        f"<input type='text' name='model' value='{_e(info['custom_model'])}'></label>"
+        "<span class='hint'>come lo chiama il fornitore, per esempio claude-sonnet-5-5; con "
+        f"Unsloth Studio vuoto = {_e(info['default_model'])}. Se sbagli, la verifica elenca "
+        "quelli disponibili.</span></span>"
+        f"<input type='text' name='model' list='models' value='{_e(info['custom_model'])}'>"
+        f"<datalist id='models'>{suggestions}</datalist></label>"
         "<label class='field'><span>Chiave API<span class='key'>KDD_API_KEY</span>"
-        f"<span class='hint'>{key_hint}</span></span><input type='password' name='api_key' "
+        f"<span class='hint'>{_e(key_hint)}</span></span><input type='password' name='api_key' "
         "autocomplete='off' spellcheck='false'></label>"
         + forget
-        + "<label class='field'><span>Opzioni extra della richiesta<span class='key'>"
-        "KDD_EXTRA_BODY</span><span class='hint'>JSON; vuoto = quelle per Gemma (ragionamento "
-        "spento). Se il server le rifiuta, come NVIDIA, metti {}</span></span>"
+        + "<details><summary>Altro server e opzioni avanzate</summary><div class='grid'>"
+        "<label class='field'><span>Indirizzo del server<span class='key'>KDD_BASE_URL</span>"
+        "<span class='hint'>solo con «Altro server»: di solito finisce con /v1</span></span>"
+        f"<input type='text' name='base_url' value='{_e(custom_url)}' "
+        "placeholder='https://…/v1'></label>"
+        "<label class='field'><span>Opzioni extra della richiesta<span class='key'>"
+        "KDD_EXTRA_BODY</span><span class='hint'>JSON; vuoto = quelle adatte al fornitore"
+        "</span></span>"
         f"<input type='text' name='extra_body' value='{_e(info['extra_body'])}'></label>"
+        "</div></details>"
         "<button type='submit'>Salva e verifica</button></form>"
         "<p class='small foot'>Le impostazioni vanno nel file .env del progetto (righe KDD_*), "
-        "leggibile solo da te, e valgono anche per <code>cli.py run</code>.</p>"
+        "leggibile solo da te, e valgono anche per <code>cli.py run</code>. Con un servizio "
+        "remoto righe del CSV e uscite degli script lasciano il computer.</p>"
     )
     return page("Modello", body, token)
 

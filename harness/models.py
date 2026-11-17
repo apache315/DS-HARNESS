@@ -2,8 +2,9 @@
 
 L'harness è model agnostic: il loop dipende solo da `ModelClient`. Oggi esiste un'implementazione,
 `OpenAICompatClient`, che parla con qualunque server `/v1/chat/completions` (Unsloth Studio,
-llama.cpp, Ollama, LM Studio, vLLM). Un altro provider richiede solo una nuova classe con lo stesso
-metodo `complete` e il suo uso in `cli.py`: il resto non cambia.
+llama.cpp, Ollama, LM Studio, vLLM, e i servizi compatibili: OpenAI, Google, DeepSeek, Qwen, Kimi,
+GLM, NVIDIA); l'API di Anthropic ha la sua classe in `harness/anthropic_client.py`. Un altro
+provider richiede solo una nuova classe con lo stesso metodo `complete` e il suo uso in `cli.py`.
 Interfaccia: `ModelClient.complete(model, system, messages, tools, max_tokens) -> ModelResponse`.
 """
 
@@ -232,10 +233,13 @@ class OpenAICompatClient:
         # Un modello locale può impiegare minuti su un prompt lungo.
         timeout: float = 300.0,
         # 0.0: esperimenti confrontabili; il seed (opzionale) fissa il campionamento lato server.
-        temperature: float = 0.0,
+        # None = non inviata: i modelli di ragionamento di OpenAI accettano solo quella di default.
+        temperature: float | None = 0.0,
         seed: int | None = None,
         # Campi extra del corpo della richiesta, specifici del server (es. chat_template_kwargs).
         extra_body: dict[str, Any] | None = None,
+        # OpenAI chiede max_completion_tokens ai modelli recenti; gli altri server max_tokens.
+        max_tokens_field: Literal["max_tokens", "max_completion_tokens"] = "max_tokens",
         transport: Transport = _urllib_transport,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -248,6 +252,7 @@ class OpenAICompatClient:
         self._temperature = temperature
         self._seed = seed
         self._extra_body = extra_body or {}
+        self._max_tokens_field = max_tokens_field
         self._transport = transport
         self._sleep = sleep
 
@@ -258,6 +263,7 @@ class OpenAICompatClient:
             "temperature": self._temperature,
             "seed": self._seed,
             "extra_body": self._extra_body,
+            "max_tokens_field": self._max_tokens_field,
         }
 
     def complete(
@@ -271,9 +277,10 @@ class OpenAICompatClient:
         payload: dict[str, Any] = {
             "model": model,
             "messages": to_openai_messages(system, messages),
-            "max_tokens": max_tokens,
-            "temperature": self._temperature,
+            self._max_tokens_field: max_tokens,
         }
+        if self._temperature is not None:
+            payload["temperature"] = self._temperature
         if tools:
             payload["tools"] = to_openai_tools(tools)
         if self._seed is not None:

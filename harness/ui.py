@@ -52,6 +52,34 @@ LIST_FIELDS = ("na_values", "exclude")  # separati da virgole nel modulo
 URL = re.compile(r"https?://[A-Za-z0-9.\[\]:-]+(/[A-Za-z0-9._~/-]*)?")
 MODEL_NAME = re.compile(r"[\w.:/@+-]{1,200}")
 API_KEY = re.compile(r"[\x21-\x7e]{1,500}")  # stampabile, senza spazi né a capo: una riga di .env
+ENV_KEYS = (
+    "KDD_PROVIDER",
+    "KDD_BASE_URL",
+    "KDD_MODEL",
+    "KDD_API_KEY",
+    "KDD_EXTRA_BODY",
+    "KDD_MAX_TOKENS_FIELD",
+    "KDD_TEMPERATURE",
+)  # quelle che la pagina del modello scrive
+_PLAIN = {"KDD_EXTRA_BODY": "{}"}  # le opzioni di default sono per Gemma su Unsloth Studio
+# I modelli di ragionamento di OpenAI vogliono max_completion_tokens e la temperatura di default.
+_OPENAI = {**_PLAIN, "KDD_MAX_TOKENS_FIELD": "max_completion_tokens", "KDD_TEMPERATURE": "none"}
+PROVIDERS: dict[str, tuple[str, str | None, dict[str, str]]] = {  # etichetta, indirizzo, variabili
+    "unsloth": ("Unsloth Studio, su questo computer", DEFAULT_BASE_URL, {}),
+    "ollama": ("Ollama, su questo computer", "http://127.0.0.1:11434/v1", _PLAIN),
+    "lmstudio": ("LM Studio, su questo computer", "http://127.0.0.1:1234/v1", _PLAIN),
+    "anthropic": ("Anthropic (Claude)", "https://api.anthropic.com",
+                  {"KDD_PROVIDER": "anthropic"}),
+    "openai": ("OpenAI", "https://api.openai.com/v1", _OPENAI),
+    "google": ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", _PLAIN),
+    "deepseek": ("DeepSeek", "https://api.deepseek.com", _PLAIN),
+    "qwen": ("Qwen (Alibaba Cloud, internazionale)",
+             "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", _PLAIN),
+    "kimi": ("Kimi (Moonshot AI)", "https://api.moonshot.ai/v1", _PLAIN),
+    "glm": ("GLM (Z.ai)", "https://api.z.ai/api/paas/v4", _PLAIN),
+    "nvidia": ("NVIDIA", "https://integrate.api.nvidia.com/v1", _PLAIN),
+    "other": ("Altro server compatibile OpenAI", None, _PLAIN),
+}  # fmt: skip
 
 
 class Handle(Protocol):
@@ -169,20 +197,39 @@ def write_env(path: Path, values: dict[str, str | None]) -> None:
     os.replace(tmp, path)
 
 
-def settings_from(fields: dict[str, str], current_key: str | None) -> dict[str, str | None]:
-    """Server, modello e chiave dal modulo, controllati prima di toccare `.env`."""
-    url = fields.get("base_url", "").strip()
+def current_provider() -> str:
+    """Il fornitore in uso, dedotto dalle variabili KDD_* (un indirizzo sconosciuto = «other»)."""
+    if os.environ.get("KDD_PROVIDER", "").lower() == "anthropic":
+        return "anthropic"
+    url = os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
+    return next((p for p, (_, u, _) in PROVIDERS.items() if u and u.rstrip("/") == url), "other")
+
+
+def settings_from(fields: dict[str, str], current: dict[str, Any]) -> dict[str, str | None]:
+    """Fornitore, modello e chiave dal modulo, controllati prima di toccare `.env`.
+
+    `current`: fornitore, indirizzo e chiave in uso. La chiave resta solo se fornitore e indirizzo
+    non cambiano: la chiave di un servizio non deve mai arrivare a un altro.
+    """
+    provider = fields.get("provider", "unsloth")
+    if provider not in PROVIDERS:
+        raise FormError("fornitore sconosciuto")
+    url = PROVIDERS[provider][1] or fields.get("base_url", "").strip()
     if not URL.fullmatch(url):
         raise FormError("indirizzo del server non valido: serve http://… o https://…, es. "
                         f"{DEFAULT_BASE_URL}")  # fmt: skip
     model = fields.get("model", "").strip()
     if model and not MODEL_NAME.fullmatch(model):
         raise FormError("nome del modello non valido")
+    if not model and provider != "unsloth":
+        raise FormError("scrivi il nome del modello come lo indica il fornitore; se sbagli, la "
+                        "verifica elenca quelli disponibili")  # fmt: skip
     key = fields.get("api_key", "")
+    same_place = provider == current["provider"] and url == current["base_url"]
     if fields.get("forget_key"):
         key = None
     elif not key:
-        key = current_key
+        key = current["api_key"] if same_place else None
     elif not API_KEY.fullmatch(key):
         raise FormError("chiave non valida: solo caratteri stampabili, senza spazi")
     if not (where := data_destination(url, key)).ok:
@@ -196,8 +243,12 @@ def settings_from(fields: dict[str, str], current_key: str | None) -> dict[str, 
         if not isinstance(parsed, dict):
             raise FormError("opzioni extra non valide: serve un oggetto JSON, per esempio {}")
         extra = json.dumps(parsed, ensure_ascii=True, separators=(",", ":"))  # una sola riga
-    return {"KDD_BASE_URL": url, "KDD_MODEL": model or None, "KDD_API_KEY": key,
-            "KDD_EXTRA_BODY": extra or None}  # fmt: skip
+    values: dict[str, str | None] = dict.fromkeys(ENV_KEYS)
+    values.update(PROVIDERS[provider][2])
+    values.update(KDD_BASE_URL=url, KDD_MODEL=model or None, KDD_API_KEY=key)
+    if extra:
+        values["KDD_EXTRA_BODY"] = extra
+    return values
 
 
 class App:
@@ -252,7 +303,10 @@ class App:
         url = os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL)
         key = os.environ.get("KDD_API_KEY")
         custom = os.environ.get("KDD_MODEL", "")
+        provider = current_provider()
         return {"base_url": url, "model": custom or self.default_model, "custom_model": custom,
+                "provider": provider, "provider_label": PROVIDERS[provider][0],
+                "providers": [(p, label) for p, (label, _, _) in PROVIDERS.items()],
                 "default_model": self.default_model, "has_key": bool(key),
                 "extra_body": os.environ.get("KDD_EXTRA_BODY", ""),
                 "destination": data_destination(url, key),
@@ -432,7 +486,9 @@ class Handler(BaseHTTPRequestHandler):
         folder = Path(tempfile.mkdtemp(dir=self.app.jobs, prefix=".modulo-"))
         try:
             fields, _ = self._receive(folder, boundary, length)
-            self.app.save_settings(settings_from(fields, os.environ.get("KDD_API_KEY")))
+            current = {"provider": current_provider(), "api_key": os.environ.get("KDD_API_KEY"),
+                       "base_url": os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL)}  # fmt: skip
+            self.app.save_settings(settings_from(fields, current))
         except FormError as e:
             page = ui_pages.model(self.app.token, self.app.model_info(), error=str(e))
             return self._send(HTTPStatus.BAD_REQUEST, page)
