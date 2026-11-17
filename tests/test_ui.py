@@ -75,14 +75,15 @@ def page(tmp_path):
 
 
 def multipart(fields: dict[str, str], file: tuple[str, bytes] | None = None,
-              boundary: str = "kddconfine") -> tuple[bytes, str]:  # fmt: skip
+              boundary: str = "kddconfine", files: dict | None = None,
+              ) -> tuple[bytes, str]:  # fmt: skip
     parts = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
         for k, v in fields.items()
     ]
-    if file:
-        name, data = file
-        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="csv_file"; '
+    uploads = {**({"csv_file": file} if file else {}), **(files or {})}
+    for field, (name, data) in uploads.items():
+        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; '
                 f'filename="{name}"\r\nContent-Type: text/csv\r\n\r\n')  # fmt: skip
         parts.append(head.encode() + data + b"\r\n")
     body = b"".join(parts) + f"--{boundary}--\r\n".encode()
@@ -129,8 +130,9 @@ def test_upload_name_is_reduced_to_a_safe_csv_name():
 def test_multipart_body_is_read_from_disk_with_fields_and_file(tmp_path):
     body, _ = multipart({"goal": "Prevedi y", "exclude": "a, b"}, ("x.csv", b"a,y\n1,0\n" * 3))
     (tmp_path / "body").write_bytes(body)
-    fields, saved = read_multipart(tmp_path / "body", "kddconfine", tmp_path)
+    fields, files = read_multipart(tmp_path / "body", "kddconfine", tmp_path)
     assert fields == {"goal": "Prevedi y", "exclude": "a, b"}
+    saved = files["csv_file"]
     assert saved == tmp_path / "x.csv" and saved.read_bytes() == b"a,y\n1,0\n" * 3
 
 
@@ -254,3 +256,58 @@ def test_the_rejection_points_to_the_fields_below_not_to_the_spec_file():
     )  # fmt: skip
     assert "dichiara la codifica qui sotto" in text and "--spec" not in text
     assert "<table" not in text and "<details open>" in text  # niente tabella vuota
+
+
+def post_files(server, path, fields, files):
+    body, ctype = multipart(fields, files=files)
+    return request(server, "POST", f"{path}?t={TOKEN}", body, {"Content-Type": ctype})
+
+
+def test_tables_are_joined_from_the_page_and_the_joined_table_is_analysed(page, tmp_path):
+    import numpy as np
+
+    from benchmarks.make_relational import sources
+
+    customers, orders = sources(np.random.default_rng(3), n=200)
+    launcher = Launcher()
+    app, server = page(launcher)
+    status, _, text = request(server, "GET", f"/join?t={TOKEN}")
+    assert status == 200 and "Tabella delle entità" in text
+    files = {"entities_file": ("clienti.csv", customers.to_csv(index=False).encode()),
+             "child1_file": ("ordini.csv", orders.to_csv(index=False).encode())}  # fmt: skip
+    status, headers, _ = post_files(server, "/join", {}, files)
+    assert status == 303
+    join_page = headers["Location"].split("?")[0]
+    status, _, text = request(server, "GET", f"{join_page}?t={TOKEN}")
+    assert "<option value='id_cliente'>id_cliente</option>" in text and "data_ordine" in text
+    choice = {"entities_key": "id_cliente", "entities_time": "data_rif",
+              "child1_key": "id_cliente", "child1_time": "data_ordine"}  # fmt: skip
+    status, _, _ = post_files(server, join_page, choice, {})
+    assert status == 303
+    status, _, text = request(server, "GET", f"{join_page}?t={TOKEN}")
+    assert "Tabella unita" in text and "200 righe, una per entità di clienti.csv" in text
+    assert "<option value='data_rif' selected>" in text  # le scelte restano
+    assert "name='time_column' value='data_rif'" in text  # proposta: split nel tempo
+    job = join_page.rsplit("/", 1)[1]
+    status, _, _ = post_form(server, {"goal": "Prevedi abbandona", "joined": job})
+    assert status == 303
+    data = Path(next(a for a in launcher.calls[0] if a.startswith("--data="))[7:])
+    assert (
+        data == app.jobs / job / "tabella.csv" and (app.jobs / job / "tabella.join.json").is_file()
+    )
+    launcher.hold.set()
+
+
+def test_join_page_explains_what_is_wrong(page, tmp_path):
+    app, server = page(Launcher())
+    one = {"entities_file": ("clienti.csv", b"id,y\n1,a\n1,b\n")}
+    status, _, text = post_files(server, "/join", {}, one)
+    assert status == 400 and "almeno una tabella figlia" in text and not any(app.jobs.iterdir())
+    two = {**one, "child1_file": ("ordini.csv", b"id,x\n1,3\n")}
+    _, headers, _ = post_files(server, "/join", {}, two)
+    join_page = headers["Location"].split("?")[0]
+    status, _, text = post_files(server, join_page, {"entities_key": "id", "child1_key": "id"}, {})
+    assert status == 400 and "non è unica" in text
+    status, _, text = post_files(server, join_page, {"entities_key": "nessuna", "child1_key": "id"},
+                                 {})  # fmt: skip
+    assert status == 400 and "colonna sconosciuta" in text

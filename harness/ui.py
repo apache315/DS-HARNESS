@@ -33,6 +33,7 @@ from pydantic import ValidationError
 
 from harness import ui_pages
 from harness.checks import load_artifact
+from harness.join import JoinError, JoinSpec, columns, load_join_report, report_path, run_join
 from harness.preflight import DEFAULT_BASE_URL, Check, data_destination
 from harness.profile import load_profile
 from harness.report import threshold_verdict, understanding
@@ -49,6 +50,8 @@ CSP = (
 )
 TEXT_FIELDS = ("encoding", "delimiter", "decimal", "date_format", "time_column", "group_column")
 LIST_FIELDS = ("na_values", "exclude")  # separati da virgole nel modulo
+JOIN_SLOTS = ("entities", "child1", "child2", "child3")  # tabella delle entità e tre figlie
+JOINED_CSV = "tabella.csv"
 URL = re.compile(r"https?://[A-Za-z0-9.\[\]:-]+(/[A-Za-z0-9._~/-]*)?")
 MODEL_NAME = re.compile(r"[\w.:/@+-]{1,200}")
 API_KEY = re.compile(r"[\x21-\x7e]{1,500}")  # stampabile, senza spazi né a capo: una riga di .env
@@ -126,14 +129,18 @@ def _disposition(head: bytes) -> tuple[str | None, str | None]:
     return (str(name) if name else None), msg.get_filename()
 
 
-def read_multipart(body: Path, boundary: str, dest_dir: Path) -> tuple[dict[str, str], Path | None]:
-    """Campi di testo e file `csv_file` da un corpo multipart su disco, senza caricarlo in memoria.
+def read_multipart(body: Path, boundary: str, dest_dir: Path,
+                   file_fields: tuple[str, ...] = ("csv_file",),
+                   ) -> tuple[dict[str, str], dict[str, Path]]:  # fmt: skip
+    """Campi di testo e file da un corpo multipart su disco, senza caricarlo in memoria.
 
-    Il file finisce in `dest_dir` con un nome ripulito; ogni deviazione dal formato è un errore.
+    Si salvano solo i file dei campi in `file_fields`, con un nome ripulito: `csv_file` in
+    `dest_dir`, gli altri in una cartella col nome del campo (due file con lo stesso nome non si
+    sovrascrivono). Ogni deviazione dal formato è un errore.
     """
     delim = b"--" + boundary.encode("ascii")
     fields: dict[str, str] = {}
-    saved = None
+    files: dict[str, Path] = {}
     if body.stat().st_size == 0:
         raise FormError("modulo vuoto")
     with body.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
@@ -150,8 +157,10 @@ def read_multipart(body: Path, boundary: str, dest_dir: Path) -> tuple[dict[str,
             if end < 0 or not name:
                 raise FormError("modulo non valido")
             if filename is not None:
-                if name == "csv_file" and filename and end > start:
-                    saved = dest_dir / safe_name(filename)
+                if name in file_fields and filename and end > start:
+                    folder = dest_dir if name == "csv_file" else dest_dir / name
+                    folder.mkdir(exist_ok=True)
+                    files[name] = saved = folder / safe_name(filename)
                     with saved.open("wb") as out:
                         for i in range(start, end, CHUNK):
                             out.write(m[i : min(i + CHUNK, end)])
@@ -160,7 +169,7 @@ def read_multipart(body: Path, boundary: str, dest_dir: Path) -> tuple[dict[str,
             else:
                 raise FormError("campo troppo lungo")
             pos = end + 2 + len(delim)
-    return fields, saved
+    return fields, files
 
 
 def spec_from(fields: dict[str, str]) -> DataSpec | None:
@@ -272,11 +281,19 @@ class App:
                 return self._current[0]
             return None
 
-    def new_job(self) -> tuple[str, Path]:
-        run_id = f"ui-{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+    def new_job(self, kind: str = "ui") -> tuple[str, Path]:
+        """Una cartella in `runs/ui/` per un run lanciato da qui o per un'unione (`kind="join"`)."""
+        run_id = f"{kind}-{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
         job = self.jobs / run_id
         job.mkdir(parents=True)
         return run_id, job
+
+    def join_dir(self, job_id: str) -> Path | None:
+        """La cartella di un'unione fatta dalla pagina, o None: mai un percorso fuori."""
+        if not RUN_ID.fullmatch(job_id) or not job_id.startswith("join-"):
+            return None
+        path = (self.jobs / job_id).resolve()
+        return path if path.parent == self.jobs.resolve() and path.is_dir() else None
 
     def request_of(self, run_id: str) -> dict[str, Any] | None:
         return _read_json(self.jobs / run_id / "request.json") or None
@@ -326,7 +343,7 @@ class App:
 
     def run_dir(self, run_id: str) -> Path | None:
         """La cartella di un run sotto `runs/`, o None: mai un percorso fuori."""
-        if not RUN_ID.fullmatch(run_id) or run_id == "ui":
+        if not RUN_ID.fullmatch(run_id) or run_id == "ui" or run_id.startswith("join-"):
             return None
         path = (self.runs / run_id).resolve()
         started_here = (self.jobs / run_id).is_dir()  # `cli.py` non ha ancora creato il run
@@ -422,6 +439,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._home()
         if path == "/model":
             return self._send(HTTPStatus.OK, ui_pages.model(self.app.token, self.app.model_info()))
+        if path == "/join":
+            return self._send(HTTPStatus.OK, ui_pages.join_files(self.app.token))
+        if (joined := re.fullmatch(r"/join/([^/]+)", path)) and (job := self.app.join_dir(
+                joined.group(1))):  # fmt: skip
+            return self._join_page(job)
         found = re.fullmatch(r"/run/([^/]+)(/report)?", path)
         run_dir = self.app.run_dir(found.group(1)) if found else None
         if run_dir is None:
@@ -434,12 +456,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         path = urlsplit(self.path).path
-        if path not in ("/start", "/model"):
+        joined = re.fullmatch(r"/join/([^/]+)", path)
+        job = self.app.join_dir(joined.group(1)) if joined else None
+        if path not in ("/start", "/model", "/join") and job is None:
             return self._error(HTTPStatus.NOT_FOUND, "pagina non trovata")
         length = self.headers.get("Content-Length", "")
         if not length.isdigit():
             return self._error(HTTPStatus.LENGTH_REQUIRED, "manca la lunghezza della richiesta")
-        if int(length) > (MAX_UPLOAD if path == "/start" else 0) + MAX_FIELDS:
+        if int(length) > (MAX_UPLOAD if path in ("/start", "/join") else 0) + MAX_FIELDS:
             return self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "richiesta oltre il limite "
                                "(il file può arrivare a 200 MB)")  # fmt: skip
         boundary = self.headers.get_param("boundary")
@@ -449,12 +473,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.BAD_REQUEST, "modulo non valido")
         if path == "/model":
             return self._save_model(boundary, int(length))
+        if path == "/join":
+            return self._join_files(boundary, int(length))
+        if job is not None:
+            return self._join_columns(job, boundary, int(length))
         if busy := self.app.running():
             return self._error(HTTPStatus.CONFLICT, f"un run è già in corso: {busy}")
         run_id, job = self.app.new_job()
         try:
-            fields, upload = self._receive(job, boundary, int(length))
-            data, goal, spec = self._inputs(fields, upload)
+            fields, files = self._receive(job, boundary, int(length))
+            data, goal, spec = self._inputs(fields, files.get("csv_file"))
             self.app.start(run_id, job, data, goal, spec)
         except FormError as e:
             shutil.rmtree(job, ignore_errors=True)
@@ -465,8 +493,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.SEE_OTHER, "", f"/run/{run_id}?t={self.app.token}")
 
     def _receive(
-        self, folder: Path, boundary: str, length: int
-    ) -> tuple[dict[str, str], Path | None]:
+        self, folder: Path, boundary: str, length: int, file_fields: tuple[str, ...] = ("csv_file",)
+    ) -> tuple[dict[str, str], dict[str, Path]]:
         """Il corpo su disco a blocchi (200 MB non passano dalla memoria), poi i campi."""
         body = folder / "request.body"
         try:
@@ -477,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise FormError("richiesta interrotta")
                     out.write(chunk)
                     length -= len(chunk)
-            return read_multipart(body, boundary, folder)
+            return read_multipart(body, boundary, folder, file_fields)
         finally:
             body.unlink(missing_ok=True)
 
@@ -506,7 +534,13 @@ class Handler(BaseHTTPRequestHandler):
         if not goal:
             raise FormError("scrivi l'obiettivo: cosa prevedere, con la colonna")
         origin = fields.get("origin", "").strip()
-        if origin:
+        joined = fields.get("joined", "").strip()
+        if joined:
+            job = self.app.join_dir(joined)
+            if job is None or not (job / JOINED_CSV).is_file():
+                raise FormError("tabella unita non trovata: rifai l'unione")
+            data = job / JOINED_CSV
+        elif origin:
             previous = self.app.request_of(origin) if RUN_ID.fullmatch(origin) else None
             if previous is None:
                 raise FormError("run precedente non trovato: ricarica il file")
@@ -522,6 +556,87 @@ class Handler(BaseHTTPRequestHandler):
         if problem := self.app.check(data):
             raise FormError(problem)
         return data, goal, spec_from(fields)
+
+    def _join_files(self, boundary: str, length: int) -> None:
+        """Passo 1 dell'unione: le tabelle (caricate o dal percorso), poi i nomi delle colonne."""
+        _, job = self.app.new_job("join")
+        try:
+            fields, files = self._receive(job, boundary, length,
+                                          tuple(f"{s}_file" for s in JOIN_SLOTS))  # fmt: skip
+            tables = {}
+            for slot in JOIN_SLOTS:
+                path = files.get(f"{slot}_file")
+                if path is None and (typed := fields.get(f"{slot}_path", "").strip()):
+                    path = Path(typed).expanduser()
+                    if (
+                        not path.is_absolute()
+                        or path.suffix.lower() != ".csv"
+                        or not path.is_file()
+                    ):
+                        raise FormError(f"{typed}: serve il percorso completo di un file .csv")
+                if path is not None:
+                    columns(path)  # un CSV illeggibile si ferma qui, non al passo dopo
+                    tables[slot] = str(path)
+            if "entities" not in tables or len(tables) < 2:
+                raise FormError("servono la tabella delle entità e almeno una tabella figlia")
+        except (FormError, JoinError) as e:
+            shutil.rmtree(job, ignore_errors=True)
+            return self._send(HTTPStatus.BAD_REQUEST, ui_pages.join_files(self.app.token, str(e)))
+        (job / "tables.json").write_text(json.dumps(tables), encoding="utf-8")
+        self._send(HTTPStatus.SEE_OTHER, "", f"/join/{job.name}?t={self.app.token}")
+
+    def _join_tables(self, job: Path) -> list[tuple[str, str, list[str]]]:
+        tables = _read_json(job / "tables.json")
+        return [(slot, Path(tables[slot]).name, columns(Path(tables[slot])))
+                for slot in JOIN_SLOTS if slot in tables]  # fmt: skip
+
+    def _join_page(self, job: Path, error: str | None = None,
+                   status: int = HTTPStatus.OK) -> None:  # fmt: skip
+        try:
+            tables = self._join_tables(job)
+        except (JoinError, KeyError) as e:
+            return self._error(HTTPStatus.GONE, f"le tabelle non si leggono più: {e}")
+        report = load_join_report(report_path(job / JOINED_CSV))
+        page = ui_pages.join_columns(self.app.token, job.name, tables,
+                                     _read_json(job / "choices.json"), report, error)  # fmt: skip
+        self._send(status, page)
+
+    def _join_columns(self, job: Path, boundary: str, length: int) -> None:
+        """Passo 2: le colonne scelte dai menu, poi l'unione verificata di `harness/join.py`."""
+        folder = Path(tempfile.mkdtemp(dir=job, prefix=".modulo-"))
+        try:
+            fields, _ = self._receive(folder, boundary, length, ())
+        except FormError as e:
+            return self._join_page(job, str(e), HTTPStatus.BAD_REQUEST)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        paths = _read_json(job / "tables.json")
+        chosen: dict[str, str] = {}
+        try:
+            tables = self._join_tables(job)
+            for slot, name, cols in tables:
+                for part in ("key", "time"):
+                    value = fields.get(f"{slot}_{part}", "")
+                    if value and value not in cols:  # solo colonne che esistono davvero
+                        raise FormError(f"{name}: colonna sconosciuta")
+                    if part == "key" and not value:
+                        raise FormError(f"{name}: scegli la colonna della chiave")
+                    chosen[f"{slot}_{part}"] = value
+            (job / "choices.json").write_text(json.dumps(chosen), encoding="utf-8")
+            children = [{"file": paths[s], "key": chosen[f"{s}_key"],
+                         "time": chosen[f"{s}_time"] or None}
+                        for s, _, _ in tables if s != "entities"]  # fmt: skip
+            spec = JoinSpec(entities=paths["entities"], key=chosen["entities_key"],
+                            time=chosen["entities_time"] or None, children=children)  # fmt: skip
+            run_join(spec, job, job / JOINED_CSV)
+        except ValidationError as e:
+            return self._join_page(job, "; ".join(str(x["msg"]) for x in e.errors()),
+                                   HTTPStatus.BAD_REQUEST)  # fmt: skip
+        except (FormError, JoinError) as e:
+            report_path(job / JOINED_CSV).unlink(missing_ok=True)
+            (job / JOINED_CSV).unlink(missing_ok=True)
+            return self._join_page(job, str(e), HTTPStatus.BAD_REQUEST)
+        self._send(HTTPStatus.SEE_OTHER, "", f"/join/{job.name}?t={self.app.token}")
 
     def _home(self, error: str | None = None, status: int = HTTPStatus.OK) -> None:
         page = ui_pages.home(self.app.token, self.app.running(), self.app.model_info(), error)

@@ -126,7 +126,12 @@ cliente. Se i dati stanno in più file, per esempio `clienti.csv` (una riga per 
 `ordini.csv` (tante righe per cliente), prima li unisci, dichiarando tu come si collegano. Il programma non
 indovina le chiavi.
 
-Scrivi un file `unione.yaml` nella stessa cartella dei CSV:
+**Dalla pagina** (`make ui` o il doppio clic): «Hai più tabelle?» → **Unisci più tabelle**. Carichi le tabelle
+(o ne scrivi il percorso), scegli dai menu la chiave di ciascuna e, se le hai, le date; poi **Unisci** e
+**Avvia l'analisi** sulla tabella unita. Con la data della previsione la pagina propone anche lo split nel
+tempo.
+
+**Dal Terminale:** scrivi un file `unione.yaml` nella stessa cartella dei CSV:
 
 ```yaml
 entities: clienti.csv   # la tabella con una riga per entità e il target

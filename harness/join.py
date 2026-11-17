@@ -120,6 +120,11 @@ def _time(con, view: str, col: str, typ: str, file: str) -> str:
     return expr
 
 
+def columns(path: Path) -> list[str]:
+    """I nomi delle colonne di un CSV, per i menu della pagina."""
+    return list(_load(duckdb.connect(), "t", path))
+
+
 def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
     """Verifica l'unione, scrive `out` (CSV, una riga per entità) e il suo rapporto accanto."""
     con = duckdb.connect()
@@ -161,8 +166,9 @@ def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
             condition += f" AND {_time(con, view, child.time, cols[child.time], child.file)} < "
             condition += ref_time
         else:
-            notes.append(f"{child.file}: aggregati senza filtro nel tempo; con righe successive "
-                         "al momento della previsione il risultato è ottimistico")  # fmt: skip
+            notes.append(f"{Path(child.file).name}: aggregati senza filtro nel tempo; con "
+                         "righe successive al momento della previsione il risultato è "
+                         "ottimistico")  # fmt: skip
         prefix = re.sub(r"\W+", "_", Path(child.file).stem).strip("_") or view
         aggs = [(f"{prefix}_n", f"count({ckey})")]
         for col, typ in cols.items():
@@ -187,7 +193,8 @@ def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
         used = con.execute(f"SELECT coalesce(sum({count}), 0) FROM a{i}").fetchall()[0][0]
         selects.append(f"a{i}.* EXCLUDE (__k)")
         joins.append(f"LEFT JOIN a{i} ON a{i}.__k = e.{key}")
-        reports.append(ChildReport(file=child.file, rows=total, orphans=orphans, used=int(used),
+        reports.append(ChildReport(file=Path(child.file).name, rows=total, orphans=orphans,
+                                   used=int(used),
                                    columns=[n for n, _ in aggs],
                                    time_filtered=bool(child.time)))  # fmt: skip
 
@@ -197,8 +204,8 @@ def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
         raise JoinError(f"l'unione ha {len(table)} righe invece di {rows}: righe moltiplicate")
     out.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(out, index=False, float_format="%.10g")  # niente 52.230000000000004
-    report = JoinReport(entities=spec.entities, rows=rows, key=spec.key, children=reports,
-                        notes=notes)  # fmt: skip
+    report = JoinReport(entities=Path(spec.entities).name, rows=rows, key=spec.key,
+                        children=reports, notes=notes)  # fmt: skip
     report_path(out).write_text(report.model_dump_json(indent=1), encoding="utf-8")
     return report
 
