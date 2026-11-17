@@ -19,7 +19,6 @@ STATUS = {  # stato del run -> (parola, tono)
 STAGE_LABEL = {"ingest": "Ingresso", "plan": "Piano", "prepare": "Preparazione",
                "model": "Modello", "evaluate": "Revisione", "report": "Report"}  # fmt: skip
 DEFAULT_STAGES = ["plan", "prepare", "model", "report"]
-CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 LOCAL = ("unsloth", "ollama", "lmstudio")
 FIELDS = [  # le dichiarazioni del file --spec: chiave, etichetta, suggerimento
     ("exclude", "Colonne da escludere", "separate da virgole; per esempio quelle note solo dopo "
@@ -247,7 +246,6 @@ def _providers(info: dict) -> str:
 
 def model(token: str, info: dict, error: str | None = None, checks: list | None = None) -> str:
     """Fornitore, modello e chiave. La chiave non torna mai nella pagina."""
-    suggestions = "".join(f"<option value='{m}'>" for m in CLAUDE_MODELS)
     if info["has_key"]:
         key_hint = ("una chiave è salvata: lascia vuoto per tenerla (se cambi fornitore viene "
                     "tolta, perché non arrivi a un altro servizio)")  # fmt: skip
@@ -282,11 +280,10 @@ def model(token: str, info: dict, error: str | None = None, checks: list | None 
         + _providers(info)
         + "</select></label>"
         "<label class='field'><span>Nome del modello<span class='key'>KDD_MODEL</span>"
-        "<span class='hint'>come lo chiama il fornitore, per esempio claude-sonnet-5-5; con "
+        "<span class='hint'>come lo chiama il fornitore nella sua documentazione; con "
         f"Unsloth Studio vuoto = {_e(info['default_model'])}. Se sbagli, la verifica elenca "
         "quelli disponibili.</span></span>"
-        f"<input type='text' name='model' list='models' value='{_e(info['custom_model'])}'>"
-        f"<datalist id='models'>{suggestions}</datalist></label>"
+        f"<input type='text' name='model' value='{_e(info['custom_model'])}'></label>"
         "<label class='field'><span>Chiave API<span class='key'>KDD_API_KEY</span>"
         f"<span class='hint'>{_e(key_hint)}</span></span><input type='password' name='api_key' "
         "autocomplete='off' spellcheck='false'></label>"
