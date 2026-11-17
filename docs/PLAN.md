@@ -208,16 +208,22 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
 - [x] **R3 · Secondo modello** (riserva di M2.2 e M8) ed Evaluator con un modello più forte via API NVIDIA, solo su
   dati pubblici. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello. Fatta il 2026-11-16 (sezioni 9-10
   di REVISIONE_R1.md): Nemotron Ultra e Super superano i criteri come Gemma; l'Evaluator non aggiunge nulla al codice.
-- [ ] **R4 · Dati personali:** mascheramento (es. Rizzo PII) prima di usare dati reali.
+- [ ] **R4 · Dati personali:** mascheramento prima di usare dati reali. Candidato: Rizzo PII (modello locale
+  MIT da 0,3B, 22 categorie italiane; valori con checksum come codice fiscale, P.IVA e IBAN verificati dal
+  codice, non dal modello). Ricerca del 2026-11-17, da pianificare: [decisions.md](decisions.md).
 - [x] **R5 · Dati reali difficili:** data understanding, CSV sporchi, classi rare e tempo, interfaccia locale, più
   CSV. Piano, misure e criteri in [PIANO_R5.md](PIANO_R5.md), approvato il 2026-11-16. Fatta il 2026-11-17 (tag
   `r5.1`-`r5.7`): criteri 1-13 della sezione 6 superati, con riserve scritte; R5.6 (tabelle grandi) non fatta,
   oltre 100.000 righe il run si ferma con il motivo; il criterio 14 (persona esterna) resta da fare.
 - [ ] **Dopo R5, nell'ordine:** R4 (sopra), poi la riscrittura della documentazione (decisione del 2026-11-16).
-- [ ] **Proposti il 2026-11-17, da pianificare e approvare:** colonne "note prima della decisione" confermate
-  dall'utente nella pagina; iperparametri cercati nella CV; spiegazioni nel report (importanza per permutazione,
-  calibrazione, risultati per gruppo dichiarato); CV ripetuta sui dati piccoli; sandbox per Linux (bubblewrap o
-  container); lo script del profilo compilato nel task (riserva di R5.7); R5.6.
+- [ ] **Proposti il 2026-11-17, nell'ordine, da pianificare e approvare:** (1) R4 con lo script del profilo
+  compilato nel task (riserva di R5.7), una sola regressione; (2) affidabilità: iperparametri cercati nella
+  CV, CV ripetuta sui dati piccoli, spiegazioni nel report (importanza per permutazione, calibrazione,
+  risultati per gruppo dichiarato), una sola regressione; (3) riscrittura della documentazione; (4) criterio
+  14 di R5: una persona esterna fa un run con la sola documentazione nuova.
+- [ ] **Solo se servono (2026-11-17):** sandbox per Linux (bubblewrap o container), se gira su un server o su
+  un altro computer; R5.6 (tabelle grandi), se ci sono tabelle oltre 100.000 righe; colonne "note prima
+  della decisione" confermate dall'utente nella pagina prima del modello, utile ma non urgente.
 
 Tolti il 2026-11-13: 20 ripetizioni per cella, AutoML come riferimento, confronto tra modelli come esperimento,
 lettura di DATAGEN.
