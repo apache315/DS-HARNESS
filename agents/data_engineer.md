@@ -107,11 +107,11 @@ from sklearn.model_selection import train_test_split
 report, brief = json.load(open("artifacts/quality_report.json")), json.load(open("artifacts/brief.json"))
 target, seed, test_fraction = brief["target"], 42, 0.3        # seed e quota dal task
 strata = None if brief["task_type"] == "regression" else target  # si stratifica solo una classificazione
-drop = []                                                     # colonne da togliere: solo quelle segnalate
+drop = [c["column"] for c in report["leakage_checks"] if c["suspect"]]  # le sospette del profilo
 df = pd.read_csv("input/NOME.csv")
 rows_in = len(df)
 no_target = int(df[target].isna().sum())                      # righe senza target: inutilizzabili
-df = df[df[target].notna()].drop_duplicates().drop(columns=drop)
+df = df[df[target].notna()].drop(columns=drop).drop_duplicates()  # duplicati dopo aver tolto le colonne
 train_idx, test_idx = train_test_split(
     df.index, test_size=test_fraction, stratify=df[strata] if strata else None, random_state=seed
 )
@@ -135,8 +135,9 @@ print(json.dumps({k: report[k] for k in ("rows_out", "duplicates_removed", "tran
 ```
 
 Se il task contiene SEGNALAZIONI (un controllo o l'Evaluator hanno trovato un problema nel tuo lavoro precedente),
-correggile e rifai tutto: per una colonna con leakage (contiene quasi il target) mettila nella lista `drop` di
-`scripts/prepara.py` ed esegui di nuovo lo script. Non mettere in `drop` una colonna che non sia stata segnalata.
+correggile e rifai tutto: per una colonna con leakage (contiene quasi il target) aggiungila alla lista `drop` di
+`scripts/prepara.py` ed esegui di nuovo lo script. Le colonne sospette del profilo le toglie già lo script, con la
+stessa regola del controllo del codice: non aggiungere a `drop` altre colonne.
 
 `quality_report.json` e `clean.parquet` li scrivono solo gli script: `write_file` li rifiuta.
 
