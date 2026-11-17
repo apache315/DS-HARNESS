@@ -27,7 +27,14 @@ from harness.orchestrator import (
     resume_stages,
     run_pipeline,
 )
-from harness.preflight import Check, check_environment, failed, format_checks, server_entry
+from harness.preflight import (
+    DEFAULT_BASE_URL,
+    Check,
+    check_environment,
+    failed,
+    format_checks,
+    server_entry,
+)
 from harness.report import threshold_verdict
 from harness.run import RUN_ID, Run
 from harness.schemas import AgentSpec, Brief, DataSpec, Metrics, Rejection, load_spec
@@ -36,7 +43,6 @@ from harness.tools import ToolRegistry, default_registry
 ROOT = Path(__file__).parent
 MIN_ROWS = 30  # sotto, CV e intervallo sul test non dicono nulla
 DEFAULT_TASK = "Analizza il dataset in input e scrivi il rapporto richiesto."
-DEFAULT_BASE_URL = "http://127.0.0.1:8888/v1"  # Unsloth Studio
 # Gemma con ragionamento spento: con un contesto di 8192 token il ragionamento lo satura.
 DEFAULT_SEED = 42
 DEFAULT_EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'
@@ -314,7 +320,15 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     if args.command == "ui":
         from harness.ui import serve, subprocess_launcher
 
-        serve(args.runs_dir, subprocess_launcher(ROOT / "cli.py"), check_csv, not args.no_browser)
+        def doctor() -> list[Check]:  # legge l'ambiente al momento: vale il server appena salvato
+            try:
+                return run_preflight(load_agent("data_engineer", registry).model, build_client())
+            except json.JSONDecodeError as e:
+                return [Check("server", False, f"KDD_EXTRA_BODY non è JSON valido: {e}")]
+
+        default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
+        serve(args.runs_dir, subprocess_launcher(ROOT / "cli.py"), check_csv, not args.no_browser,
+              env_file=ROOT / ".env", default_model=default_model, doctor=doctor)  # fmt: skip
         return 0
 
     if args.command in ("run", "resume"):

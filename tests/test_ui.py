@@ -163,8 +163,8 @@ def test_a_whole_run_from_the_page_with_the_recorded_model(page, dataset):  # no
     run_id = re.fullmatch(rf"/run/(ui-[\w-]+)\?t={TOKEN}", run_page).group(1)
     wait_done(app)
     status, _, text = request(server, "GET", run_page)
-    assert status == 200 and "Stato: approvato" in text and "refresh" not in text
-    assert "Apri il report" in text
+    assert status == 200 and ">Approvato<" in text and "refresh" not in text
+    assert "Apri il report" in text and "roc_auc sul test" in text  # il numero che decide
     status, _, report = request(server, "GET", f"/run/{run_id}/report?t={TOKEN}")
     assert status == 200 and "Sì, con riserve" in report
     uploaded = app.jobs / run_id / dataset.name
@@ -182,7 +182,7 @@ def test_rejected_data_show_the_cause_and_rerun_with_the_declaration(page, tmp_p
     wait_done(app)
     status, _, text = request(server, "GET", headers["Location"])
     first = re.search(r"/run/(ui-[\w-]+)", headers["Location"]).group(1)
-    assert "Stato: fermato" in text and "Il run si è fermato" in text and "cp1252" in text
+    assert ">Fermato<" in text and "L’analisi si è fermata" in text and "cp1252" in text
     assert f"name='origin' value='{first}'" in text  # il modulo per rilanciare lo stesso file
     launcher.client_factory = None
     status, headers, _ = post_form(server, {"goal": "Prevedi x", "origin": first,
@@ -219,7 +219,38 @@ def test_the_run_page_answers_before_the_run_folder_exists(page, tmp_path):
     app, server = page(launcher)
     status, headers, _ = post_form(server, {"goal": "g", "csv_path": str(csv)})
     status, _, text = request(server, "GET", headers["Location"])
-    assert status == 200 and "Stato: in avvio" in text and "http-equiv='refresh'" in text
+    assert status == 200 and ">In avvio<" in text and "http-equiv='refresh'" in text
     launcher.hold.set()
     status, _, text = request(server, "GET", headers["Location"])
     assert status == 200 and "Uscita del comando" in text and "refresh" not in text
+
+
+def kinds(html_text: str) -> list[str]:
+    return re.findall(r"<li class='(\w+)'>", html_text)
+
+
+def test_the_phase_track_follows_the_run_state():
+    from harness.ui_pages import track
+
+    assert kinds(track({}, running=True)) == ["running", "pending", "pending", "pending", "pending"]
+    stopped = {"status": "rejected", "stopped_at": "ingest"}
+    assert kinds(track(stopped, running=False))[0] == "stopped"
+    done = {"status": "done", "duration_s": 3.2}
+    midway = {"status": "running", "stages": {"plan": done, "prepare": done}}
+    assert kinds(track(midway, running=True)) == ["done", "done", "done", "running", "pending"]
+    failed = {"status": "failed", "stages": {"plan": done, "prepare": {"status": "failed"}}}
+    assert kinds(track(failed, running=False)) == ["done", "done", "stopped", "pending", "pending"]
+
+
+def test_the_rejection_points_to_the_fields_below_not_to_the_spec_file():
+    from harness.ui_pages import progress
+
+    remedy = "dichiara la codifica nel file --spec, per esempio `encoding: cp1252`"
+    stop = {"reason": "il file non è in UTF-8", "details": [], "remedy": remedy}
+    state = {"status": "rejected", "stopped_at": "ingest", "rejected": stop}
+    text = progress(
+        run_id="r", token="t", goal="g", state=state, running=False, has_report=False,
+        request={"goal": "g"}, log_tail="", profile_html="", run_dir="runs/r",
+    )  # fmt: skip
+    assert "dichiara la codifica qui sotto" in text and "--spec" not in text
+    assert "<table" not in text and "<details open>" in text  # niente tabella vuota

@@ -1,9 +1,12 @@
-.PHONY: check doctor data bench pipeline bench-pipeline bench-evaluator bench-general bench-real bench-public
+.PHONY: check doctor ui data bench pipeline bench-pipeline bench-evaluator bench-general bench-real bench-public
 
 check:
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run pytest -q
+
+ui:
+	uv run python cli.py ui
 
 doctor:
 	uv run python cli.py doctor

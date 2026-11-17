@@ -73,14 +73,14 @@ make bench-evaluator                      # esperimento con difetti nel Modeler,
 make bench-general                        # criterio di M7: diabetes (regressione) e wine (3 classi) contro riferimenti a mano (~6 min)
 make bench-real                           # R5: CSV sporchi e ambigui (gestiti, rifiutati, poi dichiarati con --spec)
 make bench-public                         # R5: Adult e Bank Marketing di UCI dal file originale (scaricati una volta, sha256 verificato)
-uv run python cli.py ui                   # pagina locale (127.0.0.1, token): carica il CSV, segui il run, leggi il report
+make ui                                   # pagina locale (127.0.0.1, token): CSV, modello, avanzamento, report; o doppio clic su "Avvia kdd-agents.command"
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ```
 
 ## Struttura
 
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `profile`, `orchestrator`,
-`report`, `ui` = pagina locale) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `ui`, `doctor`) · `Makefile` ·
+`report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
 `benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/` ed `expected_public/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·

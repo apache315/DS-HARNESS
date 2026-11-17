@@ -655,6 +655,18 @@ Due correzioni trovate provando nel browser:
 - in un browser con il tema scuro pagina e report avevano testo scuro su sfondo scuro: ora fissano sfondo e
   colori.
 
+Ritocchi dopo la prova dell'utente (stesso giorno, branch `r5.4-modello`):
+- **Correzioni.** Niente tabella vuota quando l'ingresso si ferma; "cosa fare" rimanda ai campi della pagina e
+  non al file `--spec`; nessun campo che sborda; tolta la nota sul Finder.
+- **Aspetto.** Tema chiaro e scuro, titoli in serif di sistema e una traccia delle fasi (ingresso, piano,
+  preparazione, modello, report) con la fase in corso animata. A fine run compare la riga del risultato
+  (metrica sul test, intervallo, baseline, soglia). L'HTML sta in `harness/ui_pages.py`.
+- **Modello.** Una pagina per server, nome del modello, chiave API e opzioni extra: le scrive nelle righe
+  `KDD_*` di `.env` e fa i controlli di `make doctor`. Difese con test: la chiave non torna mai in una
+  pagina; `.env` con permessi 600 e le altre righe intatte; nessun a capo nei valori; con una chiave solo https
+  verso un server remoto. Un server remoto è segnalato in prima pagina.
+- **Avvio.** Doppio clic su `Avvia kdd-agents.command`, oppure `make ui`.
+
 ### Possibilità aperte (non decise)
 
 - Nessuna. Il leakage tolto dallo script, segnato qui il 2026-11-17, è stato fatto in R5.2 (sopra).

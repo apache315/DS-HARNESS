@@ -6,7 +6,9 @@ I run stanno dentro la home, perché la lista bianca delle letture vale per la h
 
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -380,7 +382,8 @@ def test_page_responses_carry_a_csp_without_scripts_or_external_resources(ui, tm
         status, headers, text = request(server, "GET", f"{path}?t=tok-di-prova")
         assert headers["Content-Security-Policy"] == CSP, path
         assert headers["Referrer-Policy"] == "no-referrer" and headers["X-Frame-Options"] == "DENY"
-        assert "<script" not in text and "http://" not in text and "https://" not in text, path
+        assert "<script" not in text and "@import" not in text and "url(" not in text, path
+        assert not re.search(r"(src|href|action|data)=['\"]?(https?:)?//", text), path
     assert "default-src 'none'" in CSP and "script-src" not in CSP
 
 
@@ -460,3 +463,90 @@ def test_page_text_from_the_run_is_escaped(ui):
     )
     status, _, text = request(server, "GET", "/run/r3?t=tok-di-prova")
     assert status == 200 and "<script" not in text and "&lt;script&gt;" in text
+
+
+# Pagina del modello: la chiave API entra da un modulo e finisce solo in .env.
+
+SECRET = "sk-prova-0123456789abcdef"
+
+
+@pytest.fixture
+def model_page(tmp_path, monkeypatch):
+    from harness.preflight import Check
+    from harness.ui import App, make_server
+    from tests.test_ui import Launcher
+
+    for key in ("KDD_BASE_URL", "KDD_MODEL", "KDD_API_KEY"):
+        monkeypatch.delenv(key, raising=False)  # ripristinate da monkeypatch a fine test
+    env = tmp_path / ".env"
+    env.write_text("# commento\nNVIDIA_API_KEY=resta-com-e\nKDD_SEED=7\n")
+    calls = []
+
+    def doctor():
+        calls.append(dict(os.environ))
+        return [Check("server", True, "ok")]
+
+    app = App(tmp_path / "runs", Launcher(), lambda p: None, token="tok-di-prova", env_file=env,
+              default_model="gemma", doctor=doctor)  # fmt: skip
+    server = make_server(app)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server, env, calls
+    server.shutdown()
+    server.server_close()
+
+
+def save_model(server, **fields):
+    from tests.test_ui import multipart, request
+
+    body, ctype = multipart(fields)
+    return request(server, "POST", "/model?t=tok-di-prova", body, {"Content-Type": ctype})
+
+
+def test_api_key_goes_to_env_only_and_never_back_to_a_page(model_page):
+    from tests.test_ui import request
+
+    server, env, calls = model_page
+    status, _, text = save_model(server, base_url="https://api.example.com/v1", model="m-1",
+                                 api_key=SECRET)  # fmt: skip
+    assert status == 200 and "Pronto" in text and SECRET not in text
+    lines = env.read_text().splitlines()
+    assert "NVIDIA_API_KEY=resta-com-e" in lines and "KDD_SEED=7" in lines and "# commento" in lines
+    assert f"KDD_API_KEY={SECRET}" in lines and "KDD_BASE_URL=https://api.example.com/v1" in lines
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert calls[-1]["KDD_API_KEY"] == SECRET and calls[-1]["KDD_MODEL"] == "m-1"
+    for path in ("/", "/model"):
+        _, _, page = request(server, "GET", f"{path}?t=tok-di-prova")
+        assert SECRET not in page
+        assert "una chiave è salvata" in page or path == "/"
+        assert "escono dal computer" in page  # server remoto: detto prima di partire
+    save_model(
+        server, base_url="https://api.example.com/v1", model="m-2", extra_body='{"a":\n 1}'
+    )  # chiave vuota: resta; JSON su più righe -> una riga
+    assert 'KDD_EXTRA_BODY={"a":1}' in env.read_text().splitlines()
+    assert f"KDD_API_KEY={SECRET}" in env.read_text() and os.environ["KDD_MODEL"] == "m-2"
+    save_model(server, base_url="http://127.0.0.1:11434/v1", forget_key="on")
+    assert "KDD_API_KEY" not in env.read_text() and "KDD_API_KEY" not in os.environ
+    assert "KDD_MODEL" not in env.read_text()  # vuoto = il modello delle spec
+
+
+@pytest.mark.parametrize("fields,message", [
+    ({"base_url": "file:///etc/passwd"}, "indirizzo del server non valido"),
+    ({"base_url": "http://127.0.0.1:8888/v1\nKDD_X=1"}, "indirizzo del server non valido"),
+    ({"base_url": "http://127.0.0.1:8888/v1", "model": "m\nKDD_X=1"}, "nome del modello"),
+    ({"base_url": "http://127.0.0.1:8888/v1", "api_key": "a b"}, "chiave non valida"),
+    ({"base_url": "http://127.0.0.1:8888/v1", "api_key": "k\nKDD_X=1"}, "chiave non valida"),
+    ({"base_url": "http://api.example.com/v1", "api_key": "k"}, "in chiaro"),
+    ({"base_url": "http://127.0.0.1:8888/v1", "extra_body": "[1]"}, "opzioni extra"),
+    ({"base_url": "http://127.0.0.1:8888/v1", "extra_body": "{"}, "opzioni extra"),
+])  # fmt: skip
+def test_model_settings_refuse_bad_values_and_leave_env_untouched(model_page, fields, message):
+    server, env, calls = model_page
+    before = env.read_text()
+    status, _, text = save_model(server, **fields)
+    assert status == 400 and message in text and env.read_text() == before and calls == []
+
+
+def test_model_settings_are_read_only_without_an_env_file(ui):
+    app, server, _ = ui
+    status, _, text = save_model(server, base_url="http://127.0.0.1:8888/v1")
+    assert status == 400 and "non modificabili" in text
