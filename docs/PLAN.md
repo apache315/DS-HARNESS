@@ -208,7 +208,7 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
 - [x] **R3 · Secondo modello** (riserva di M2.2 e M8) ed Evaluator con un modello più forte via API NVIDIA, solo su
   dati pubblici. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello. Fatta il 2026-11-16 (sezioni 9-10
   di REVISIONE_R1.md): Nemotron Ultra e Super superano i criteri come Gemma; l'Evaluator non aggiunge nulla al codice.
-- [ ] **R4 · Dati personali:** mascheramento prima di usare dati reali. Candidato: Rizzo PII (modello locale
+- [ ] **R4 · Dati personali:** mascheramento automatico prima di usare dati reali; piano in [PIANO_R4.md](PIANO_R4.md), da approvare. Rizzo PII (modello locale
   MIT da 0,3B, 22 categorie italiane; valori con checksum come codice fiscale, P.IVA e IBAN verificati dal
   codice, non dal modello). Ricerca del 2026-11-17, da pianificare: [decisions.md](decisions.md).
 - [x] **R5 · Dati reali difficili:** data understanding, CSV sporchi, classi rare e tempo, interfaccia locale, più
