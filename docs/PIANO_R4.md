@@ -358,3 +358,41 @@ Scostamenti dal piano, tutti piccoli:
 - **README:** sezione "Dati personali". Le frasi su `source/` e sulla copia del CSV sono corrette.
 - **Scostamento:** dopo un errore il modulo non torna compilato. È così per tutti i campi già da R5.4,
   e non lo cambio qui.
+
+### R4.3 e rinforzi · fatti il 2026-11-20 (tag `r4.3`)
+
+| Compito | Esito |
+|---|---|
+| Profilo compilato (KDD-7) | `agents/reference/profilo.py` compilato da `brief.json` e messo nel task di PREPARE prima di `prepara.py`; il prompt non ha più lo schema da adattare |
+| Nomi in colonne qualunque (KDD-8) | `harness/pii_names.py`, elenco chiuso; un nome **e** un cognome in metà delle righe. 0 falsi positivi su 35 CSV dei benchmark e sulla tabella IEEE dell'utente (120.000 × 504, 1,7 s) |
+| Combinazioni rare (KDD-9) | k = 5 solo con un CAP e un altro quasi-identificatore; fasce d'età di 5 poi 10 anni, CAP a 3 poi 2 cifre, poi soppressione locale delle righe ancora rare (scostamento: il piano diceva solo di dichiararle) |
+| Conferma prima del cloud (KDD-10) | Stato `awaiting_confirmation`, `resume --confirm-pii`, pulsante nella pagina; con un modello remoto 0 chiamate prima della conferma (test) |
+| Test isolati dal `.env` | `tests/conftest.py`: un fornitore scelto dalla pagina faceva fallire un test anche su main |
+
+`make check`: 593 test.
+
+### R4.4 · fatta il 2026-11-20 (tag `r4.4`): regressione con Gemma
+
+| Benchmark | Esito | R5.7 |
+|---|---|---|
+| `bench-pii` (nuovo) | 6/6: colonne attese mascherate, nessun valore piantato nei file dei run; `pii_synth` 0,895 (riferimento 0,893 [0,867; 0,917]); `pii_group` 0,961 senza dichiarazione, 0,88-0,90 con `group_column` sugli pseudonimi | — |
+| `bench` | 14/14 | 14/14 |
+| `bench-pipeline` | 12/12, token medi 46.303 (+0,2%) | 12/12, 46.202 |
+| `bench-general` | 4/4 (diabetes R² 0,478; wine F1 1,0) | 4/4 |
+| `bench-real` | **32/32**: `dirty_format_semicolon` ora approvato 2/2 | 31/32 |
+| `bench-public` | 6/6 (Adult 0,931, Bank 0,945, Bank nel tempo 0,584) | 6/6 |
+| `bench-relational` | 6/6 | 6/6 |
+
+In tutto 80 run, 0 fallimenti dell'agente, 0 esiti sbagliati.
+
+**Criteri della sezione 5.**
+- 1-4 superati.
+- 5 e 6 superati con i test.
+- 7: 0,44 s su 100.000 × 50.
+- 8: regressione uguale o migliore di R5.7.
+- 9: `make check` verde.
+
+**Riserve.**
+- I dati personali sono finti: il benchmark prova che il codice fa ciò che è progettato, non quanto riconosce su CSV reali (KDD-49).
+- L'elenco dei nomi copre solo i più comuni.
+- Rizzo (R4.5) resta per il testo libero.

@@ -208,14 +208,16 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
 - [x] **R3 · Secondo modello** (riserva di M2.2 e M8) ed Evaluator con un modello più forte via API NVIDIA, solo su
   dati pubblici. Criterio: criteri di M2.2, M4 e M7 rimisurati sul secondo modello. Fatta il 2026-11-16 (sezioni 9-10
   di REVISIONE_R1.md): Nemotron Ultra e Super superano i criteri come Gemma; l'Evaluator non aggiunge nulla al codice.
-- [ ] **R4 · Dati personali:** mascheramento automatico prima di usare dati reali; piano in [PIANO_R4.md](PIANO_R4.md), da approvare. Rizzo PII (modello locale
-  MIT da 0,3B, 22 categorie italiane; valori con checksum come codice fiscale, P.IVA e IBAN verificati dal
-  codice, non dal modello). Ricerca del 2026-11-17, da pianificare: [decisions.md](decisions.md).
+- [x] **R4 · Dati personali:** mascheramento automatico all'ingresso, conferma prima di un modello
+  remoto, nomi in colonne qualunque, k-anonimato su CAP, età e sesso. Piano ed esiti in
+  [PIANO_R4.md](PIANO_R4.md). Fatta il 2026-11-20 (tag `r4.1`-`r4.4`): 80 run con Gemma senza
+  fallimenti; il lavoro da qui in poi è su Linear (workspace KDD-agents).
 - [x] **R5 · Dati reali difficili:** data understanding, CSV sporchi, classi rare e tempo, interfaccia locale, più
   CSV. Piano, misure e criteri in [PIANO_R5.md](PIANO_R5.md), approvato il 2026-11-16. Fatta il 2026-11-17 (tag
   `r5.1`-`r5.7`): criteri 1-13 della sezione 6 superati, con riserve scritte; R5.6 (tabelle grandi) non fatta,
   oltre 100.000 righe il run si ferma con il motivo; il criterio 14 (persona esterna) resta da fare.
-- [ ] **Dopo R5, nell'ordine:** R4 (sopra), poi la riscrittura della documentazione (decisione del 2026-11-16).
+- [ ] **Dopo R4:** i progetti su Linear (Unione semplice, CLI dal vivo, Affidabilità), poi la riscrittura
+  della documentazione (decisione del 2026-11-16).
 - [ ] **Proposti il 2026-11-17, nell'ordine, da pianificare e approvare:** (1) R4 con lo script del profilo
   compilato nel task (riserva di R5.7), una sola regressione; (2) affidabilità: iperparametri cercati nella
   CV, CV ripetuta sui dati piccoli, spiegazioni nel report (importanza per permutazione, calibrazione,
