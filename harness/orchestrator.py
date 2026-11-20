@@ -126,6 +126,7 @@ SPLIT_TEXT = {
 
 def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
     kind, script = ctx.get("prepare") or ("random", None)
+    profile = profile_block(ctx["profile_script"]) if ctx.get("profile_script") else ""
     reference = (
         f"\n\nScript di riferimento scripts/prepara.py per questo run ({kind}), già compilato:"
         f"\n```python\n{script}```"
@@ -137,7 +138,7 @@ def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
         "Produci artifacts/quality_report.json e artifacts/clean.parquet con uno script. "
         f"Lo split train/test va fissato qui: seed {SEED}, test {TEST_FRACTION:.0%}, "
         f"{SPLIT_TEXT[kind]}; colonna `split` con valori `train` e `test`, descritto nel campo "
-        "`split` del rapporto." + _profile(ctx) + reference + _feedback(ctx)
+        "`split` del rapporto." + _profile(ctx) + profile + reference + _feedback(ctx)
     )
 
 
@@ -201,6 +202,35 @@ def _prepare_reference(run: Run) -> tuple[str, str] | None:
     column = spec.time_column or spec.group_column
     script = path.read_text(encoding="utf-8").replace("input/NOME.csv", f"input/{csv.name}")
     return kind, script.replace('"COLONNA"', repr(column) if column else "None")
+
+
+PROFILE_PARAMS = 'target, positive, task = "TARGET", "POSITIVE", "TASK"'
+
+
+def profile_script(csv_name: str, target: str, positive: str | None, task: str) -> str:
+    """`scripts/profilo.py` compilato: file, target, classe e tipo scritti dal codice (R4.3).
+
+    In R5.7 Gemma, adattando lo schema, aggiunse `sep=';'` per il nome del file: compilato, non
+    c'è più niente da adattare.
+    """
+    script = (REFERENCE_DIR / "profilo.py").read_text(encoding="utf-8")
+    params = f"target, positive, task = {target!r}, {positive!r}, {task!r}"
+    return script.replace("input/NOME.csv", f"input/{csv_name}").replace(PROFILE_PARAMS, params)
+
+
+def profile_block(script: str) -> str:
+    return ("\n\nScript scripts/profilo.py per questo run, già compilato: scrivilo così com'è ed "
+            f"eseguilo per primo.\n```python\n{script}```")  # fmt: skip
+
+
+def _profile_reference(run: Run) -> str | None:
+    brief, csv = load_artifact(run, "brief.json", Brief), input_csv(run)
+    kind = problem_kind(brief) if brief else None
+    if csv is None or kind is None or not brief.target:
+        return None
+    task = "regression" if kind == "regression" else "classification"
+    positive = brief.positive_class if kind == "binary" else None
+    return profile_script(csv.name, brief.target, positive, task)
 
 
 def _problem(run: Run) -> str | None:
@@ -452,6 +482,7 @@ def run_pipeline(
             "outcome": state["outcome"],
             "reference": _reference(run) if stage.name == "model" else None,
             "prepare": _prepare_reference(run) if stage.name == "prepare" else None,
+            "profile_script": _profile_reference(run) if stage.name == "prepare" else None,
             "facts": _report_facts(run, state) if stage.name == "report" else None,
             "profile": _profile_summary(run) if stage.name in PROFILED_STAGES else None,
         }

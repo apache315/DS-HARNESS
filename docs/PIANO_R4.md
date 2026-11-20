@@ -105,6 +105,50 @@ e valori, nome), mai i valori. Aggiunge una frase fissa: lo pseudonimo è pseudo
 anonimizzazione, quindi per il GDPR i dati restano personali. Se non trova nulla lo dice, con un
 rimando ai limiti.
 
+## 4b. Rinforzi approvati il 2026-11-18 (KDD-8, KDD-9, KDD-10)
+
+Tre casi avevano fiducia bassa. L'utente li ha approvati dentro R4, prima della regressione.
+
+**Nomi in colonne dal nome qualunque (KDD-8).**
+- **L'elenco:** un elenco chiuso dei nomi e dei cognomi italiani più comuni, scritto a mano in
+  `harness/pii_names.py`. Niente download e niente licenze; la copertura è limitata.
+- **La regola:** una colonna di testo è `nome` se almeno metà delle righe (`MIN_SHARE`) contiene un
+  nome **e** un cognome dell'elenco in due parole diverse.
+- **Perché tutti e due:** con uno solo, colonne come una città (`Marino`) o un colore (`Rosa`)
+  passerebbero.
+- **Sicurezza:** se il valore è un indirizzo con nome e cognome (`Via Giuseppe Verdi 3`), la colonna
+  viene tolta lo stesso, come dato personale.
+
+**Combinazioni rare (KDD-9).** Metodo del k-anonimato, con k = 5 (`K_ANON`).
+- **Quando:** il controllo parte solo se c'è un CAP **e** almeno un altro quasi-identificatore
+  (età o sesso).
+- **Perché solo con il CAP:** senza un dato geografico, età e sesso da soli identificano di rado. Con
+  CAP, data di nascita e sesso, invece, Sweeney (2000) ha mostrato che si identifica la maggior parte
+  delle persone. Così Adult, credit-g e diabetes, che non hanno un CAP, restano come sono.
+- **Cosa si fa:** si contano le righe la cui combinazione compare meno di k volte. Se ce ne sono:
+  1. età in fasce di 5 anni (il limite inferiore della fascia, quindi resta un numero) e CAP alle
+     prime 3 cifre;
+  2. se non basta, fasce di 10 anni e CAP alle prime 2 cifre;
+  3. se ancora non basta, il report lo dichiara con il conteggio delle righe.
+- L'età si generalizza solo se è un intero tra 0 e 120.
+- Si fa sempre, anche con un modello locale: il report e gli artefatti possono essere condivisi.
+
+**Conferma prima del cloud (KDD-10).**
+- **La pausa:** con un modello remoto (`preflight.remote_server()`), `cli.py run` si ferma dopo
+  l'ingresso con stato `awaiting_confirmation`, prima di qualsiasi chiamata al modello.
+- **Cosa mostra:** la sezione "Dati personali" (cosa è tolto, pseudonimizzato, generalizzato e cosa
+  resta) e il comando per proseguire, `cli.py resume --run <id> --confirm-pii`.
+- **Conferma in anticipo:** `--confirm-pii` già su `run` conferma subito; serve agli script.
+- **Nella pagina:** la stessa sezione e il pulsante "Conferma e continua", che lancia la ripresa.
+- **Con un modello locale** non cambia niente. I benchmark chiamano l'orchestratore direttamente e
+  non si fermano.
+
+**Criteri in più.**
+- Una colonna `medico_curante` di nomi finti viene tolta.
+- Nessun falso positivo sui CSV dei benchmark.
+- Una combinazione CAP + età unica piantata non resta sotto k.
+- Con un server remoto e senza conferma, il modello riceve 0 chiamate.
+
 ## 5. Criteri di accettazione
 
 1. **Riconoscimento.** Su `pii_synth` e `pii_group` vengono mascherate tutte le 10 colonne personali

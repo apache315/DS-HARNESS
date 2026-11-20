@@ -24,6 +24,7 @@ from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import load_prices
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient
+from harness.orchestrator import profile_block, profile_script
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.schemas import AgentSpec, QualityReport
@@ -82,7 +83,8 @@ def run_one(
         server=server,
         sampling=describe() if describe else None,
     )
-    result = run_agent(spec, TASK, run, client, registry, load_prices(Path("prices.toml")))
+    task = TASK + profile_block(profile_script(csv.name, "class", "bad", "classification"))
+    result = run_agent(spec, task, run, client, registry, load_prices(Path("prices.toml")))
     score, error = None, "; ".join(result.errors) or None
     report_path = run.artifacts_dir / "quality_report.json"
     if report_path.is_file():

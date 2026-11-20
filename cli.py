@@ -26,6 +26,8 @@ from harness.orchestrator import (
     PipelineResult,
     load_state,
     pipeline_stages,
+    profile_block,
+    profile_script,
     resume_goal,
     resume_stages,
     run_pipeline,
@@ -327,6 +329,8 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     p.add_argument("--agent", default="data_engineer")
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--task", default=DEFAULT_TASK)
+    p.add_argument("--target", help="colonna target: mette nel task profilo.py già compilato")
+    p.add_argument("--positive", help="classe di interesse (classificazione binaria)")
     p.add_argument("--runs-dir", type=Path, default=Path("runs"))
     r = sub.add_parser("run", help="esegue la pipeline completa su un CSV")
     r.add_argument(
@@ -420,7 +424,11 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     run = Run.create(args.data, base=args.runs_dir)
     describe = getattr(client, "describe", None)
     run.update_manifest(server=server, sampling=describe() if describe else None)
-    result = run_agent(spec, args.task, run, client, registry, load_prices(ROOT / "prices.toml"))
+    task = args.task
+    if args.target:
+        task += profile_block(profile_script(args.data.name, args.target, args.positive,
+                                             "classification"))  # fmt: skip
+    result = run_agent(spec, task, run, client, registry, load_prices(ROOT / "prices.toml"))
 
     stats = summarize(run.root / "events.jsonl")[spec.name]
     cost = f"{result.cost_usd:.4f} USD" if result.cost_usd is not None else "n/d (vedi prices.toml)"
