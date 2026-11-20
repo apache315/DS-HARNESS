@@ -254,9 +254,8 @@ pii_mask: [medico_curante]   # altri dati personali che il codice non riconosce
 pii_keep: [codice_articolo]  # non sono dati personali: solo con un modello su questo computer
 ```
 
-Con un modello in cloud `pii_keep` ferma il run prima che parta. Limiti: un nome di persona in una
-colonna dal nome qualunque non viene riconosciuto (usa `pii_mask`); CAP, età e sesso restano, e il report
-li elenca, perché insieme possono identificare una persona; lo pseudonimo è pseudonimizzazione, non
+Con un modello in cloud, dopo l'ingresso il run si ferma e mostra cosa è stato tolto, generalizzato e cosa resta, prima di inviare qualsiasi cosa: prosegui con `cli.py resume --run runs/<id> --confirm-pii` o con il pulsante "Conferma e continua" della pagina (`--confirm-pii` già su `run` conferma subito, per gli script). Nomi di persona sono riconosciuti anche in colonne dal nome qualunque, se nome e cognome sono tra i più comuni; se CAP ed età o sesso insieme rendono riconoscibile qualcuno (meno di 5 righe con la stessa combinazione), età e CAP vengono generalizzati e, se non basta, tolti in quelle righe. Con un modello in cloud `pii_keep` ferma il run prima che parta. Limiti: i nomi rari, o scritti senza cognome, non vengono riconosciuti (usa `pii_mask`); senza un
+CAP età e sesso restano, e il report li elenca; lo pseudonimo è pseudonimizzazione, non
 anonimizzazione, quindi per il GDPR i dati restano personali. I file caricati dalla pagina restano in
 `runs/ui/` sul tuo computer.
 

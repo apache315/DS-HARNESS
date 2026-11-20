@@ -22,6 +22,7 @@ from harness.join import JOIN_FILE, JoinError, load_join_spec, report_path, run_
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import (
+    AWAITING,
     PIPELINE,
     PipelineResult,
     load_state,
@@ -43,7 +44,7 @@ from harness.preflight import (
     remote_server,
     server_entry,
 )
-from harness.report import threshold_verdict
+from harness.report import privacy_lines, threshold_verdict
 from harness.run import RUN_ID, Run
 from harness.schemas import AgentSpec, Brief, DataSpec, Metrics, Rejection, load_spec
 from harness.tools import ToolRegistry, default_registry
@@ -54,6 +55,9 @@ DEFAULT_TASK = "Analizza il dataset in input e scrivi il rapporto richiesto."
 # Gemma con ragionamento spento: con un contesto di 8192 token il ragionamento lo satura.
 ANTHROPIC_URL = "https://api.anthropic.com"
 DEFAULT_SEED = 42
+CONFIRM_HELP = ("con un modello remoto: conferma il mascheramento dei dati personali senza "
+                "fermarsi dopo l'ingresso")  # fmt: skip
+WAITING_EXIT = 3  # in attesa di conferma: né approvato né fallito
 DEFAULT_EXTRA_BODY = '{"chat_template_kwargs": {"enable_thinking": false}}'
 
 
@@ -213,6 +217,17 @@ def join_command(spec_path: Path, out: Path) -> int:
     return 0
 
 
+def confirmation_text(run: Run) -> str:
+    """Prima del modello remoto: cosa esce dal computer, e come proseguire."""
+    ingest = load_ingest(run)
+    lines = ["", "Modello remoto: prima di inviare i dati, controlla il mascheramento.", ""]
+    lines += [f"  - {line}" for line in (privacy_lines(ingest) if ingest else [])]
+    lines += ["", "Se va bene, prosegui con:",
+              f"  uv run python cli.py resume --run {run.root} --confirm-pii",
+              "Altrimenti dichiara in --spec `pii_mask` le colonne da togliere."]  # fmt: skip
+    return "\n".join(lines)
+
+
 def summarize_result(run: Run, result: PipelineResult) -> str:
     """L'esito in parole: cosa è uscito, quanto è buono, dove guardare."""
     brief = load_artifact(run, "brief.json", Brief)
@@ -309,9 +324,14 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     run.update_manifest(server=server, sampling=describe() if describe else None)
     print(f"run: {run.root}")
     prices = load_prices(ROOT / "prices.toml")
+    pause = remote_server() and not args.confirm_pii
     result = run_pipeline(
-        run, goal, client, specs, registry, prices, stages=stages, data_spec=data_spec
-    )
+        run, goal, client, specs, registry, prices, stages=stages, data_spec=data_spec,
+        pause_after_ingest=pause,
+    )  # fmt: skip
+    if result.status == AWAITING:
+        print(confirmation_text(run))
+        return WAITING_EXIT
     print("\nDettaglio per fase")
     print(format_pipeline(result))
     print(summarize_result(run, result))
@@ -356,6 +376,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         "--run-id", type=_run_id, help="nome della cartella del run (di solito automatico)"
     )
     r.add_argument("--open", action="store_true", help="apre il report nel browser a fine run")
+    r.add_argument("--confirm-pii", action="store_true", help=CONFIRM_HELP)
     r.add_argument(
         "--with-evaluator",
         action="store_true",
@@ -369,6 +390,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     )
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
+    rs.add_argument("--confirm-pii", action="store_true", help=CONFIRM_HELP)
     u = sub.add_parser("ui", help="pagina locale per lanciare e seguire un run (solo 127.0.0.1)")
     u.add_argument("--runs-dir", type=Path, default=Path("runs"))
     u.add_argument("--no-browser", action="store_true", help="stampa l'indirizzo senza aprirlo")

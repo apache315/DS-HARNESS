@@ -2,7 +2,9 @@
 
 Uso: uv run python -m benchmarks.make_real && uv run python -m benchmarks.run_real
 (dati pubblici reali: make_public, poi --data-dir benchmarks/data/public --expected-dir
-benchmarks/expected_public). Per ogni dataset delle attese:
+benchmarks/expected_public; dati personali: make_pii, poi benchmarks/data/pii e expected_pii).
+Con `pii_masked` nelle attese (R4) le colonne personali devono essere mascherate e nessun valore
+piantato deve comparire nei file del run. Per ogni dataset delle attese:
 - atteso `approved`: la pipeline sul file così com'è va approvata, con il test non sotto
   l'intervallo del riferimento fatto a mano (se c'è; un modello migliore non è un difetto, il
   leakage lo cercano le verifiche), ogni difetto piantato dichiarato dall'ingresso e
@@ -14,6 +16,7 @@ benchmarks/expected_public). Per ogni dataset delle attese:
 
 import argparse
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -57,8 +60,39 @@ class RealRecord:
     duration_s: float
 
 
+def pii_leaks(root: Path, secrets: list[str]) -> int:
+    """Quanti valori personali piantati compaiono nei file del run (anche come sole cifre)."""
+    digits = {re.sub(r"\D", "", s) for s in secrets}
+    digits = {d for d in digits if len(d) >= 6}
+    found: set[str] = set()
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix == ".parquet":
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        found |= {s for s in secrets if s in text}
+        found |= digits & set(re.findall(r"\d{6,}", text))
+    return len(found)
+
+
+def pii_problem(run: Run, exp: dict) -> str | None:
+    """Criteri 1 e 3 di R4: colonne attese mascherate, nessun valore piantato nei file del run."""
+    if (wanted := exp.get("pii_masked")) is None:
+        return None
+    ingest = load_ingest(run)
+    masked = {
+        f.column for f in (ingest.pii if ingest else []) if f.action in ("tolta", "pseudonimo")
+    }
+    if masked != set(wanted):
+        return f"mascherate {sorted(masked)}, attese {sorted(wanted)}"
+    if leaks := pii_leaks(run.root, exp.get("_secrets", [])):
+        return f"{leaks} valori personali piantati nei file del run"
+    return None
+
+
 def judge(run: Run, result: PipelineResult, exp: dict, phase: str) -> tuple[bool, str]:
     """Il run supera il criterio? Con il motivo in parole."""
+    if problem := pii_problem(run, exp):
+        return False, problem
     if phase == "as_is" and exp["outcome"] == "rejected":
         rejected = (load_state(run) or {}).get("rejected", {})
         reason = rejected.get("reason", "")
@@ -124,6 +158,9 @@ def main(
         f.stem: json.loads(f.read_text(encoding="utf-8"))
         for f in sorted(args.expected_dir.glob("*.json"))
     }
+    for exp in expected.values():  # R4: i valori personali piantati, da non ritrovare nei run
+        if name := exp.get("pii_secrets"):
+            exp["_secrets"] = (args.data_dir / name).read_text(encoding="utf-8").splitlines()
     names = args.datasets or list(expected)
     missing = [n for n in names if n not in expected or not (args.data_dir / f"{n}.csv").is_file()]
     if missing:

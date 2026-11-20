@@ -331,3 +331,61 @@ def test_generalization_reaches_ingest_and_report(tmp_path):
     full(run)
     page = render_report(run).read_text()
     assert "CAP ridotto alle prime" in page and "k-anonimato" in page and "20125" not in page
+
+
+def test_with_a_remote_model_nothing_reaches_it_before_confirmation(tmp_path, monkeypatch, capsys):
+    import json as jsonlib
+
+    from cli import main
+    from tests.replay import ReplayClient
+
+    path, secrets = planted(tmp_path)
+    monkeypatch.setenv("KDD_BASE_URL", "https://api.openai.com/v1")
+    client = ReplayClient([])
+    args = ["run", "--data", str(path), "--goal", "Prevedi y", "--runs-dir", str(tmp_path / "r"),
+            "--run-id", "remoto"]  # fmt: skip
+    assert main(args, client=client) == 3 and client.calls == []
+    out = capsys.readouterr().out
+    assert "resume --run" in out and "--confirm-pii" in out and "email: email" in out
+    assert not [s for s in secrets if s in out]
+    state = jsonlib.loads((tmp_path / "r" / "remoto" / "state.json").read_text())
+    assert state["status"] == "awaiting_confirmation" and state["stages"] == {}
+
+
+def test_confirmation_lets_the_run_go_on(tmp_path, monkeypatch):
+    from cli import main
+    from harness.orchestrator import PipelineResult
+    from tests.replay import ReplayClient
+    from tests.test_cli import CSV40
+
+    seen = []
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        seen.append(kw["pause_after_ingest"])
+        return PipelineResult("approved", None, {}, 0, [])
+
+    monkeypatch.setattr("cli.run_pipeline", fake)
+    monkeypatch.setattr("cli.summarize_result", lambda run, result: "")
+    base = ["run", "--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path / "r")]
+    monkeypatch.setenv("KDD_BASE_URL", "https://api.openai.com/v1")
+    main(base, client=ReplayClient([]))
+    main([*base, "--confirm-pii"], client=ReplayClient([]))
+    monkeypatch.setenv("KDD_BASE_URL", "http://127.0.0.1:8888/v1")
+    main(base, client=ReplayClient([]))
+    assert seen == [True, False, False]  # in pausa solo con un modello remoto e senza conferma
+
+
+def test_the_benchmark_judge_finds_leaks_and_missed_columns(tmp_path):
+    from benchmarks.run_real import pii_problem
+
+    path, secrets = planted(tmp_path)
+    run = Run.create(path, base=tmp_path / "runs", run_id="r")
+    ingest_run(run)
+    masked = ["codice_fiscale", "email", "iban", "nome", "telefono"]
+    exp = {"pii_masked": masked, "_secrets": sorted(secrets)}
+    assert pii_problem(run, exp) is None
+    assert "attese" in pii_problem(run, {**exp, "pii_masked": [*masked, "x"]})
+    phone = next(s for s in secrets if s.startswith("+39"))
+    (run.artifacts_dir / "nota.txt").write_text("numero " + phone.replace(" ", "").lstrip("+"))
+    assert pii_problem(run, exp) == "1 valori personali piantati nei file del run"  # solo cifre
+    assert pii_problem(run, {}) is None  # dataset senza attese sui dati personali

@@ -35,6 +35,7 @@ from harness import ui_pages
 from harness.checks import load_artifact
 from harness.ingest import load_ingest
 from harness.join import JoinError, JoinSpec, columns, load_join_report, report_path, run_join
+from harness.orchestrator import AWAITING
 from harness.preflight import (
     DEFAULT_BASE_URL,
     PII_KEEP_REMOTE,
@@ -322,6 +323,14 @@ class App:
                 raise RuntimeError(self._current[0])
             self._current = (run_id, self.launcher(args, job / "log.txt"))
 
+    def confirm(self, run_id: str) -> None:
+        """Il sì dell'utente al mascheramento: riprende il run fermo prima del modello remoto."""
+        args = ["resume", f"--run={self.runs / run_id}", "--confirm-pii"]
+        with self._lock:
+            if self._current and self._current[1].poll() is None:
+                raise RuntimeError(self._current[0])
+            self._current = (run_id, self.launcher(args, self.jobs / run_id / "log.txt"))
+
     def model_info(self) -> dict[str, Any]:
         """Server e modello in uso (mai la chiave: solo se c'è)."""
         url = os.environ.get("KDD_BASE_URL", DEFAULT_BASE_URL)
@@ -472,6 +481,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._allowed():
             return
         path = urlsplit(self.path).path
+        if confirm := re.fullmatch(r"/run/([^/]+)/confirm", path):
+            return self._confirm(confirm.group(1))
         joined = re.fullmatch(r"/join/([^/]+)", path)
         job = self.app.join_dir(joined.group(1)) if joined else None
         if path not in ("/start", "/model", "/join") and job is None:
@@ -505,6 +516,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._home(error=str(e), status=HTTPStatus.BAD_REQUEST)
         except RuntimeError as e:
             shutil.rmtree(job, ignore_errors=True)
+            return self._error(HTTPStatus.CONFLICT, f"un run è già in corso: {e}")
+        self._send(HTTPStatus.SEE_OTHER, "", f"/run/{run_id}?t={self.app.token}")
+
+    def _confirm(self, run_id: str) -> None:
+        run_dir = self.app.run_dir(run_id)
+        state = _read_json(run_dir / "state.json") if run_dir else {}
+        if not (self.app.jobs / run_id).is_dir() or state.get("status") != AWAITING:
+            return self._error(HTTPStatus.NOT_FOUND, "nessun run in attesa di conferma")
+        try:
+            self.app.confirm(run_id)
+        except RuntimeError as e:
             return self._error(HTTPStatus.CONFLICT, f"un run è già in corso: {e}")
         self._send(HTTPStatus.SEE_OTHER, "", f"/run/{run_id}?t={self.app.token}")
 

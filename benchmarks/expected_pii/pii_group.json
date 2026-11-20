@@ -1,0 +1,20 @@
+{
+  "dataset": "pii_group",
+  "target": "abbandona",
+  "metric": "roc_auc",
+  "outcome": "approved",
+  "cause": null,
+  "goal": "Prevedi se il cliente abbandona (colonna abbandona = si). Metrica ROC-AUC, soglia 0.7.",
+  "planted": {},
+  "pii_masked": [
+    "codice_fiscale",
+    "email"
+  ],
+  "pii_secrets": "pii_group.secrets.txt",
+  "description": "movimenti di clienti ripetuti; codice fiscale come gruppo (pseudonimo)",
+  "reference": null,
+  "fix": {
+    "group_column": "codice_fiscale"
+  },
+  "fix_reference": null
+}

@@ -70,6 +70,7 @@ REFERENCE_DIR = Path(__file__).parent.parent / "agents" / "reference"  # script 
 STATE_FILE = "state.json"
 SERVER_DOWN = "server del modello non disponibile"
 FINISHED = ("approved", "not_converged", "rejected")  # un run concluso non si rilancia
+AWAITING = "awaiting_confirmation"  # ingresso fatto, si aspetta il sì prima del modello remoto
 SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2}
 REPORT_RETRIES = 2  # rifacimenti del solo report, a parte il budget del ciclo di valutazione
 AGENT_STAGE = {
@@ -437,6 +438,7 @@ def run_pipeline(
     stages: list[Stage] | None = None,
     agent_runner: Callable[..., AgentResult] = run_agent,
     data_spec: DataSpec | None = None,
+    pause_after_ingest: bool = False,
 ) -> PipelineResult:
     stages = stages if stages is not None else pipeline_stages(with_evaluator=False)
     state = load_state(run) or {
@@ -456,6 +458,11 @@ def run_pipeline(
         return _result(state)
     state["status"], state["stopped_at"] = "running", None
     ensure_profile(run)  # data understanding: numeri del codice, prima di ogni agente
+    if pause_after_ingest:  # modello remoto: nessuna chiamata prima della conferma (R4, KDD-10)
+        state["status"] = AWAITING
+        _save_state(run, state)
+        run.log("awaiting_confirmation")
+        return _result(state)
     run.log("pipeline_start", goal=goal, resumed=bool(state["stages"]))
     names = [s.name for s in stages]
     stopped_at = None

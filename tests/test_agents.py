@@ -15,12 +15,10 @@ def test_data_engineer_spec_is_valid_against_real_registry():
 
 def test_data_engineer_prompt_matches_the_report_contract():
     spec = load_spec(AGENTS / "data_engineer.md", default_registry().names())
-    for field in (
-        "schema_version",
-        "duplicates_found",
-        "leakage_checks",
-        "single_feature_auc",
-        "cramers_v",
-    ):
+    profile = (AGENTS / "reference" / "profilo.py").read_text(encoding="utf-8")  # nel task (R4.3)
+    for field in ("duplicates_found", "leakage_checks"):
         assert field in spec.system_prompt
+    for field in ("schema_version", "duplicates_found", "leakage_checks", "single_feature_auc",
+                  "cramers_v"):  # fmt: skip
+        assert field in profile
     assert len(spec.source_sha256) == 64
