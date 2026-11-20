@@ -277,3 +277,57 @@ def test_full_name_rule():
     assert (
         not _full_name("Mario") and not _full_name("Mario Kart") and not _full_name("Rossi Bianchi")
     )
+
+
+def quasi_table(n=400, seed=17, cap=True):
+    rng = random.Random(seed)
+    data = {
+        "eta": [str(rng.randint(30, 60)) for _ in range(n)],
+        "sesso": [rng.choice("MF") for _ in range(n)],
+        "x": [f"{rng.gauss(0, 1):.4f}" for _ in range(n)],
+    }
+    if cap:
+        data["cap"] = [rng.choice(["20121", "20122", "20123", "00184", "00185"]) for _ in range(n)]
+    df = pd.DataFrame(data)
+    if cap:
+        df.loc[0, ["eta", "sesso", "cap"]] = ["93", "F", "20125"]  # la persona unica
+    return df
+
+
+def test_rare_combinations_are_generalized_until_k_rows():
+    from harness.pii import K_ANON, _rare_rows, generalize
+
+    raw = quasi_table()
+    findings = detect(raw, DataSpec())
+    out, done, rare = generalize(raw, findings)
+    assert _rare_rows(raw, ["eta", "sesso", "cap"]) > 0
+    assert 0 < rare < 20 and _rare_rows(out, ["eta", "sesso", "cap"]) == 0
+    assert dict(done)["cap"].startswith("CAP ridotto") and "fasce" in dict(done)["eta"]
+    kept = out[out["cap"] != ""]
+    assert kept["eta"].astype(int).mod(5).eq(0).all()  # resta un numero: il limite della fascia
+    assert (kept.groupby(["eta", "sesso", "cap"]).size() >= K_ANON).all()
+    assert out.loc[0, "eta"] == "" and out.loc[0, "cap"] == ""  # la persona unica: soppressa
+    assert out["x"].equals(raw["x"])  # il resto non si tocca
+
+
+def test_without_a_postal_code_nothing_is_generalized():
+    from harness.pii import generalize
+
+    raw = quasi_table(cap=False)  # come Adult: età e sesso senza un dato geografico
+    out, done, rare = generalize(raw, detect(raw, DataSpec()))
+    assert out is raw and done == [] and rare == 0
+
+
+def test_generalization_reaches_ingest_and_report(tmp_path):
+    from harness.report import render_report
+    from tests.test_report import full
+
+    path = tmp_path / "pazienti.csv"
+    quasi_table().assign(y=lambda d: [str(i % 2) for i in range(len(d))]).to_csv(path, index=False)
+    run = Run.create(path, base=tmp_path / "runs", run_id="r")
+    report = ingest_run(run)
+    labels = {a.column: a.label for a in report.actions if a.label == "generalizzata"}
+    assert labels == {"cap": "generalizzata", "eta": "generalizzata"}
+    full(run)
+    page = render_report(run).read_text()
+    assert "CAP ridotto alle prime" in page and "k-anonimato" in page and "20125" not in page

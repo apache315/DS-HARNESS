@@ -322,6 +322,16 @@ def _canonical(
     # Prima di tutto il resto: nessun messaggio successivo può citare un valore personale.
     found += pii.detect(raw, spec, missing)
     raw = pii.apply(raw, found, secrets.token_bytes(32), missing)
+    raw, coarser, rare = pii.generalize(raw, found)
+    for col, how in coarser:
+        actions.append(Action(column=col, outcome="handled", label="generalizzata",
+                              description=f"{how}: combinazioni rare di quasi-identificatori "
+                              f"(k-anonimato, k={pii.K_ANON})"))  # fmt: skip
+    if rare:
+        note = (f"{rare} righe con una combinazione rara anche dopo la generalizzazione: i loro "
+                "quasi-identificatori sono diventati mancanti")  # fmt: skip
+        label = "quasi-identificatori soppressi"
+        actions.append(Action(column=None, outcome="handled", label=label, description=note))
     for f in found:
         if f.kind in pii.QUASI:  # solo nel report: agli agenti non serve saperlo
             continue

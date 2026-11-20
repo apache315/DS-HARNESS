@@ -237,3 +237,62 @@ def apply(
                 lambda v: v if v.strip() in absent else pseudonym(v, key)
             )
     return out
+
+
+K_ANON = 5  # ogni combinazione di quasi-identificatori in almeno k righe (k-anonimato)
+COARSER = {"cap": (3, 2), "eta": (5, 10)}  # per livello: cifre del CAP, ampiezza delle fasce d'età
+
+
+def _rare_mask(raw: pd.DataFrame, columns: list[str]) -> pd.Series:
+    """Righe la cui combinazione compare meno di k volte; le righe già soppresse non contano."""
+    sizes = raw.groupby(columns, dropna=False)[columns[0]].transform("size")
+    suppressed = raw[columns].apply(lambda c: c.str.strip() == "").all(axis=1)
+    return (sizes < K_ANON) & ~suppressed
+
+
+def _rare_rows(raw: pd.DataFrame, columns: list[str]) -> int:
+    return int(_rare_mask(raw, columns).sum())
+
+
+def _coarsen(values: pd.Series, kind: str, level: int) -> pd.Series:
+    step = COARSER[kind][level]
+    stripped = values.str.strip()
+    if kind == "cap":
+        five = stripped.str.fullmatch(r"\d{5}")
+        return values.where(~five, stripped.str[:step])
+    years = pd.to_numeric(stripped, errors="coerce")
+    whole = years.notna() & (years % 1 == 0) & years.between(0, 120)
+    banded = (years // step * step).astype("Int64").astype(str)
+    return values.where(~whole, banded)
+
+
+def generalize(
+    raw: pd.DataFrame, findings: list[PiiFinding]
+) -> tuple[pd.DataFrame, list[tuple[str, str]], int]:
+    """Combinazioni rare di quasi-identificatori: CAP e fasce d'età più larghe finché bastano.
+
+    Solo con un CAP e almeno un altro quasi-identificatore: senza un dato geografico età e sesso
+    identificano di rado (Sweeney 2000). Le righe ancora rare dopo due livelli perdono i
+    quasi-identificatori (soppressione locale, come sdcMicro). Restituisce la tabella, le
+    generalizzazioni fatte (colonna, descrizione) e le righe soppresse.
+    """
+    quasi = {f.kind: f.column for f in findings if f.kind in QUASI and f.column in raw.columns}
+    if "cap" not in quasi or len(quasi) < 2:
+        return raw, [], 0
+    columns = list(quasi.values())
+    done: dict[str, str] = {}
+    for level in (0, 1):
+        if not _rare_rows(raw, columns):
+            break
+        raw = raw.copy()
+        for kind in ("cap", "eta"):
+            if kind in quasi:
+                raw[quasi[kind]] = _coarsen(raw[quasi[kind]], kind, level)
+                step = COARSER[kind][level]
+                done[quasi[kind]] = (f"CAP ridotto alle prime {step} cifre" if kind == "cap"
+                                     else f"età in fasce di {step} anni")  # fmt: skip
+    rare = _rare_mask(raw, columns)
+    if rare.any():
+        raw = raw.copy()
+        raw.loc[rare, columns] = ""
+    return raw, list(done.items()), int(rare.sum())

@@ -281,6 +281,9 @@ def privacy(ingest: IngestReport | None) -> str:
     elif any(f.action == "pseudonimo" for f in ingest.pii):
         lines.append("Lo pseudonimo è pseudonimizzazione, non anonimizzazione: per il GDPR i dati "
                      "restano personali.")  # fmt: skip
+    lines += [f"{a.column}: {a.description}" for a in ingest.actions if a.label == "generalizzata"]
+    lines += [a.description[0].upper() + a.description[1:] + "." for a in ingest.actions
+              if a.label == "quasi-identificatori soppressi"]  # fmt: skip
     if quasi:
         lines.append(f"Quasi-identificatori: {', '.join(quasi)}. Da soli non identificano una "
                      "persona, insieme ad altre colonne sì: restano nella tabella.")  # fmt: skip
