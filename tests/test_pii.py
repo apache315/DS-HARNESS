@@ -248,3 +248,32 @@ def test_report_lists_findings_without_values(tmp_path):
     assert "codice_fiscale: codice fiscale, riconosciuta dai valori; sostituita" in page
     assert not [s for s in secrets if s in page]
     assert "Nessun dato personale riconosciuto" not in page
+
+
+def test_person_names_are_found_in_a_column_with_any_name():
+    rng = random.Random(13)
+    doctors = [f"{rng.choice(fake.FIRST)} {rng.choice(fake.LAST)}" for _ in range(N)]
+    doctors[:20] = [f"Dott. {d}" for d in doctors[:20]]
+    cities = ["Roma", "Milano", "Marino", "Bruno", "Rosa"] * (N // 5)
+    got = found(
+        pd.DataFrame(
+            {
+                "medico_curante": doctors,
+                "luogo": cities,
+                "colore": [rng.choice(["Rosa", "Verde"]) for _ in range(N)],
+            }
+        )
+    )
+    assert got["medico_curante"] == ("nome", "valori", "tolta")
+    assert "luogo" not in got and "colore" not in got  # una parola sola non basta
+
+
+def test_full_name_rule():
+    from harness.pii import _full_name
+
+    assert (
+        _full_name("Mario De Luca") and _full_name("D'Angelo Giulia") and _full_name("rossi mario")
+    )
+    assert (
+        not _full_name("Mario") and not _full_name("Mario Kart") and not _full_name("Rossi Bianchi")
+    )

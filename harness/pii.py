@@ -20,6 +20,7 @@ import pandas as pd
 from stdnum import iban, luhn
 from stdnum.it import codicefiscale, iva
 
+from harness.pii_names import FIRST_NAMES, LAST_NAMES
 from harness.schemas import DataSpec, PiiFinding
 
 SAMPLE = 1000  # valori distinti esaminati per colonna, pesati con la loro frequenza
@@ -79,6 +80,19 @@ def _telefono(v: str) -> bool:
     return bool(PHONE.fullmatch(v)) and 6 <= sum(c.isdigit() for c in v) <= 13
 
 
+def _full_name(v: str) -> bool:
+    """Un nome e un cognome dell'elenco in parole diverse (`De Luca` conta come una parola)."""
+    words = [re.sub(r"[^a-z]", "", w) for w in normalize_name(v).split("_")]
+    words = [w for w in words if w]
+    if not 2 <= len(words) <= 5:
+        return False
+    pairs = [a + b for a, b in zip(words, words[1:], strict=False)]
+    firsts = {i for i, w in enumerate(words) if w in FIRST_NAMES}
+    lasts = {i for i, w in enumerate(words) if w in LAST_NAMES}
+    lasts |= {i + 1 for i, w in enumerate(pairs) if w in LAST_NAMES}
+    return any(f != last for f in firsts for last in lasts)
+
+
 VALIDATORS: dict[str, Callable[[str], bool]] = {
     # Prima quelli con la cifra di controllo: un valore casuale li passa di rado.
     "codice_fiscale": _codice_fiscale,
@@ -90,6 +104,7 @@ VALIDATORS: dict[str, Callable[[str], bool]] = {
     "nome": lambda v: bool(PERSON.fullmatch(v)),
     "indirizzo": lambda v: bool(STREET.search(v)) and any(c.isdigit() for c in v),
     "targa": lambda v: bool(PLATE.fullmatch(v.upper())),
+    "nome_cognome": _full_name,  # dai soli valori, con l'elenco di `pii_names`
 }
 BY_VALUES = ("codice_fiscale", "iban", "partita_iva", "carta", "email")
 # Anche sotto la soglia un solo valore valido è un indizio: non per P.IVA e carte (un numero a caso
@@ -183,6 +198,8 @@ def _finding(column: str, spec: DataSpec, counts: pd.Series) -> PiiFinding | Non
         if kind not in BY_VALUES and (share := _share(counts, kind)) >= MIN_SHARE:
             return PiiFinding(column=column, kind=kind, evidence="nome e valori", share=share,
                               action=mask)  # fmt: skip
+    if (share := _share(counts, "nome_cognome")) >= MIN_SHARE:
+        return PiiFinding(column=column, kind="nome", evidence="valori", share=share, action=mask)
     if named:
         return PiiFinding(column=column, kind=named[0], evidence="nome", share=0.0,
                           action="dichiarata")  # fmt: skip
