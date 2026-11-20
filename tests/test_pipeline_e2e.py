@@ -98,14 +98,14 @@ class PolicyClient:
 
     def data_engineer(self, step, messages, blocks, csv):
         drop = self.columns_to_drop(messages)
-        # Lo script di preparazione arriva nel task, già compilato per lo split del run.
-        prepara = re.search(r"```python\n(.*?)```", messages[0].text, flags=re.S).group(1)
+        # Profilo e preparazione arrivano nel task, già compilati per il run (R4.3).
+        profilo, prepara = re.findall(r"```python\n(.*?)```", messages[0].text, flags=re.S)
         if drop:  # il lavoro rifatto dopo una segnalazione: le colonne indicate vanno in `drop`
             prepara = re.sub(r"^drop = .*$", f"drop = {drop!r}", prepara, flags=re.M)
         elif self.forget_drop:
             prepara = re.sub(r"^drop = .*$", "drop = []", prepara, flags=re.M)
         actions = [
-            call("write_file", 0, path="scripts/profilo.py", content=csv(blocks[0])),
+            call("write_file", 0, path="scripts/profilo.py", content=profilo),
             call("run_python", 1, path="scripts/profilo.py"),
             call("write_file", 2, path="scripts/prepara.py", content=prepara),
             call("run_python", 3, path="scripts/prepara.py"),
@@ -295,7 +295,7 @@ def test_crash_in_the_model_stage_then_resume_does_not_redo_finished_stages(data
 
 
 class OtherProblemClient(PolicyClient):
-    """Come PolicyClient, ma per regressione o più classi: brief e profilo adattati al problema."""
+    """Come PolicyClient, ma per regressione o più classi: il brief adattato al problema."""
 
     def __init__(self, brief, task):
         super().__init__()
@@ -305,12 +305,6 @@ class OtherProblemClient(PolicyClient):
     def planner(self, step, messages, blocks, csv):
         write = call("write_file", 0, path="artifacts/brief.json", content=json.dumps(self.brief))
         return [write, done()][step]
-
-    def data_engineer(self, step, messages, blocks, csv):
-        from tests.test_reference_scripts import PROFILE_LINE
-
-        line = f'target, positive, task = "y", None, "{self.task}"'
-        return super().data_engineer(step, messages, [blocks[0].replace(PROFILE_LINE, line)], csv)
 
     def modeler(self, step, messages, blocks, csv):
         self.model_tasks.append(messages[0].text)

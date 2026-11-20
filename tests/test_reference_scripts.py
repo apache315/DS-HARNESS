@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 from harness.checks import blockers, run_checks
+from harness.orchestrator import PROFILE_PARAMS, _profile_reference
 from harness.run import Run
 from harness.sandbox import run_python, sandbox_available
 from harness.schemas import Brief, Metrics, QualityReport, load_spec
@@ -23,7 +24,6 @@ pytestmark = pytest.mark.skipif(not sandbox_available(), reason="sandbox-exec no
 AGENTS = Path(__file__).parent.parent / "agents"
 REFERENCE = AGENTS / "reference"  # script del Modeler per tipo di problema, messi nel task
 CSV_NAME = "dati.csv"
-PROFILE_LINE = 'target, positive, task = "class", "bad", "classification"'
 
 
 def reference(kind: str) -> str:
@@ -88,13 +88,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     assert not blockers(run_checks(run, "plan"))
 
     # Data Engineer: profilo, poi preparazione dei dati e split
-    de = python_blocks("data_engineer")
-    assert len(de) == 1  # il profilo; la preparazione arriva nel task
-    profile = json.loads(
-        execute(
-            run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
-        ).splitlines()[-1]
-    )
+    profile = json.loads(execute(run, "profilo.py", _profile_reference(run)).splitlines()[-1])
     written = json.loads((run.artifacts_dir / "quality_report.json").read_text())
     assert profile["columns_checked"] == len(written["leakage_checks"]) > 0
     assert profile["suspect"] == []  # nessun leakage nel dataset sintetico
@@ -164,11 +158,8 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
 
 
 def test_each_prompt_has_the_reference_blocks_it_promises():
-    assert (
-        len(python_blocks("data_engineer"))
-        == 1  # la preparazione arriva nel task, per tipo di split
-        and PROFILE_LINE in python_blocks("data_engineer")[0]
-    )
+    assert python_blocks("data_engineer") == []  # profilo e preparazione arrivano nel task
+    assert PROFILE_PARAMS in (REFERENCE / "profilo.py").read_text(encoding="utf-8")
     assert (
         python_blocks("modeler") == [] and python_blocks("reporter") == []
     )  # il Modeler: nel task
@@ -230,11 +221,7 @@ def test_reference_scripts_for_other_problems_pass_the_pipeline_checks(kind, tmp
     )
     assert all(r.ok for r in run_checks(run, "plan")), run_checks(run, "plan")
 
-    task = "regression" if kind == "regression" else "classification"
-    profile_code = python_blocks("data_engineer")[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
-    profile_code = profile_code.replace(
-        PROFILE_LINE, f'target, positive, task = "y", None, "{task}"'
-    )
+    profile_code = _profile_reference(run)
     profile = json.loads(execute(run, "profilo.py", profile_code).splitlines()[-1])
     checks = json.loads((run.artifacts_dir / "quality_report.json").read_text())["leakage_checks"]
     methods = {c["method"] for c in checks}
@@ -283,11 +270,7 @@ def test_reference_scripts_handle_numeric_target_constant_and_many_categories(tm
     }  # fmt: skip
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
 
-    de = python_blocks("data_engineer")
-    profile_code = de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
-    profile_code = profile_code.replace(
-        PROFILE_LINE, 'target, positive, task = "default", "1", "classification"'
-    )
+    profile_code = _profile_reference(run)
     profile = json.loads(execute(run, "profilo.py", profile_code).splitlines()[-1])
     QualityReport.model_validate_json((run.artifacts_dir / "quality_report.json").read_text())
     assert profile["suspect"] == []
@@ -310,8 +293,7 @@ def test_binary_reference_switches_to_histogram_model_on_large_data(dataset, tmp
         "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7,
     }  # fmt: skip
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
-    de = python_blocks("data_engineer")
-    execute(run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}"))
+    execute(run, "profilo.py", _profile_reference(run))
     execute(run, "prepara.py", prepare_script())
     code = reference("binary")
     assert "len(X_tr) > 50_000" in code
@@ -343,12 +325,7 @@ def test_reference_scripts_handle_missing_target_and_many_categories(tmp_path):
         "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7,
     }  # fmt: skip
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
-    de = python_blocks("data_engineer")
-    profile = json.loads(
-        execute(
-            run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
-        ).splitlines()[-1]
-    )
+    profile = json.loads(execute(run, "profilo.py", _profile_reference(run)).splitlines()[-1])
     assert profile["rows_in"] == n and profile["suspect"] == []
     execute(run, "prepara.py", prepare_script())
     quality = QualityReport.model_validate_json(
@@ -385,12 +362,7 @@ def test_prepare_drops_the_suspect_columns_by_itself_and_passes_the_checks(tmp_p
         "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7,
     }  # fmt: skip
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
-    de = python_blocks("data_engineer")
-    profile = json.loads(
-        execute(
-            run, "profilo.py", de[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
-        ).splitlines()[-1]
-    )
+    profile = json.loads(execute(run, "profilo.py", _profile_reference(run)).splitlines()[-1])
     assert profile["suspect"] == ["repaid"]
     execute(run, "prepara.py", prepare_script())
     assert "repaid" not in pd.read_parquet(run.artifacts_dir / "clean.parquet").columns
@@ -424,7 +396,7 @@ def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
     brief = {"question": "?", "task_type": "classification", "target": "class",
              "positive_class": "bad", "success_metric": "roc_auc", "threshold": 0.7}  # fmt: skip
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
-    profile = python_blocks("data_engineer")[0].replace("input/NOME.csv", f"input/{CSV_NAME}")
+    profile = _profile_reference(run)
     execute(run, "profilo.py", profile)
     execute(run, "prepara.py", prepare_script(kind, column))
     clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
@@ -445,3 +417,22 @@ def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
     execute(run, "prepara.py", prepare_script())
     wrong = [r for r in run_checks(run, "prepare") if not r.ok]
     assert any(r.name == "split come dichiarato" and r.severity == "blocker" for r in wrong)
+
+
+def test_the_profile_script_is_compiled_from_the_brief_with_nothing_left_to_adapt(tmp_path):
+    """R4.3: in R5.7 Gemma adattò lo schema con `sep=';'`; compilato, non c'è da adattare."""
+    from harness.orchestrator import _prepare_task
+
+    source = tmp_path / "dati_semicolon.csv"
+    source.write_text("x,y\n1,a\n2,b\n")
+    run = Run.create(source, base=tmp_path / "runs", run_id="p")
+    assert _profile_reference(run) is None  # senza brief non si compila nulla
+    brief = {"question": "q", "task_type": "classification", "target": "y",
+             "positive_class": "a", "success_metric": "roc_auc", "threshold": 0.7}  # fmt: skip
+    (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
+    code = _profile_reference(run)
+    assert 'pd.read_csv("input/dati_semicolon.csv")' in code
+    assert "target, positive, task = 'y', 'a', 'classification'" in code
+    assert "NOME" not in code and "sep=" not in code and PROFILE_PARAMS not in code
+    task = _prepare_task("g", {"profile_script": code, "prepare": ("random", "x = 1\n")})
+    assert task.index("scripts/profilo.py per questo run") < task.index("scripts/prepara.py")

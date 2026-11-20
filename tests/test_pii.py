@@ -248,3 +248,144 @@ def test_report_lists_findings_without_values(tmp_path):
     assert "codice_fiscale: codice fiscale, riconosciuta dai valori; sostituita" in page
     assert not [s for s in secrets if s in page]
     assert "Nessun dato personale riconosciuto" not in page
+
+
+def test_person_names_are_found_in_a_column_with_any_name():
+    rng = random.Random(13)
+    doctors = [f"{rng.choice(fake.FIRST)} {rng.choice(fake.LAST)}" for _ in range(N)]
+    doctors[:20] = [f"Dott. {d}" for d in doctors[:20]]
+    cities = ["Roma", "Milano", "Marino", "Bruno", "Rosa"] * (N // 5)
+    got = found(
+        pd.DataFrame(
+            {
+                "medico_curante": doctors,
+                "luogo": cities,
+                "colore": [rng.choice(["Rosa", "Verde"]) for _ in range(N)],
+            }
+        )
+    )
+    assert got["medico_curante"] == ("nome", "valori", "tolta")
+    assert "luogo" not in got and "colore" not in got  # una parola sola non basta
+
+
+def test_full_name_rule():
+    from harness.pii import _full_name
+
+    assert (
+        _full_name("Mario De Luca") and _full_name("D'Angelo Giulia") and _full_name("rossi mario")
+    )
+    assert (
+        not _full_name("Mario") and not _full_name("Mario Kart") and not _full_name("Rossi Bianchi")
+    )
+
+
+def quasi_table(n=400, seed=17, cap=True):
+    rng = random.Random(seed)
+    data = {
+        "eta": [str(rng.randint(30, 60)) for _ in range(n)],
+        "sesso": [rng.choice("MF") for _ in range(n)],
+        "x": [f"{rng.gauss(0, 1):.4f}" for _ in range(n)],
+    }
+    if cap:
+        data["cap"] = [rng.choice(["20121", "20122", "20123", "00184", "00185"]) for _ in range(n)]
+    df = pd.DataFrame(data)
+    if cap:
+        df.loc[0, ["eta", "sesso", "cap"]] = ["93", "F", "20125"]  # la persona unica
+    return df
+
+
+def test_rare_combinations_are_generalized_until_k_rows():
+    from harness.pii import K_ANON, _rare_rows, generalize
+
+    raw = quasi_table()
+    findings = detect(raw, DataSpec())
+    out, done, rare = generalize(raw, findings)
+    assert _rare_rows(raw, ["eta", "sesso", "cap"]) > 0
+    assert 0 < rare < 20 and _rare_rows(out, ["eta", "sesso", "cap"]) == 0
+    assert dict(done)["cap"].startswith("CAP ridotto") and "fasce" in dict(done)["eta"]
+    kept = out[out["cap"] != ""]
+    assert kept["eta"].astype(int).mod(5).eq(0).all()  # resta un numero: il limite della fascia
+    assert (kept.groupby(["eta", "sesso", "cap"]).size() >= K_ANON).all()
+    assert out.loc[0, "eta"] == "" and out.loc[0, "cap"] == ""  # la persona unica: soppressa
+    assert out["x"].equals(raw["x"])  # il resto non si tocca
+
+
+def test_without_a_postal_code_nothing_is_generalized():
+    from harness.pii import generalize
+
+    raw = quasi_table(cap=False)  # come Adult: età e sesso senza un dato geografico
+    out, done, rare = generalize(raw, detect(raw, DataSpec()))
+    assert out is raw and done == [] and rare == 0
+
+
+def test_generalization_reaches_ingest_and_report(tmp_path):
+    from harness.report import render_report
+    from tests.test_report import full
+
+    path = tmp_path / "pazienti.csv"
+    quasi_table().assign(y=lambda d: [str(i % 2) for i in range(len(d))]).to_csv(path, index=False)
+    run = Run.create(path, base=tmp_path / "runs", run_id="r")
+    report = ingest_run(run)
+    labels = {a.column: a.label for a in report.actions if a.label == "generalizzata"}
+    assert labels == {"cap": "generalizzata", "eta": "generalizzata"}
+    full(run)
+    page = render_report(run).read_text()
+    assert "CAP ridotto alle prime" in page and "k-anonimato" in page and "20125" not in page
+
+
+def test_with_a_remote_model_nothing_reaches_it_before_confirmation(tmp_path, monkeypatch, capsys):
+    import json as jsonlib
+
+    from cli import main
+    from tests.replay import ReplayClient
+
+    path, secrets = planted(tmp_path)
+    monkeypatch.setenv("KDD_BASE_URL", "https://api.openai.com/v1")
+    client = ReplayClient([])
+    args = ["run", "--data", str(path), "--goal", "Prevedi y", "--runs-dir", str(tmp_path / "r"),
+            "--run-id", "remoto"]  # fmt: skip
+    assert main(args, client=client) == 3 and client.calls == []
+    out = capsys.readouterr().out
+    assert "resume --run" in out and "--confirm-pii" in out and "email: email" in out
+    assert not [s for s in secrets if s in out]
+    state = jsonlib.loads((tmp_path / "r" / "remoto" / "state.json").read_text())
+    assert state["status"] == "awaiting_confirmation" and state["stages"] == {}
+
+
+def test_confirmation_lets_the_run_go_on(tmp_path, monkeypatch):
+    from cli import main
+    from harness.orchestrator import PipelineResult
+    from tests.replay import ReplayClient
+    from tests.test_cli import CSV40
+
+    seen = []
+
+    def fake(run, goal, client, specs, registry, prices=None, **kw):
+        seen.append(kw["pause_after_ingest"])
+        return PipelineResult("approved", None, {}, 0, [])
+
+    monkeypatch.setattr("cli.run_pipeline", fake)
+    monkeypatch.setattr("cli.summarize_result", lambda run, result: "")
+    base = ["run", "--data", str(CSV40), "--goal", "g", "--runs-dir", str(tmp_path / "r")]
+    monkeypatch.setenv("KDD_BASE_URL", "https://api.openai.com/v1")
+    main(base, client=ReplayClient([]))
+    main([*base, "--confirm-pii"], client=ReplayClient([]))
+    monkeypatch.setenv("KDD_BASE_URL", "http://127.0.0.1:8888/v1")
+    main(base, client=ReplayClient([]))
+    assert seen == [True, False, False]  # in pausa solo con un modello remoto e senza conferma
+
+
+def test_the_benchmark_judge_finds_leaks_and_missed_columns(tmp_path):
+    from benchmarks.run_real import pii_problem
+
+    path, secrets = planted(tmp_path)
+    run = Run.create(path, base=tmp_path / "runs", run_id="r")
+    ingest_run(run)
+    masked = ["codice_fiscale", "email", "iban", "nome", "telefono"]
+    exp = {"pii_masked": masked, "_secrets": sorted(secrets)}
+    assert pii_problem(run, exp) is None
+    assert "attese" in pii_problem(run, {**exp, "pii_masked": [*masked, "x"]})
+    phone = next(s for s in secrets if s.startswith("+39"))
+    (run.artifacts_dir / "nota.txt").write_text("numero " + phone.replace(" ", "").lstrip("+"))
+    assert pii_problem(run, exp) == "1 valori personali piantati nei file del run"  # solo cifre
+    assert pii_problem(run, {}) is None  # dataset senza attese sui dati personali

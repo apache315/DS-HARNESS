@@ -20,6 +20,7 @@ import pandas as pd
 from stdnum import iban, luhn
 from stdnum.it import codicefiscale, iva
 
+from harness.pii_names import FIRST_NAMES, LAST_NAMES
 from harness.schemas import DataSpec, PiiFinding
 
 SAMPLE = 1000  # valori distinti esaminati per colonna, pesati con la loro frequenza
@@ -79,6 +80,19 @@ def _telefono(v: str) -> bool:
     return bool(PHONE.fullmatch(v)) and 6 <= sum(c.isdigit() for c in v) <= 13
 
 
+def _full_name(v: str) -> bool:
+    """Un nome e un cognome dell'elenco in parole diverse (`De Luca` conta come una parola)."""
+    words = [re.sub(r"[^a-z]", "", w) for w in normalize_name(v).split("_")]
+    words = [w for w in words if w]
+    if not 2 <= len(words) <= 5:
+        return False
+    pairs = [a + b for a, b in zip(words, words[1:], strict=False)]
+    firsts = {i for i, w in enumerate(words) if w in FIRST_NAMES}
+    lasts = {i for i, w in enumerate(words) if w in LAST_NAMES}
+    lasts |= {i + 1 for i, w in enumerate(pairs) if w in LAST_NAMES}
+    return any(f != last for f in firsts for last in lasts)
+
+
 VALIDATORS: dict[str, Callable[[str], bool]] = {
     # Prima quelli con la cifra di controllo: un valore casuale li passa di rado.
     "codice_fiscale": _codice_fiscale,
@@ -90,6 +104,7 @@ VALIDATORS: dict[str, Callable[[str], bool]] = {
     "nome": lambda v: bool(PERSON.fullmatch(v)),
     "indirizzo": lambda v: bool(STREET.search(v)) and any(c.isdigit() for c in v),
     "targa": lambda v: bool(PLATE.fullmatch(v.upper())),
+    "nome_cognome": _full_name,  # dai soli valori, con l'elenco di `pii_names`
 }
 BY_VALUES = ("codice_fiscale", "iban", "partita_iva", "carta", "email")
 # Anche sotto la soglia un solo valore valido è un indizio: non per P.IVA e carte (un numero a caso
@@ -183,6 +198,8 @@ def _finding(column: str, spec: DataSpec, counts: pd.Series) -> PiiFinding | Non
         if kind not in BY_VALUES and (share := _share(counts, kind)) >= MIN_SHARE:
             return PiiFinding(column=column, kind=kind, evidence="nome e valori", share=share,
                               action=mask)  # fmt: skip
+    if (share := _share(counts, "nome_cognome")) >= MIN_SHARE:
+        return PiiFinding(column=column, kind="nome", evidence="valori", share=share, action=mask)
     if named:
         return PiiFinding(column=column, kind=named[0], evidence="nome", share=0.0,
                           action="dichiarata")  # fmt: skip
@@ -220,3 +237,62 @@ def apply(
                 lambda v: v if v.strip() in absent else pseudonym(v, key)
             )
     return out
+
+
+K_ANON = 5  # ogni combinazione di quasi-identificatori in almeno k righe (k-anonimato)
+COARSER = {"cap": (3, 2), "eta": (5, 10)}  # per livello: cifre del CAP, ampiezza delle fasce d'età
+
+
+def _rare_mask(raw: pd.DataFrame, columns: list[str]) -> pd.Series:
+    """Righe la cui combinazione compare meno di k volte; le righe già soppresse non contano."""
+    sizes = raw.groupby(columns, dropna=False)[columns[0]].transform("size")
+    suppressed = raw[columns].apply(lambda c: c.str.strip() == "").all(axis=1)
+    return (sizes < K_ANON) & ~suppressed
+
+
+def _rare_rows(raw: pd.DataFrame, columns: list[str]) -> int:
+    return int(_rare_mask(raw, columns).sum())
+
+
+def _coarsen(values: pd.Series, kind: str, level: int) -> pd.Series:
+    step = COARSER[kind][level]
+    stripped = values.str.strip()
+    if kind == "cap":
+        five = stripped.str.fullmatch(r"\d{5}")
+        return values.where(~five, stripped.str[:step])
+    years = pd.to_numeric(stripped, errors="coerce")
+    whole = years.notna() & (years % 1 == 0) & years.between(0, 120)
+    banded = (years // step * step).astype("Int64").astype(str)
+    return values.where(~whole, banded)
+
+
+def generalize(
+    raw: pd.DataFrame, findings: list[PiiFinding]
+) -> tuple[pd.DataFrame, list[tuple[str, str]], int]:
+    """Combinazioni rare di quasi-identificatori: CAP e fasce d'età più larghe finché bastano.
+
+    Solo con un CAP e almeno un altro quasi-identificatore: senza un dato geografico età e sesso
+    identificano di rado (Sweeney 2000). Le righe ancora rare dopo due livelli perdono i
+    quasi-identificatori (soppressione locale, come sdcMicro). Restituisce la tabella, le
+    generalizzazioni fatte (colonna, descrizione) e le righe soppresse.
+    """
+    quasi = {f.kind: f.column for f in findings if f.kind in QUASI and f.column in raw.columns}
+    if "cap" not in quasi or len(quasi) < 2:
+        return raw, [], 0
+    columns = list(quasi.values())
+    done: dict[str, str] = {}
+    for level in (0, 1):
+        if not _rare_rows(raw, columns):
+            break
+        raw = raw.copy()
+        for kind in ("cap", "eta"):
+            if kind in quasi:
+                raw[quasi[kind]] = _coarsen(raw[quasi[kind]], kind, level)
+                step = COARSER[kind][level]
+                done[quasi[kind]] = (f"CAP ridotto alle prime {step} cifre" if kind == "cap"
+                                     else f"età in fasce di {step} anni")  # fmt: skip
+    rare = _rare_mask(raw, columns)
+    if rare.any():
+        raw = raw.copy()
+        raw.loc[rare, columns] = ""
+    return raw, list(done.items()), int(rare.sum())

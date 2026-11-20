@@ -343,3 +343,27 @@ def test_join_page_explains_what_is_wrong(page, tmp_path):
     status, _, text = post_files(server, join_page, {"entities_key": "nessuna", "child1_key": "id"},
                                  {})  # fmt: skip
     assert status == 400 and "colonna sconosciuta" in text
+
+
+def test_with_a_remote_model_the_page_asks_to_confirm_before_going_on(page, tmp_path, monkeypatch):
+    from tests.test_pii import planted
+
+    path, secrets = planted(tmp_path)
+    monkeypatch.setenv("KDD_BASE_URL", "https://api.openai.com/v1")
+    launcher = Launcher(lambda: ReplayClient([]))  # in pausa dopo l'ingresso: nessuna chiamata
+    app, server = page(launcher)
+    status, headers, _ = post_form(server, {"goal": "Prevedi y", "csv_path": str(path)})
+    run_id = re.search(r"/run/(ui-[\w-]+)", headers["Location"]).group(1)
+    wait_done(app)
+    status, _, text = request(server, "GET", headers["Location"])
+    assert ">In attesa di conferma<" in text and "Conferma e continua" in text
+    assert "<h2>Dati personali</h2>" in text and not [s for s in secrets if s in text]
+    launcher.client_factory = None
+    status, headers, _ = request(server, "POST", f"/run/{run_id}/confirm?t={TOKEN}", b"")
+    assert status == 303 and launcher.calls[-1] == [
+        "resume", f"--run={app.runs / run_id}", "--confirm-pii"]  # fmt: skip
+    launcher.hold.set()
+    status, _, _ = request(server, "POST", f"/run/{run_id}/confirm?t=sbagliato", b"")
+    assert status in (403, 404)  # senza token niente
+    status, _, _ = request(server, "POST", "/run/ui-inesistente/confirm?t=" + TOKEN, b"")
+    assert status == 404

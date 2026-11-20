@@ -15,6 +15,7 @@ STATUS = {  # stato del run -> (parola, tono)
     "approved": ("Approvato", "ok"), "not_converged": ("Non convergente", "stop"),
     "rejected": ("Fermato", "stop"), "failed": ("Interrotto", "stop"),
     "not_started": ("Non partito", "idle"),
+    "awaiting_confirmation": ("In attesa di conferma", "idle"),
 }  # fmt: skip
 STAGE_LABEL = {"ingest": "Ingresso", "plan": "Piano", "prepare": "Preparazione",
                "model": "Modello", "evaluate": "Revisione", "report": "Report"}  # fmt: skip
@@ -521,6 +522,15 @@ def progress(*, run_id: str, token: str, goal: str, state: dict, running: bool,
         if request:
             again = form(token, request.get("goal", ""), request.get("spec"), run_id)
             parts += ["<h2>Rilancia con le dichiarazioni</h2>", again]
+    elif raw == "awaiting_confirmation":
+        parts += [
+            "<h2>Prima di inviare i dati al modello remoto</h2>",
+            "<p>Il modello configurato non è su questo computer. Controlla qui sotto cosa è stato "
+            "tolto o generalizzato e cosa resta: niente è ancora uscito. Se manca qualcosa, "
+            "rilancia dichiarando le colonne in “Altri dati personali da togliere”.</p>",
+            f"<form method='post' action='/run/{_e(run_id)}/confirm?t={_e(token)}'>"
+            "<button type='submit'>Conferma e continua</button></form>",
+        ]
     elif raw == "failed":
         resume = f"uv run python cli.py resume --run {run_dir}"
         parts.append("<p>Interrotta prima della fine. Per riprendere dall’ultima fase valida: "

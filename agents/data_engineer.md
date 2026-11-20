@@ -24,71 +24,10 @@ e scrivi un rapporto di qualità strutturato.
 ## Come lavorare
 
 1. `list_files` e prime righe del CSV.
-2. Scrivi `scripts/profilo.py` partendo da questo schema (adatta nome del file, colonna target, classe
-   di interesse e tipo di problema a ciò che dice il task: `task` è `classification` o `regression`,
-   `positive` è `None` con più di due classi o con la regressione) ed eseguilo. Lo script scrive `artifacts/quality_report.json`:
-   tu non lo scrivi a mano.
-
-```python
-import json
-import numpy as np
-import pandas as pd
-from scipy.stats import chi2_contingency, spearmanr
-from sklearn.metrics import roc_auc_score
-
-
-def cramer(x, y):   # V di Cramér corretta (Bergsma): senza, cresce con il numero di categorie
-    t = pd.crosstab(x, y)
-    n, (r, k) = t.to_numpy().sum(), t.shape
-    phi2 = max(0.0, chi2_contingency(t, correction=False).statistic / n - (k - 1) * (r - 1) / (n - 1))
-    d = min(k - (k - 1) ** 2 / (n - 1), r - (r - 1) ** 2 / (n - 1)) - 1
-    return (phi2 / d) ** 0.5 if d > 0 else 0.0
-
-
-df = pd.read_csv("input/NOME.csv")
-target, positive, task = "class", "bad", "classification"   # dal task; positive = None se più classi
-rows_in = len(df)
-df = df[df[target].notna()]   # le righe senza target non entrano in nessuna misura
-limits = {"single_feature_auc": 0.9, "cramers_v": 0.6, "abs_spearman": 0.9, "correlation_ratio": 0.9}
-y = df[target] if task == "regression" else df[target].astype(str)
-classes = [str(positive)] if positive is not None else sorted(y.unique())
-checks = []
-for col in df.columns.drop(target):
-    x = df[col]
-    if x.nunique() < 2:   # colonna costante: nessuna informazione
-        continue
-    if pd.api.types.is_numeric_dtype(x):
-        x = x.fillna(x.median())
-        if task == "regression":
-            method, v = "abs_spearman", abs(spearmanr(x, y).statistic)
-        else:
-            method, v = "single_feature_auc", max(max(a, 1 - a) for a in (roc_auc_score(y == k, x) for k in classes))
-    elif x.nunique() <= len(x) / 2:
-        if task == "regression":
-            g = y.groupby(x.astype(str))
-            method, v = "correlation_ratio", ((g.count() * (g.mean() - y.mean()) ** 2).sum() / ((y - y.mean()) ** 2).sum()) ** 0.5
-        else:
-            method, v = "cramers_v", cramer(x, y)
-    else:
-        continue
-    checks.append({"column": col, "method": method, "value": round(float(v), 4)})
-force = [2 * c["value"] - 1 if c["method"] == "single_feature_auc" else c["value"] for c in checks]
-middle = float(np.median(force))
-strong = [c["value"] >= limits[c["method"]] and f >= middle + 0.25 for c, f in zip(checks, force)]
-few = sum(strong) <= 2   # il leakage è raro: tante colonne forti sono un problema facile, non un trucco
-for c, f, s in zip(checks, force, strong):
-    c["suspect"] = bool((s and few) or f >= 0.98)
-report = {"schema_version": 1, "rows_in": rows_in, "rows_out": rows_in,
-          "missing_by_column": {c: int(n) for c, n in df.isna().sum().items() if n},
-          "duplicates_found": int(df.duplicated().sum()), "duplicates_removed": 0,
-          "transformations": [], "leakage_checks": checks}
-json.dump(report, open("artifacts/quality_report.json", "w"), indent=1)
-summary = {k: report[k] for k in ("rows_in", "duplicates_found", "missing_by_column")}
-summary["columns_checked"] = len(checks)    # il rapporto completo è nel file, non nell'output
-summary["suspect"] = [c["column"] for c in checks if c["suspect"]]
-print(json.dumps(summary))
-```
-
+2. Il task contiene `scripts/profilo.py` già compilato (file, colonna target, classe di interesse, tipo
+   di problema): scrivilo così com'è con `write_file` ed eseguilo. Non cambiarlo: il CSV in `input/` è già
+   in formato canonico (virgola, punto decimale). Lo script scrive `artifacts/quality_report.json`: tu non lo
+   scrivi a mano.
 3. Se lo script fallisce, leggi l'errore e correggilo. Non nascondere gli errori con `except`.
 
 ## Se il task chiede anche `clean.parquet` (pipeline completa)

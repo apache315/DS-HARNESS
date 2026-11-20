@@ -266,6 +266,11 @@ def privacy(ingest: IngestReport | None) -> str:
     """Le colonne personali: tipo, prova e azione, mai un valore."""
     if ingest is None:
         return ""
+    return f"<h2>Dati personali</h2><ul>{_items(privacy_lines(ingest))}</ul>"
+
+
+def privacy_lines(ingest: IngestReport) -> list[str]:
+    """Le righe della sezione "Dati personali", in testo: anche per la CLI prima del cloud."""
     quasi = [f.column for f in ingest.pii if f.kind in QUASI]
     lines = []
     for f in ingest.pii:
@@ -281,10 +286,13 @@ def privacy(ingest: IngestReport | None) -> str:
     elif any(f.action == "pseudonimo" for f in ingest.pii):
         lines.append("Lo pseudonimo è pseudonimizzazione, non anonimizzazione: per il GDPR i dati "
                      "restano personali.")  # fmt: skip
+    lines += [f"{a.column}: {a.description}" for a in ingest.actions if a.label == "generalizzata"]
+    lines += [a.description[0].upper() + a.description[1:] + "." for a in ingest.actions
+              if a.label == "quasi-identificatori soppressi"]  # fmt: skip
     if quasi:
         lines.append(f"Quasi-identificatori: {', '.join(quasi)}. Da soli non identificano una "
                      "persona, insieme ad altre colonne sì: restano nella tabella.")  # fmt: skip
-    return f"<h2>Dati personali</h2><ul>{_items(lines)}</ul>"
+    return lines
 
 
 def render_report(run: Run) -> Path:
