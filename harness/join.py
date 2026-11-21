@@ -2,8 +2,10 @@
 
 L'utente dichiara in un file YAML quale tabella ha una riga per entità (con il target) e quale
 colonna di ogni tabella figlia punta alla sua chiave; il codice verifica l'unione e DuckDB aggrega
-con un elenco fisso. Nessuna chiave trovata dal codice, nessun modello, un solo livello: le catene
-(pagamenti -> ordini -> clienti) si fanno in due passaggi. Soglie: `docs/decisions.md`.
+con un elenco fisso. Una tabella figlia con al più una riga per entità porta le sue colonne così
+come sono (unione 1 a 1, KDD-45). Nessuna chiave trovata dal codice, nessun modello, un solo
+livello: le catene (pagamenti -> ordini -> clienti) si fanno in due passaggi. Soglie:
+`docs/decisions.md`.
 """
 
 import json
@@ -58,6 +60,7 @@ class ChildReport(BaseModel):
     used: int  # righe entrate negli aggregati
     columns: list[str]
     time_filtered: bool
+    one_to_one: bool = False  # al più una riga per entità: colonne portate così come sono
 
 
 class JoinReport(BaseModel):
@@ -166,21 +169,29 @@ def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
             condition += f" AND {_time(con, view, child.time, cols[child.time], child.file)} < "
             condition += ref_time
         else:
-            notes.append(f"{Path(child.file).name}: aggregati senza filtro nel tempo; con "
+            notes.append(f"{Path(child.file).name}: righe usate senza filtro nel tempo; con "
                          "righe successive al momento della previsione il risultato è "
                          "ottimistico")  # fmt: skip
         prefix = re.sub(r"\W+", "_", Path(child.file).stem).strip("_") or view
+        present, distinct = con.execute(
+            f"SELECT count({ckey}), count(DISTINCT {ckey}) FROM {view}").fetchall()[0]  # fmt: skip
+        single = present == distinct  # KDD-45: aggregare un solo valore lo copia quattro volte
         aggs = [(f"{prefix}_n", f"count({ckey})")]
         for col, typ in cols.items():
             if col in (child.key, child.time):
                 continue
             ref = f"{view}.{_q(col)}"
-            if _kind(typ) == "number":
+            if single:
+                aggs.append((f"{prefix}_{col}", f"any_value({ref})"))
+            elif _kind(typ) == "number":
                 aggs += [
                     (f"{prefix}_{col}_{f}", f"{f}({ref})") for f in ("sum", "avg", "min", "max")
                 ]
             elif _kind(typ) == "text":
                 aggs.append((f"{prefix}_{col}_distinct", f"count(DISTINCT {ref})"))
+        if single:
+            notes.append(f"{Path(child.file).name}: al più una riga per entità (unione 1 a 1), "
+                         "colonne portate così come sono")  # fmt: skip
         clash = [name for name, _ in aggs if name in taken]
         if clash:
             raise JoinError(f"colonne già presenti: {', '.join(clash)}; rinomina il file "
@@ -196,7 +207,8 @@ def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
         reports.append(ChildReport(file=Path(child.file).name, rows=total, orphans=orphans,
                                    used=int(used),
                                    columns=[n for n, _ in aggs],
-                                   time_filtered=bool(child.time)))  # fmt: skip
+                                   time_filtered=bool(child.time),
+                                   one_to_one=single))  # fmt: skip
 
     table = con.execute(f"SELECT e.*, {', '.join(selects)} FROM e {' '.join(joins)} "
                         f"ORDER BY e.{key}").df()  # fmt: skip

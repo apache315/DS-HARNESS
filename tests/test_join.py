@@ -115,3 +115,60 @@ def test_rows_repeated_for_the_same_entity_are_recognised(tables):
     flat = orders.merge(customers, on="id_cliente")
     assert repeated_entities(flat, "abbandona") == ["id_cliente"]
     assert repeated_entities(customers, "abbandona") == []  # una riga per cliente: nulla
+
+
+def one_to_one(tmp_path, customers, time=False):
+    """Una tabella figlia con al più una riga per cliente (come `train_identity` di IEEE)."""
+    rng = np.random.default_rng(11)
+    ids = customers["id_cliente"].sample(frac=0.6, random_state=1).to_numpy()
+    profile = pd.DataFrame({
+        "id_cliente": ids,
+        "punteggio": rng.normal(size=len(ids)).round(3),
+        "dispositivo": rng.choice(["iOS", "Android", "Windows"], len(ids)),
+    })  # fmt: skip
+    spec = "entities: clienti.csv\nkey: id_cliente\nchildren:\n  - file: profilo.csv\n"
+    spec += "    key: id_cliente\n"
+    if time:
+        dates = pd.to_datetime(customers.set_index("id_cliente").loc[ids, "data_rif"].to_numpy())
+        later = rng.random(len(ids)) < 0.2  # un quinto dei profili scritto dopo la previsione
+        profile["data_profilo"] = (dates + pd.to_timedelta(np.where(later, 5, -5), unit="D")
+                                   ).strftime("%Y-%m-%d")  # fmt: skip
+        spec = spec.replace(
+            "key: id_cliente\nchildren", "key: id_cliente\ntime: data_rif\nchildren"
+        )
+        spec += "    time: data_profilo\n"
+    customers.to_csv(tmp_path / "clienti.csv", index=False)
+    profile.to_csv(tmp_path / "profilo.csv", index=False)
+    (tmp_path / "unione.yaml").write_text(spec, encoding="utf-8")
+    return load_join_spec(tmp_path / "unione.yaml"), profile
+
+
+def test_a_child_with_one_row_per_entity_keeps_its_columns_as_they_are(tmp_path, tables):
+    """KDD-45: niente somma, media, minimo e massimo di un solo valore; il testo resta."""
+    customers, _ = tables
+    spec, profile = one_to_one(tmp_path, customers)
+    report = run_join(spec, tmp_path, tmp_path / "out.csv")
+    got = pd.read_csv(tmp_path / "out.csv")
+    child = report.children[0]
+    assert child.one_to_one and child.columns == [
+        "profilo_n", "profilo_punteggio", "profilo_dispositivo"]  # fmt: skip
+    assert not [c for c in got.columns if c.endswith(("_sum", "_avg", "_min", "_max"))]
+    expected = customers.merge(profile, on="id_cliente", how="left").sort_values("id_cliente")
+    assert len(got) == len(customers)
+    pd.testing.assert_series_equal(got["profilo_dispositivo"], expected["dispositivo"].reset_index(
+        drop=True), check_names=False)  # fmt: skip
+    np.testing.assert_allclose(got["profilo_punteggio"], expected["punteggio"])
+    assert (got["profilo_n"] == got["id_cliente"].isin(profile["id_cliente"])).all()
+    assert any("1 a 1" in n for n in report.notes)
+
+
+def test_one_to_one_with_time_drops_rows_written_after_the_prediction(tmp_path, tables):
+    customers, _ = tables
+    spec, profile = one_to_one(tmp_path, customers, time=True)
+    report = run_join(spec, tmp_path, tmp_path / "out.csv")
+    got = pd.read_csv(tmp_path / "out.csv").set_index("id_cliente")
+    ref = customers.set_index("id_cliente").loc[profile["id_cliente"], "data_rif"].to_numpy()
+    late = profile[pd.to_datetime(profile["data_profilo"]) >= pd.to_datetime(ref)]
+    assert report.children[0].one_to_one and len(late) > 0
+    assert got.loc[late["id_cliente"], "profilo_n"].eq(0).all()
+    assert got.loc[late["id_cliente"], "profilo_dispositivo"].isna().all()

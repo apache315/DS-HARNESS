@@ -152,7 +152,9 @@ uv run python cli.py join --spec cartella/unione.yaml --out cartella/tabella.csv
 Il programma controlla che `id_cliente` sia unico in `clienti.csv`, che le chiavi abbiano lo stesso tipo,
 che quasi tutti gli ordini trovino il loro cliente e che alla fine resti una riga per cliente; se qualcosa
 non torna si ferma e dice cosa. Poi riassume gli ordini di ogni cliente: quanti, somma, media, minimo e
-massimo di ogni colonna numerica, quanti valori diversi di ogni colonna di testo. Scrive `tabella.csv`, su cui
+massimo di ogni colonna numerica, quanti valori diversi di ogni colonna di testo. Se invece una tabella ha al più
+una riga per cliente (per esempio un profilo o un'anagrafica), le sue colonne arrivano così come sono, testo
+compreso, con `<file>_n` = 0 o 1 per dire chi ha una riga (unione 1 a 1). Scrive `tabella.csv`, su cui
 lanci l'analisi di sempre (`run` o la pagina), e `tabella.join.json`, il rapporto che il report cita.
 
 **Perché il tempo conta.** Un ordine fatto *dopo* il momento della previsione (per esempio una disdetta) contiene
