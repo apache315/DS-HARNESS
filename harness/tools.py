@@ -15,7 +15,7 @@ from pathlib import Path
 import duckdb
 from pydantic import BaseModel, Field, ValidationError
 
-from harness.ingest import csv_view_sql
+from harness.ingest import csv_view_sql, load_ingest
 from harness.models import INVALID_ARGS_KEY, ToolResult, ToolSpec
 from harness.profile import load_profile
 from harness.run import MAX_RUN_BYTES, Run
@@ -43,10 +43,15 @@ CELLS_PER_EXTRA_SECOND = 50_000  # R5.6: 20.000 × 500 colonne, foresta in CV in
 def script_seconds(run: Run, requested: int) -> int:
     """Il tempo di uno script lo decide il codice in base ai dati, non solo l'agente."""
     profile = load_profile(run)
-    if profile is None:
+    if profile is not None:
+        rows, columns = profile.rows, profile.columns
+    elif (ingest := load_ingest(run)) is not None and ingest.rows:
+        # Profilo fallito (in R5.6 per memoria): non si scende ai 60 s chiesti su 120.000 righe.
+        rows, columns = ingest.rows, 1
+    else:
         return requested
-    by_rows = profile.rows // ROWS_PER_EXTRA_SECOND
-    by_cells = profile.rows * profile.columns // CELLS_PER_EXTRA_SECOND  # le tabelle larghe
+    by_rows = rows // ROWS_PER_EXTRA_SECOND
+    by_cells = rows * columns // CELLS_PER_EXTRA_SECOND  # le tabelle larghe
     return min(MAX_SCRIPT_S, max(requested, 60 + max(by_rows, by_cells)))
 
 

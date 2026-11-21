@@ -209,7 +209,13 @@ def test_script_time_grows_with_the_data_and_has_a_ceiling(tmp_path):
     from harness.tools import MAX_SCRIPT_S, script_seconds
 
     run = Run.create(Path(__file__).parent / "fixtures" / "sample.csv", base=tmp_path, run_id="r")
-    assert script_seconds(run, 5) == 5  # senza profilo decide l'agente
+    assert script_seconds(run, 5) == 5  # senza profilo né ingresso decide l'agente
+    from harness.ingest import INGEST_FILE
+    from harness.schemas import IngestReport
+
+    report = IngestReport(source_file="x.csv", source_sha256="0" * 64, rows=120_000)
+    (run.root / INGEST_FILE).write_text(report.model_dump_json())
+    assert script_seconds(run, 60) == 60 + 120_000 // 500  # profilo fallito: le righe dell'ingresso
     for rows, expected in [(1_000, 62), (50_000, 160), (100_000, 260), (10_000_000, MAX_SCRIPT_S)]:
         profile = DataProfile(file="x.csv", rows=rows, columns=3, duplicates=0, column_profiles=[])
         write_profile(run, profile)

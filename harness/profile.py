@@ -64,15 +64,32 @@ def _kind(typ: str, rows: int, present: int, distinct: int) -> str:
     return "categorical"
 
 
+def _duplicates(csv: Path) -> int:
+    """Righe identiche a una precedente, a blocchi: `SELECT DISTINCT *` su 500 colonne esauriva la
+    memoria. Un hash di 64 bit per riga (collisioni trascurabili)."""
+    seen: set[int] = set()
+    total = 0
+    for chunk in pd.read_csv(csv, dtype=str, keep_default_na=False, na_filter=False,
+                             chunksize=50_000):  # fmt: skip
+        hashes = pd.util.hash_pandas_object(chunk, index=False)
+        total += len(hashes)
+        seen.update(hashes.tolist())
+    return total - len(seen)
+
+
 def build_profile(csv: Path) -> DataProfile:
     """Righe, duplicati e, per colonna, tipo, mancanti, distinti e quartili delle numeriche."""
     con = duckdb.connect(":memory:")
     try:
         con.execute("SET memory_limit='2GB'")
+        # Un buffer per thread: con 500 colonne e tutti i core la lettura del CSV esauriva i 2 GB
+        # (R5.6, tabella IEEE dell'utente, 120.000 × 433); con 2 thread il profilo resta in 8 s.
+        con.execute("SET threads=2")
+        con.execute("SET preserve_insertion_order=false")
         con.execute(f"CREATE VIEW t AS SELECT * FROM {csv_view_sql(csv)}")
         described = [(r[0], r[1]) for r in con.execute("DESCRIBE t").fetchall()]
         rows = con.execute("SELECT count(*) FROM t").fetchone()[0]
-        distinct_rows = con.execute("SELECT count(*) FROM (SELECT DISTINCT * FROM t)").fetchone()[0]
+        duplicates = _duplicates(csv)
         columns = []
         for start in range(0, len(described), COLUMNS_PER_QUERY):
             block = described[start : start + COLUMNS_PER_QUERY]
@@ -106,9 +123,9 @@ def build_profile(csv: Path) -> DataProfile:
         file=csv.name,
         rows=rows,
         columns=len(columns),
-        duplicates=rows - distinct_rows,
+        duplicates=duplicates,
         column_profiles=columns,
-        warnings=_warnings(rows - distinct_rows, columns),
+        warnings=_warnings(duplicates, columns),
     )
 
 
