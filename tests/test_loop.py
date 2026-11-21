@@ -407,3 +407,25 @@ def test_no_stop_when_a_tool_of_the_same_step_failed(run):
     client = ReplayClient([reply(calls=(WRITE_REPORT, broken)), reply("ho finito")])
     result = go(run, client)
     assert result.status == "completed" and result.steps == 2  # chiude l'agente, non il loop
+
+
+def test_a_large_tool_result_is_compacted_before_it_overflows_the_window(run):
+    """R5.6, run IEEE: la richiesta era al 72% e un risultato di 4.344 caratteri la portò oltre."""
+    (run.artifacts_dir / "big.json").write_text("\n".join(f'"V{i}": 68565,' for i in range(400)))
+    reads = [tool_call("read_file", f"r{i}", path="artifacts/big.json", offset=100 * i)
+             for i in range(3)]  # fmt: skip
+    replies = [
+        reply(calls=(reads[0],), in_tokens=2500),
+        reply(calls=(reads[1],), in_tokens=4000),
+        reply(calls=(reads[2],), in_tokens=5800),  # sotto il 75% di 8.192: prima non si compattava
+        reply(calls=(WRITE_REPORT,), in_tokens=6000),
+        reply("fatto", in_tokens=6000),
+    ]
+    client = ReplayClient(replies)
+    go(run, client, max_context=8192)
+    events = [e for e in read_events(run.root / "events.jsonl") if e["kind"] == "context_compacted"]
+    assert events and events[0]["step"] == 4 and events[0]["input_tokens"] == 5800
+    assert events[0]["estimated_tokens"] < 0.9 * 8192
+    first = next(m for m in client.calls[3].messages if m.tool_results and
+                 m.tool_results[0].call_id == "r0")  # fmt: skip
+    assert first.tool_results[0].content.startswith("[abbreviato]")

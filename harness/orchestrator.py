@@ -152,7 +152,7 @@ def _model_task(goal: str, ctx: dict[str, Any]) -> str:
     )
     return (
         _intro(goal)
-        + "Leggi artifacts/brief.json, artifacts/quality_report.json e artifacts/clean.parquet. "
+        + "Leggi artifacts/brief.json; artifacts/clean.parquet lo legge lo script. "
         "Con uno script addestra una baseline e almeno due modelli (CV sul solo train, "
         f"seed {SEED}), scegli il migliore, valutalo UNA volta sul test e scrivi "
         "artifacts/metrics.json dallo script." + _profile(ctx) + reference + _feedback(ctx)
