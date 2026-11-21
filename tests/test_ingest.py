@@ -11,7 +11,6 @@ import pytest
 from harness.ingest import (
     INGEST_FILE,
     MAX_COLUMNS,
-    MAX_ROWS,
     ingest_file,
     ingest_run,
 )
@@ -208,12 +207,32 @@ def test_user_exclusions_and_missing_codes(clean, tmp_path):
     assert table is None and "Housing" in report.rejected.reason
 
 
-def test_limits_of_this_version(tmp_path):
-    wide = pd.DataFrame(np.zeros((40, MAX_COLUMNS + 1)), columns=[f"c{i}" for i in range(501)])
+def test_limits_of_this_version(tmp_path, monkeypatch):
+    cols = MAX_COLUMNS + 1
+    wide = pd.DataFrame(np.zeros((40, cols)), columns=[f"c{i}" for i in range(cols)])
     wide.to_csv(tmp_path / "wide.csv", index=False)
     assert "colonne" in ingest_file(tmp_path / "wide.csv")[0].rejected.reason
-    long = "a,b\n" + "1,2\n" * (MAX_ROWS + 5)
-    assert "righe" in ingest_file(write(tmp_path, "long.csv", long))[0].rejected.reason
+    monkeypatch.setattr("harness.ingest.MAX_FILE_BYTES", 100)
+    report, table = ingest_file(write(tmp_path, "big.csv", "a,b\n" + "1,2\n" * 60))
+    assert table is None and "2 GB" in report.rejected.reason and len(report.source_sha256) == 64
+
+
+def test_beyond_the_row_limit_a_declared_random_sample(tmp_path, monkeypatch):
+    """R5.6: oltre MAX_ROWS righe un campione casuale con seed, dichiarato e ripetibile."""
+    monkeypatch.setattr("harness.ingest.MAX_ROWS", 1000)
+    rng = np.random.default_rng(5)
+    n = 25_000
+    df = pd.DataFrame({"i": np.arange(n), "x": rng.normal(size=n).round(4),
+                       "y": rng.choice(["a", "b"], n)})  # fmt: skip
+    df.to_csv(tmp_path / "lungo.csv", index=False)
+    report, table = ingest_file(tmp_path / "lungo.csv")
+    rows = table["i"].astype(int)
+    assert len(table) == 1000 and rows.is_unique and rows.is_monotonic_increasing
+    sample = next(a for a in report.actions if a.label == "campione")
+    assert sample.description.startswith(f"analisi su 1000 righe di {n}")
+    assert rows.max() > 0.9 * n and rows.min() < 0.1 * n  # da tutto il file
+    assert ingest_file(tmp_path / "lungo.csv")[1]["i"].equals(table["i"])  # ripetibile
+    assert report.rows == 1000 and report.changed
 
 
 def test_every_changed_cell_is_explained_by_an_action(tmp_path):

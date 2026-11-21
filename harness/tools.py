@@ -19,6 +19,7 @@ from harness.ingest import csv_view_sql
 from harness.models import INVALID_ARGS_KEY, ToolResult, ToolSpec
 from harness.profile import load_profile
 from harness.run import MAX_RUN_BYTES, Run
+from harness.sandbox import MAX_MEMORY_MB
 from harness.sandbox import run_python as sandbox_run_python
 
 # Tetto di ogni risultato di un tool: ~2.000 token, un quarto del contesto di 8.192. Nei run normali
@@ -271,8 +272,13 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
         timed_out=res.timed_out,
         timeout_s=seconds,
         duration_s=round(res.duration_s, 3),
+        peak_memory_mb=res.peak_memory_mb,
+        memory_exceeded=res.memory_exceeded,
     )
-    if res.timed_out:
+    if res.memory_exceeded:
+        head = (f"[MEMORIA oltre {MAX_MEMORY_MB} MB: processo terminato] Leggi meno colonne "
+                "o meno righe alla volta.")  # fmt: skip
+    elif res.timed_out:
         head = f"[TIMEOUT dopo {seconds}s: processo terminato]"
     else:
         head = f"[exit_code={res.exit_code}, durata {res.duration_s:.1f}s]"
@@ -280,7 +286,7 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
     if res.stderr:
         parts += ["--- stderr ---", res.stderr]
     text = "\n".join(parts)
-    if res.timed_out or res.exit_code != 0:
+    if res.timed_out or res.memory_exceeded or res.exit_code != 0:
         raise ToolError(text)
     if run.disk_usage() > MAX_RUN_BYTES:
         raise ToolError(f"{text}\n[limite di spazio del run superato da questo script]")

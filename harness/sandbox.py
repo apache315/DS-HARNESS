@@ -10,10 +10,11 @@ Subprocess lanciato con `sandbox-exec` (macOS). Il profilo vieta:
 - fork e avvio di programmi diversi dall'interprete: senza processi figli non esistono discendenti
   che sopravvivano al timeout.
 In più: timeout con kill del gruppo di processi, ambiente ripulito, limiti di CPU e dimensione file,
-output troncato con testa e coda reali. Conseguenza voluta: niente multiprocessing né `n_jobs > 1`
-con backend a processi (i thread funzionano). Limiti noti: la memoria non è limitata (RLIMIT_AS non
-è affidabile su macOS), `sandbox-exec` è deprecato e solo macOS, i metadati dei file (nomi e
-dimensioni con `stat`) restano visibili ovunque. Non è un isolamento da container: se
+memoria letta dall'harness ogni 0,25 s con un tetto (R5.6), output troncato con testa e coda reali.
+Conseguenza voluta: niente multiprocessing né `n_jobs > 1` con backend a processi (i thread
+funzionano). Limiti noti: la memoria ha solo un freno (RLIMIT_AS non è affidabile su macOS: tra due
+letture uno script può superare il tetto), `sandbox-exec` è deprecato e solo macOS, i metadati dei
+file (nomi e dimensioni con `stat`) restano visibili ovunque. Non è un isolamento da container: se
 `sandbox-exec` manca si rifiuta di eseguire.
 
 Interfaccia: `run_python(script, root, timeout) -> SandboxResult`.
@@ -35,6 +36,8 @@ from harness.run import WRITABLE_DIRS
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 WRITABLE_SUBDIRS = (*WRITABLE_DIRS, "tmp")
 MAX_FILE_BYTES = 200 * 1024 * 1024
+MAX_MEMORY_MB = 4096  # tetto della memoria di uno script (R5.6): RLIMIT_AS su macOS non funziona
+MEMORY_POLL_S = 0.25  # la memoria si legge dall'harness: un freno, non un limite rigido
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Letture di sistema per interprete e librerie (dyld, framework, fuso orario, locale).
 SYSTEM_READS = ("/usr/lib", "/usr/share", "/System", "/Library/Frameworks", "/dev",
@@ -54,6 +57,8 @@ class SandboxResult:
     exit_code: int | None  # None se il processo è stato terminato per timeout
     timed_out: bool
     duration_s: float
+    peak_memory_mb: float = 0.0
+    memory_exceeded: bool = False  # terminato perché oltre MAX_MEMORY_MB
 
 
 def sandbox_available() -> bool:
@@ -145,6 +150,7 @@ def run_python(
     timeout: float,
     max_output_chars: int = 10_000,
     denied_reads: Iterable[Path] | None = None,
+    max_memory_mb: float = MAX_MEMORY_MB,
 ) -> SandboxResult:
     if not sandbox_available():
         raise SandboxUnavailableError(
@@ -182,22 +188,42 @@ def run_python(
             start_new_session=True,
             preexec_fn=_limits(int(timeout) + 5),  # noqa: PLW1509
         )
-        timed_out = False
-        try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            os.killpg(
-                proc.pid, signal.SIGKILL
-            )  # il profilo vieta il fork: il gruppo è un solo processo
-            proc.wait()
+        timed_out, over, peak = _watch(proc, started + timeout, max_memory_mb)
         duration = time.monotonic() - started
         stdout = _read_clipped(out, max_output_chars)
         stderr = _read_clipped(err, max_output_chars)
     return SandboxResult(
         stdout=stdout,
         stderr=stderr,
-        exit_code=None if timed_out else proc.returncode,
+        exit_code=None if timed_out or over else proc.returncode,
         timed_out=timed_out,
         duration_s=duration,
+        peak_memory_mb=round(peak, 1),
+        memory_exceeded=over,
     )
+
+
+def _rss_mb(pid: int) -> float:
+    """Memoria residente del processo (sandbox-exec diventa l'interprete: stesso pid)."""
+    out = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(pid)], capture_output=True,
+                         text=True, check=False).stdout.strip()  # fmt: skip
+    return int(out) / 1024 if out.isdigit() else 0.0
+
+
+def _watch(
+    proc: subprocess.Popen, deadline: float, max_memory_mb: float
+) -> tuple[bool, bool, float]:
+    """Attende la fine leggendo la memoria ogni MEMORY_POLL_S: (timeout, memoria oltre, picco)."""
+    peak = 0.0
+    while True:
+        try:
+            proc.wait(timeout=MEMORY_POLL_S)
+            return False, False, peak
+        except subprocess.TimeoutExpired:
+            pass
+        peak = max(peak, _rss_mb(proc.pid))
+        over, late = peak > max_memory_mb, time.monotonic() > deadline
+        if over or late:
+            os.killpg(proc.pid, signal.SIGKILL)  # il profilo vieta il fork: un solo processo
+            proc.wait()
+            return late and not over, over, peak

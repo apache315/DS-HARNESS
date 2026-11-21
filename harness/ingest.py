@@ -22,15 +22,18 @@ import secrets
 import stat
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from harness import pii
 from harness.run import Run
 from harness.schemas import Action, DataSpec, IngestReport, PiiFinding, Rejection
 
-MAX_ROWS = 100_000  # limiti provvisori: oltre, gli script di oggi non stanno nei tempi (R5.6)
+MAX_ROWS = 200_000  # oltre, un campione casuale dichiarato: gli script stanno nei tempi (R5.6)
+SAMPLE_SEED = 42
+MAX_FILE_BYTES = 2 * 1024**3  # oltre, non si legge nemmeno: la memoria dell'harness non basta
 NEAR_DUPLICATE_SHARE = 0.01  # sotto, due righe uguali per caso non sono un'entità ripetuta
-MAX_COLUMNS = 500
+MAX_COLUMNS = 2_000
 DELIMITERS = (",", ";", "\t", "|")
 # Le stringhe che pandas legge già come mancanti (STR_NA_VALUES; un test controlla che coincidano).
 PANDAS_NA_VALUES = (
@@ -268,11 +271,24 @@ def _sentinels(col: str, values: pd.Series, actions: list[Action]) -> None:
             )  # fmt: skip
 
 
-def _check_limits(text: str) -> None:
-    lines = text.count("\n")
-    if lines > MAX_ROWS + 1:
-        _stop(f"circa {lines} righe: questa versione ne gestisce al più {MAX_ROWS}",
-              "usa un campione casuale del file (le tabelle grandi arrivano con R5.6)")  # fmt: skip
+def _read(text: str, delimiter: str, actions: list[Action]) -> pd.DataFrame:
+    """Tutte le righe fino a MAX_ROWS; oltre, un campione casuale con seed, a blocchi (R5.6)."""
+    kw = {"sep": delimiter, "dtype": str, "keep_default_na": False, "na_filter": False}
+    lines = text.count("\n") - text.endswith("\n")  # righe di dati: l'intestazione non conta
+    if lines <= MAX_ROWS:
+        return pd.read_csv(io.StringIO(text), **kw)
+    keep = np.sort(np.random.default_rng(SAMPLE_SEED).choice(lines, MAX_ROWS, replace=False))
+    parts, start = [], 0
+    for chunk in pd.read_csv(io.StringIO(text), chunksize=100_000, **kw):
+        inside = keep[(keep >= start) & (keep < start + len(chunk))] - start
+        parts.append(chunk.iloc[inside])
+        start += len(chunk)
+    raw = pd.concat(parts, ignore_index=True)
+    actions.append(Action(column=None, outcome="handled", label="campione",
+                          description=f"analisi su {len(raw)} righe di {start}: campione casuale "
+                          f"(seed {SAMPLE_SEED}); oltre {MAX_ROWS} righe gli script non stanno "
+                          "nei tempi"))  # fmt: skip
+    return raw
 
 
 PII_ACTIONS = {  # (esito, etichetta per gli agenti) di ogni azione sui dati personali
@@ -304,9 +320,7 @@ def _pii_description(f: PiiFinding) -> str:
 def _canonical(
     text: str, delimiter: str, spec: DataSpec, actions: list[Action], found: list[PiiFinding]
 ) -> pd.DataFrame:
-    raw = pd.read_csv(
-        io.StringIO(text), sep=delimiter, dtype=str, keep_default_na=False, na_filter=False
-    )
+    raw = _read(text, delimiter, actions)
     if raw.shape[1] > MAX_COLUMNS:
         _stop(
             f"{raw.shape[1]} colonne: questa versione ne gestisce al più {MAX_COLUMNS}",
@@ -489,6 +503,13 @@ def ingest_file(
 ) -> tuple[IngestReport, pd.DataFrame | None]:
     """Legge il file e decide: tabella canonica (con le azioni) oppure rifiuto con il rimedio."""
     spec = spec or DataSpec()
+    if (size := path.stat().st_size) > MAX_FILE_BYTES:
+        with path.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        stop = Rejection(reason=f"{size / 1024**3:.1f} GB: si leggono file fino a 2 GB",
+                         remedy="usa un estratto del file, per esempio un periodo")  # fmt: skip
+        return IngestReport(source_file=path.name, source_sha256=digest, spec=spec,
+                            rejected=stop), None  # fmt: skip
     raw = path.read_bytes()
     report = IngestReport(
         source_file=path.name, source_sha256=hashlib.sha256(raw).hexdigest(), spec=spec
@@ -497,7 +518,6 @@ def ingest_file(
     found: list[PiiFinding] = []
     try:
         text = _decode(raw, spec, actions)
-        _check_limits(text)
         delimiter = _delimiter(text, spec)
         table = _canonical(text, delimiter, spec, actions, found)
     except _Stop as stop:
