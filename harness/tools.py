@@ -37,6 +37,7 @@ QUERY_TIMEOUT_S = 20.0
 COMPACT_MARK = "[abbreviato] "  # marca del contesto compattato dal loop (loop.py)
 MAX_SCRIPT_S = 300
 ROWS_PER_EXTRA_SECOND = 500  # misurato in R5: foresta in CV ~1,5 s ogni 1.000 righe di train
+CELLS_PER_EXTRA_SECOND = 50_000  # R5.6: 20.000 × 500 colonne, foresta in CV in 145 s
 
 
 def script_seconds(run: Run, requested: int) -> int:
@@ -44,7 +45,14 @@ def script_seconds(run: Run, requested: int) -> int:
     profile = load_profile(run)
     if profile is None:
         return requested
-    return min(MAX_SCRIPT_S, max(requested, 60 + profile.rows // ROWS_PER_EXTRA_SECOND))
+    by_rows = profile.rows // ROWS_PER_EXTRA_SECOND
+    by_cells = profile.rows * profile.columns // CELLS_PER_EXTRA_SECOND  # le tabelle larghe
+    return min(MAX_SCRIPT_S, max(requested, 60 + max(by_rows, by_cells)))
+
+
+def agent_seconds(run: Run, spec_seconds: int) -> int:
+    """Il tempo di un agente: almeno due esecuzioni dello script più lungo e i suoi step (R5.6)."""
+    return max(spec_seconds, 2 * script_seconds(run, 0) + 120)
 
 
 class ReadFileArgs(BaseModel):

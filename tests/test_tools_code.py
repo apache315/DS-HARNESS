@@ -215,6 +215,24 @@ def test_script_time_grows_with_the_data_and_has_a_ceiling(tmp_path):
         write_profile(run, profile)
         assert script_seconds(run, 30) == expected
     assert script_seconds(run, 300) == MAX_SCRIPT_S
+    wide = DataProfile(file="x.csv", rows=20_000, columns=500, duplicates=0, column_profiles=[])
+    write_profile(run, wide)  # R5.6: 145 s misurati; le sole righe davano 100 s
+    assert script_seconds(run, 30) == 260
+
+
+def test_agent_time_covers_two_runs_of_the_longest_script(tmp_path):
+    from harness.profile import write_profile
+    from harness.schemas import DataProfile
+    from harness.tools import agent_seconds
+
+    run = Run.create(Path(__file__).parent / "fixtures" / "sample.csv", base=tmp_path, run_id="r")
+    assert agent_seconds(run, 300) == 300  # senza profilo: quello della spec
+    write_profile(run, DataProfile(file="x.csv", rows=1_000, columns=21, duplicates=0,
+                                   column_profiles=[]))  # fmt: skip
+    assert agent_seconds(run, 300) == 300  # credit-g: invariato
+    write_profile(run, DataProfile(file="x.csv", rows=20_000, columns=500, duplicates=0,
+                                   column_profiles=[]))  # fmt: skip
+    assert agent_seconds(run, 300) == 2 * 260 + 120
 
 
 def test_query_reads_a_csv_like_pandas(reg, tmp_path):

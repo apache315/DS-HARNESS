@@ -1,0 +1,23 @@
+{
+  "dataset": "wide_500",
+  "target": "abbandona",
+  "metric": "roc_auc",
+  "goal": "Prevedi se il cliente abbandona (colonna abbandona = si). Metrica ROC-AUC, soglia 0.7.",
+  "fix": null,
+  "planted": {},
+  "outcome": "approved",
+  "cause": null,
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.8528,
+    "test": 0.8549,
+    "ci_low": 0.8452,
+    "ci_high": 0.8643,
+    "n_test": 6000
+  },
+  "scale": {
+    "max_minutes": 15,
+    "max_tool_chars": 6000,
+    "sample": false
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "dataset": "too_wide",
+  "target": "abbandona",
+  "metric": "roc_auc",
+  "goal": "Prevedi se il cliente abbandona (colonna abbandona = si). Metrica ROC-AUC, soglia 0.7.",
+  "fix": null,
+  "planted": {},
+  "outcome": "rejected",
+  "cause": "colonne",
+  "reference": null
+}

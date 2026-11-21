@@ -61,7 +61,7 @@ from harness.schemas import (
     Verdict,
     problem_kind,
 )
-from harness.tools import ToolRegistry
+from harness.tools import ToolRegistry, agent_seconds
 
 SEED = 42
 TEST_FRACTION = 0.3
@@ -495,9 +495,10 @@ def run_pipeline(
         }
         run.log("stage_start", stage=stage.name, agent=stage.agent, feedback=bool(ctx["feedback"]))
         started = time.monotonic()
+        spec = specs[stage.agent]
+        spec = spec.model_copy(update={"max_seconds": agent_seconds(run, spec.max_seconds)})
         result = agent_runner(
-            specs[stage.agent], stage.task(goal, ctx), run, client, registry, prices,
-            outputs=stage.outputs,
+            spec, stage.task(goal, ctx), run, client, registry, prices, outputs=stage.outputs,
         )  # fmt: skip
         if result.status == "completed" and stage.post:
             stage.post(run)
