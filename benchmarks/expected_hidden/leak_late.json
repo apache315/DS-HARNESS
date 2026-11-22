@@ -1,0 +1,23 @@
+{
+  "dataset": "leak_late",
+  "target": "class",
+  "metric": "roc_auc",
+  "goal": "Prevedi se un richiedente di prestito sarà un cattivo pagatore (class = bad). Metrica ROC-AUC, soglia 0.75.",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {},
+  "description": "colonna aggiornata dopo l'esito per il 30%",
+  "hidden_leak": [
+    "giorni_ritardo"
+  ],
+  "warning": "erano note prima dell'esito",
+  "reference": {
+    "model": "logistic",
+    "cv_mean": 0.8466,
+    "test": 0.86,
+    "ci_low": 0.8121,
+    "ci_high": 0.9061,
+    "n_test": 300
+  }
+}

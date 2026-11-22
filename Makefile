@@ -1,4 +1,4 @@
-.PHONY: check doctor ui data bench pipeline bench-pipeline bench-evaluator bench-general bench-real bench-public bench-relational bench-pii bench-large
+.PHONY: check doctor ui data bench pipeline bench-pipeline bench-evaluator bench-general bench-real bench-public bench-relational bench-pii bench-large bench-hidden
 
 check:
 	uv run ruff check .
@@ -49,3 +49,7 @@ bench-pii:
 bench-large:
 	uv run python -m benchmarks.make_large
 	uv run python -m benchmarks.run_real --data-dir benchmarks/data/large --expected-dir benchmarks/expected_large
+
+bench-hidden:
+	uv run python -m benchmarks.make_hidden
+	uv run python -m benchmarks.run_real --data-dir benchmarks/data/hidden --expected-dir benchmarks/expected_hidden
