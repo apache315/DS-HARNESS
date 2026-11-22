@@ -51,8 +51,9 @@ Come funziona B:
 - Senza soglia il risultato si giudica contro la baseline (la verifica di utilità c'è già). La
   verifica "soglia di successo fissata" smette di essere `major`: dice solo "nessun risultato minimo
   indicato".
-- Una soglia indicata ma pari al caso (ROC-AUC ≤ 0,5, R² ≤ 0, F1 macro ≤ 1/classi) resta, con
-  un'avvertenza nel report.
+- Una soglia indicata ma pari al caso (ROC-AUC ≤ 0,5, R² ≤ 0) resta, con un'avvertenza nel report. Per
+  F1 macro il caso dipende dal numero di classi, che al momento del brief non è ancora contato: niente
+  avvertenza.
 - Prompt del Planner: `threshold` è "il risultato minimo che l'utente indica per considerare utile il
   modello; se non lo indica, `null`". Una "soglia che massimizzi F1" non va in `threshold`: va in
   `decision` (AF.2).
@@ -266,3 +267,30 @@ chi conosce i dati distingue un segnale vero da un leakage.
   KDD 2011.
 - UCI, Bank Marketing: nota su `duration`, nota solo dopo la telefonata.
 - Run `runs/ieee-r56-3` e `runs/ieee-tempo` (2026-11-21): brief e report.
+
+### AF.1 · fatta il 2026-11-22
+
+**Cosa è cambiato:**
+- **Nuova funzione `keep_user_numbers`** (`schemas.py`), chiamata dall'orchestratore subito dopo PLAN. Nel
+  brief restano la soglia e i costi solo se i loro numeri compaiono nell'obiettivo (`0,75` e `75%`
+  valgono anche 0.75), e `decision: "f1"` solo se l'obiettivo dice "F1". Se toglie qualcosa, lo scrive
+  nei vincoli e nell'evento `brief_corrected`.
+- **Brief:** campo nuovo `decision` (`"f1"`, `"costs"` o `null`); `costs` vale
+  `{"false_positive", "false_negative"}`, con numeri positivi.
+- **Verifiche:** "soglia di successo fissata" (`major`) è tolta. Al suo posto c'è "risultato minimo sopra
+  il caso" (`minor`), che segnala ROC-AUC ≤ 0,5 o R² ≤ 0.
+- **Report:** senza soglia scrive "nessun risultato minimo indicato: si giudica rispetto alla baseline".
+- **Testi:** prompt del Planner, pagina, aiuto di `--goal` e README.
+
+**Misure:**
+- **IEEE** (`runs/ieee-af1`, split nel tempo, obiettivo originale):
+  - Il brief dice `threshold: null` e `decision: "f1"`, scritti così dal Planner stesso: il codice non ha
+    dovuto correggere niente (criterio 1).
+  - ROC-AUC 0,899 [0,884-0,914], come prima.
+- **bench-pipeline:** 12 run validi su 12, criterio M4 soddisfatto. La soglia 0,75 dell'obiettivo resta
+  in tutti i 12 brief (criterio 2). Token medi per run da 45.319 a 45.282, criterio M5 soddisfatto.
+
+**Trovato su IEEE, da correggere in AF.2.** Letto "F1" nell'obiettivo, lo script del Modeler ha scelto da
+solo la soglia (0,2, F1 0,51) **sul test**, provando 101 soglie, e l'ha messa in `secondary`. È un numero
+ottimista: la soglia va scelta fuori dal fold e il test va usato una volta per verificarla. È proprio il
+compito di AF.2, che dovrà anche impedire allo script del Modeler di farlo da sé.
