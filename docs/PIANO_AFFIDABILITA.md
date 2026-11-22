@@ -102,25 +102,32 @@ Come funziona A, solo per la classificazione a due classi:
 | D. L'Evaluator (modello linguistico) | Misurato in R3: nulla in più delle verifiche del codice | Una chiamata in più | — | Scartata |
 
 Come funziona B:
-- **Script** `agents/reference/verifica.py`, copiato dall'harness in `scripts/` ed eseguito in EVALUATE
-  con `sandbox.run_python` (stessi limiti di tempo e memoria degli altri script).
-  - Dalle sole righe di train: validazione interna che segue lo split (tempo: ultimo 20%; gruppi: per
-    gruppo; altrimenti casuale stratificata);
-  - `HistGradientBoosting` con seed del run, su al massimo 50.000 righe;
-  - `permutation_importance` su al massimo 10.000 righe di validazione, 3 ripetizioni, stessa metrica
-    del brief;
-  - scrive `artifacts/verifica.json`: importanze, risultato della validazione e i tempi.
-- **Regola** (in `schemas.py`, accanto a `expected_suspects`): avvertenza se le prime due colonne fanno
-  almeno l'80% dell'importanza totale **e** mescolare la prima fa perdere almeno 0,1 di metrica. I due
-  numeri sono una proposta: si fissano in AF.0 sulle misure, con margine, prima della regressione.
-- **"Troppo bello"** (risultato ≥ 0,97) non basta da solo: wine fa 0,98 di F1 macro ed è pulito. Entra
-  come riga in più dell'avvertenza quando la concentrazione c'è già.
+- **Script** `agents/reference/verifica.py` (scritto in AF.0), copiato dall'harness in `scripts/` ed
+  eseguito in EVALUATE con `sandbox.run_python` (stessi limiti di tempo e memoria degli altri script).
+  - Dalle sole righe di train, 5 fold che seguono lo split: nel tempo (`TimeSeriesSplit`), per gruppo,
+    altrimenti stratificati;
+  - in ogni fold `HistGradientBoosting` con seed fisso e `permutation_importance` (3 ripetizioni, stessa
+    metrica del brief); le importanze sono la media dei fold;
+  - le categorie diventano codici una volta sola, prima dei fold; addestramento su al massimo 50.000
+    righe e 5 milioni di celle, validazione su al massimo 10.000 righe in tutto;
+  - scrive `artifacts/verifica.json`: importanze (media e deviazione tra i fold), risultato della
+    validazione, tempi.
+- **Regola** (in `schemas.py`, accanto a `expected_suspects`), fissata in AF.0 sulle misure della
+  sezione 7:
+  - **una colonna:** mescolarla fa perdere almeno **0,17** di metrica, ed è almeno **3 volte** la
+    seconda;
+  - **una coppia:** le due colonne pesano in modo simile (la più debole è almeno il **70%** della più
+    forte), insieme fanno perdere almeno 0,17, e la più debole è almeno **6 volte** la terza. Una
+    combinazione che funziona solo insieme rende le due colonne ugualmente importanti: mescolarne una
+    qualunque la rompe.
+- **"Troppo bello"** (risultato ≥ 0,97) tolto: da solo non distingue (wine fa 0,96-1,00 ed è pulito,
+  tumori al seno 0,99) e la regola sopra trova già i casi piantati senza.
 - **Esito.** Avvertenza nel report, non blocco. Nomina le colonne, chiede "erano note prima dell'esito?" e
   dà il comando per rifare il run senza: `exclude` di `--spec` c'è già (R5.3). La conferma interattiva
   prima del modello (KDD-20) va nel progetto CLI dal vivo, che userà la stessa pausa di R4
   (`awaiting_confirmation`).
-- **Costo.** Su IEEE (120.000 × 433): stimato sotto il minuto (addestramento su 50.000 righe, 433 × 3
-  previsioni su 10.000). Si misura in AF.0; se supera i 2 minuti, campione più piccolo.
+- **Costo** (misurato in AF.0): sotto i 5 secondi fino a 1 milione di righe con 29 colonne; 45 secondi
+  con 500 colonne; 47-57 secondi su IEEE (433 colonne), con un picco di 1,6 GB.
 
 ## 4. Criteri di accettazione
 
@@ -155,7 +162,8 @@ regressione gira.
 
 ### AF.0 · Misurare prima (0,5 sessioni, niente Gemma per le misure)
 
-- Varianti nuove in `make_benchmarks` (parte di KDD-49), con l'esito atteso scritto prima:
+- Varianti nuove in `make_hidden` (parte di KDD-49; non in `make_benchmarks`, che alimenta la misura
+  del solo Data Engineer di M2.2), con l'esito atteso scritto prima:
   - `leak_pair`: `totale` e `netto` innocue da sole, la differenza rivela l'esito;
   - `leak_late`: una colonna aggiornata dopo l'esito solo per il 30% delle righe.
 - `verifica.py` lanciato a mano (senza agenti) su tutti i dataset del criterio 8, su `leak_pair`,
@@ -189,7 +197,66 @@ KDD-26 (suggerimenti tra fasi), punto di decisione per regressione e più classi
 
 ## 7. Esiti
 
-Da scrivere a ogni fase.
+### AF.0 · fatta il 2026-11-22
+
+**Benchmark nuovi** (`make bench-hidden`, `benchmarks/make_hidden.py`, `expected_hidden/`):
+- **`leak_pair`:** `totale` e `netto` hanno da sole un'AUC di 0,53 e 0,62; il loro rapporto ha 0,98. Il
+  riferimento a mano (logistica) passa da 0,81 a 0,90.
+- **`leak_late`:** `giorni_ritardo` ha da sola un'AUC di 0,78, sotto lo screening; il riferimento passa
+  a 0,86.
+- **Punto di partenza con Gemma:** 4 run su 4 approvati e **nessuna avvertenza**. Lo screening di oggi
+  non vede né l'una né l'altra.
+
+**Misure di `verifica.py`:**
+- **Dove:** in sandbox, sui file di run già fatti nella regressione di R5.6 (`clean.parquet`, brief,
+  split).
+- **Run costruiti per l'occasione:** `leak_pair` e `leak_late` (split casuale 70/30) e tumori al seno
+  di scikit-learn.
+- **Ripetizioni:** 5 seed (42, 1, 2, 3, 4) sui dataset piccoli; seed 42 sui grandi.
+- **I numeri:** "prima" è quanto si perde mescolando la colonna più importante. "1/2" e "2/3" sono i
+  rapporti tra prima e seconda, e tra seconda e terza.
+
+| Dataset | Atteso | Prima | 1/2 | 2/3 | Esito (5 seed) |
+|---|---|---|---|---|---|
+| `leak_pair` | coppia | 0,33-0,35 | 1,1 | 12,8-21,8 | `totale`, `netto` 5/5 |
+| `leak_late` | colonna | 0,21-0,23 | 3,6-5,1 | — | `giorni_ritardo` 5/5 |
+| Bank grezza | colonna | 0,24-0,26 | 5,7-7,0 | — | `duration` 5/5 |
+| relational_synth | niente | 0,11-0,14 | 4,4-8,6 | — | niente 5/5 |
+| pii_group | niente | 0,23-0,24 | 2,2-2,5 | 3,9-4,2 | niente 5/5 |
+| diabetes | niente | 0,20-0,25 | 1,1-2,0 | 1,2-3,9 | niente 5/5 |
+| imbalance_1pct | niente | 0,17-0,19 | 1,3-1,7 | 2,2-2,5 | niente 5/5 |
+| time_bursts, post_event dichiarata | niente | 0,13-0,16 | 2,1-2,2 | 11,1-17,9 (coppia sbilanciata: 0,46) | niente |
+| clean, Bank dichiarata, Adult, wine, tumori al seno | niente | ≤ 0,14 | — | — | niente 5/5 |
+| injection, dirty_values, post_event grezza, large_150k, large_1m, wide_500, IEEE (casuale e nel tempo) | niente | ≤ 0,22 | ≤ 4,4 con prima ≤ 0,03 | ≤ 2,8 | niente |
+
+**Come sono stati scelti i numeri della regola.** Ognuno sta a metà tra il caso pulito più vicino e il
+caso piantato più debole:
+- **perdita minima 0,17:** tra 0,14 (relational) e 0,21 (`leak_late`);
+- **colonna 3 volte la seconda:** tra 2,5 (pii_group) e 3,6 (`leak_late`);
+- **coppia simile al 70%:** tra 0,47 (post_event dichiarata) e 0,89 (`leak_pair`);
+- **coppia 6 volte la terza:** tra 3,9 (diabetes) e 12,8 (`leak_pair`).
+
+Risultato: 22 dataset con il seed 42 e 60 run con gli altri 4 seed, tutti con l'esito atteso.
+
+**Cambiato rispetto al piano dopo le misure:**
+- **5 fold invece di una sola validazione.** Con una validazione del 20% (140 righe su credit-g) l'esito
+  cambiava con il seed:
+  - falsi allarmi su diabetes, imbalance e pii_group (1 seed su 5 ciascuno);
+  - casi piantati mancati 1 volta su 5.
+  Con la media su 5 fold, 5 seed su 5 danno lo stesso esito.
+- **Solo il modello ad alberi.** Su `leak_pair` impara la combinazione meglio della logistica (0,96
+  contro 0,87 in validazione); la logistica dava anche un falso allarme su Bank dichiarata (`euribor3m`
+  con lo split nel tempo).
+- **La regola "prime due ≥ 80% dell'importanza" scartata:** è al 98% su post_event dichiarata e all'85%
+  su large_150k, entrambi puliti.
+- **Tempi.** La prima versione impiegava 210 secondi su IEEE. Due ottimizzazioni li hanno portati a 47-57:
+  - le categorie si codificano una volta sola;
+  - l'addestramento usa al massimo 5 milioni di celle.
+
+**Limite misurato.** Su tabelle generate con due sole colonne utili (time_bursts, post_event dichiarata)
+la coppia "spicca" sulle altre (2/3 fino a 17,9). Non scatta solo perché è sbilanciata (0,46): con due
+segnali veri di forza simile, l'avvertenza scatterebbe. È il limite già dichiarato nella sezione 5: solo
+chi conosce i dati distingue un segnale vero da un leakage.
 
 ## Fonti
 

@@ -78,6 +78,7 @@ uv run python cli.py join --spec unione.yaml --out tabella.csv   # più CSV: chi
 make bench-relational                     # R5.5: clienti e ordini uniti con join, e la stessa tabella unita a mano
 make bench-pii                            # R4: dati personali finti, mascherati e mai nei file del run
 make bench-large                          # R5.6: 150.000 righe, 1 milione (campione), 500 e 2.001 colonne (~15 min)
+make bench-hidden                         # Affidabilità: leakage nascosto (coppia di colonne, colonna aggiornata dopo l'esito), ~5 min
 uv run python cli.py resume --run runs/<id> --confirm-pii   # con un modello remoto: prosegue dopo aver visto il mascheramento
 make ui                                   # pagina locale (127.0.0.1, token): CSV, modello, avanzamento, report; o doppio clic su "Avvia kdd-agents.command"
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
@@ -86,9 +87,9 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 ## Struttura
 
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `pii` (+ `pii_names`), `profile`, `join`, `orchestrator`,
-`report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `join`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
+`report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, e `verifica.py`, script fisso dell'harness; esclusi da ruff) · `cli.py` (`run`, `resume`, `join`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `make_large`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/`, `expected_relational/`, `expected_pii/` ed `expected_large/` versionati; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `make_large`, `make_hidden`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/`, `expected_relational/`, `expected_pii/`, `expected_large/` ed `expected_hidden/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
