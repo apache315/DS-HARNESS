@@ -214,8 +214,8 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
   fallimenti; il lavoro da qui in poi è su Linear (workspace KDD-agents).
 - [x] **R5 · Dati reali difficili:** data understanding, CSV sporchi, classi rare e tempo, interfaccia locale, più
   CSV. Piano, misure e criteri in [PIANO_R5.md](PIANO_R5.md), approvato il 2026-11-16. Fatta il 2026-11-17 (tag
-  `r5.1`-`r5.7`): criteri 1-13 della sezione 6 superati, con riserve scritte; R5.6 (tabelle grandi) non fatta,
-  oltre 100.000 righe il run si ferma con il motivo; il criterio 14 (persona esterna) resta da fare.
+  `r5.1`-`r5.7`): criteri 1-13 della sezione 6 superati, con riserve scritte; R5.6 (tabelle grandi) fatta poi il
+  2026-11-22 (tag `r5.6`): fino a 200.000 righe, campione dichiarato oltre; il criterio 14 (persona esterna) resta da fare.
 - [ ] **Dopo R4:** i progetti su Linear (Unione semplice, CLI dal vivo, Affidabilità), poi la riscrittura
   della documentazione (decisione del 2026-11-16).
 - [ ] **Proposti il 2026-11-17, nell'ordine, da pianificare e approvare:** (1) R4 con lo script del profilo

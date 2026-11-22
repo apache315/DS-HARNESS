@@ -760,7 +760,59 @@ Riserve:
   `prepara.py` in R5.3; cambia il task, quindi va seguito da una regressione completa.
 - **Fornitori diversi da Gemma e Nemotron:** collegati, non misurati.
 - **Il Modeler cambia i candidati** in circa un run su quattro (riserva di R5.3), senza esiti sbagliati.
-- **R5.6 non fatta** e criterio 14 aperto (sopra).
+- **R5.6 non fatta** e criterio 14 aperto (sopra). R5.6 fatta il 2026-11-22 (sotto).
+
+### R5.6 Tabelle grandi (2026-11-22, tag `r5.6`)
+
+Aperta dopo un bisogno concreto: la tabella IEEE-CIS dell'utente (120.000 transazioni unite a 53.543 identità)
+si fermava all'ingresso.
+
+**Fatto.**
+- **Ingresso.** Tutte le righe fino a 200.000; oltre, un campione casuale di 200.000 righe con seed 42, letto a
+  blocchi e dichiarato ("analisi su 200.000 righe di 1.000.000"). Si ferma oltre 2 GB di file o 2.000 colonne. Il
+  messaggio sulle righe non conta più l'intestazione.
+- **Sandbox.** Memoria letta dall'harness ogni 0,25 s con un tetto di 4 GB: uno script che alloca senza fine viene
+  fermato in meno di 5 s (test di sicurezza). Il picco di ogni script va in `events.jsonl`.
+- **Tempi.** Il tempo degli script dipende da righe × colonne, non solo dalle righe: 20.000 × 500 colonne,
+  145 s misurati, contro 100 s concessi prima. Il tempo degli agenti copre due esecuzioni dello script più
+  lungo. Se il profilo manca, il tempo si calcola dalle righe dell'ingresso.
+- **Benchmark nuovo:** `make bench-large`, con `large_150k`, `large_1m`, `wide_500` e `too_wide`. Il giudice
+  controlla timeout, memoria, durata del run, lunghezza dei risultati dei tool e campione dichiarato.
+
+**Trovato dal run reale, non dai sintetici.** Il run IEEE ha fallito due volte prima di passare:
+1. **Contesto superato.** Il Modeler leggeva a pezzi `quality_report.json` (2.971 righe con 433 colonne) e una
+   richiesta è arrivata a 8.848 token su 8.192.
+   - Correzione nel loop: stima la prossima richiesta, nuovi risultati dei tool compresi (2 caratteri per token,
+     misurato), e compatta prima.
+   - Il task del Modeler non chiede più di leggere il rapporto di qualità.
+2. **Profilo fuori memoria.** DuckDB, con tutti i core, esauriva 2 GB leggendo 433 colonne.
+   - Correzione: 2 thread, senza obbligo di ordine delle righe (8 s); duplicati contati a blocchi con pandas.
+   - Senza profilo, lo script del modello aveva solo 60 s.
+
+**Run reale finale (IEEE, `runs/ieee-r56-3`):** approvato.
+- ROC-AUC 0,931 (IC 0,921-0,942), con hist gradient boosting.
+- 120.000 righe × 433 colonne, 7,6 minuti, picco di memoria 1,2 GB.
+- Riserve: split casuale su dati con un tempo (`TransactionDT`, secondi, non riconosciuto come data); soglia F1
+  chiesta dall'utente non calcolata (KDD-21).
+
+**Regressione con Gemma (2 ripetizioni):** 87 run, 0 fallimenti dell'agente, 0 esiti sbagliati.
+
+| Benchmark | Esito |
+|---|---|
+| `bench-large` | 7/7: `large_150k` 0,873; `large_1m` 0,873 sul campione dichiarato; `wide_500` 0,857 in ~4 min; `too_wide` fermato |
+| `bench` | 14/14 |
+| `bench-pipeline` | 12/12, token medi 45.319 (R4: 46.303, -2%) |
+| `bench-general` | 4/4 |
+| `bench-real` | 32/32 |
+| `bench-public` | 6/6 (0,931; 0,945; 0,584) |
+| `bench-relational` | 6/6 |
+| `bench-pii` | 6/6 |
+
+**Criteri della sezione 6.**
+- Il criterio 10 (scala) è ora pieno: nessun timeout, memoria sotto il tetto, run ≤ 15 minuti, contesto mai
+  oltre 8.192 token, campione dichiarato.
+- Il criterio 11 resta con riserva: covertype non è stato scaricato (serve il permesso dell'utente). Al suo
+  posto c'è il run reale IEEE, che non è versionato.
 
 ### Possibilità aperte (non decise)
 
