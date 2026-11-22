@@ -17,6 +17,15 @@ from pydantic import ValidationError
 from scipy.stats import chi2_contingency, spearmanr
 from sklearn.metrics import roc_auc_score
 
+from harness.decision import (
+    AUC_TOLERANCE,
+    PREDICTIONS,
+    SECONDARY_KEYS,
+    binary_brief,
+    decision_numbers,
+    read_predictions,
+    recomputed_auc,
+)
 from harness.events import read_events
 from harness.ingest import load_ingest
 from harness.run import Run
@@ -540,6 +549,7 @@ def check_narrative(run: Run) -> list[CheckResult]:
     values = _floats_in(json.loads(metrics.model_dump_json())) if metrics else []
     if brief is not None and brief.threshold is not None:
         values.append(float(brief.threshold))
+    values += decision_numbers(run)
     allowed = {fmt.format(v) for v in values for fmt in ("{:.2f}", "{:.3f}", "{:.4f}")}
     allowed |= _harness_numbers(run)
     text = " ".join([narrative.risposta, *narrative.note])
@@ -692,10 +702,85 @@ def check_review(run: Run) -> list[CheckResult]:
     return out
 
 
+def check_predictions(run: Run) -> list[CheckResult]:
+    """Previsioni del Modeler (AF.2): servono al punto di decisione e confermano il numero del test.
+
+    Solo per due classi. Senza file il risultato resta valido: manca il punto di decisione
+    (`major`). La ROC-AUC del test ricalcolata deve essere quella di `metrics.json` (`blocker`).
+    """
+    brief = binary_brief(run)
+    metrics = load_artifact(run, "metrics.json", Metrics)
+    clean = run.artifacts_dir / "clean.parquet"
+    if brief is None or metrics is None:
+        return []
+    f = f"artifacts/{PREDICTIONS}"
+    out = []
+    extra = sorted(set(metrics.secondary or {}) - SECONDARY_KEYS)
+    if extra:
+        out.append(
+            CheckResult(
+                "nessuna soglia scelta dallo script",
+                "minor",
+                False,
+                f"numeri dello script ignorati: {', '.join(extra)}; il punto di decisione lo "
+                "calcola il codice, fuori dal fold",
+                "artifacts/metrics.json",
+                category="metric",
+            )  # fmt: skip
+        )
+    path = run.artifacts_dir / PREDICTIONS
+    if not path.is_file():
+        out.append(
+            CheckResult(
+                "previsioni salvate per il punto di decisione",
+                "major",
+                False,
+                f"{f} assente: il report non ha il punto di decisione",
+                f,
+            )  # fmt: skip
+        )
+        return out
+    df = read_predictions(path)  # un file non leggibile ferma il passo (`_safely`)
+    test = df[df["split"] == "test"]
+    labels = pd.read_parquet(clean, columns=["split", brief.target])
+    expected = labels.loc[labels["split"] == "test", brief.target].astype(str) == str(
+        brief.positive_class
+    )
+    same = len(test) == len(expected) and (test["y"].to_numpy() == expected.to_numpy()).all()
+    out.append(
+        CheckResult(
+            "previsioni del test allineate a clean.parquet",
+            "blocker",
+            bool(same),
+            "ok"
+            if same
+            else f"{len(test)} righe di test nelle previsioni, {len(expected)} in "
+            "clean.parquet, o etichette diverse",
+            f,
+        )  # fmt: skip
+    )
+    if not same:
+        return out
+    auc = recomputed_auc(df)
+    ok = abs(auc - metrics.test.value) <= AUC_TOLERANCE
+    out.append(
+        CheckResult(
+            "il numero del test viene dalle previsioni",
+            "blocker",
+            ok,
+            f"ROC-AUC ricalcolata {auc:.4f}"
+            if ok
+            else f"ROC-AUC ricalcolata {auc:.4f}, in metrics.json {metrics.test.value:.4f}",
+            f,
+        )  # fmt: skip
+    )
+    return out
+
+
 STAGE_CHECKS = {
     "plan": [check_brief],
     "prepare": [check_scripts, check_report_columns, check_split, check_leakage_screen],
-    "model": [check_metrics, check_usefulness],
+    "model": [check_metrics, check_usefulness, check_predictions],
     "evaluate": [check_review],
     "report": [check_narrative, check_report],
 }

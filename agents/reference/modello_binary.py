@@ -7,7 +7,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassif
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
-from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, TimeSeriesSplit, cross_val_score
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -45,10 +45,23 @@ else:
 base = DummyClassifier(strategy="most_frequent")
 cv = {"time": TimeSeriesSplit(5), "group": StratifiedGroupKFold(5, shuffle=True, random_state=SEED)}.get(kind, StratifiedKFold(5, shuffle=True, random_state=SEED))  # la CV segue lo split
 groups = train[col] if kind == "group" else None
-cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, groups=groups, scoring="roc_auc") for n, e in {**cands, "base": base}.items()}
+
+
+def cv_run(est):   # CV con le previsioni fuori dal fold: servono all'harness per il punto di decisione
+    scores, oof = [], np.full(len(y_tr), np.nan)
+    for f, v in cv.split(X_tr, y_tr, groups):
+        oof[v] = make(est).fit(X_tr.iloc[f], y_tr.iloc[f]).predict_proba(X_tr.iloc[v])[:, 1]
+        scores.append(roc_auc_score(y_tr.iloc[v], oof[v]))
+    return np.array(scores), oof
+
+
+runs = {n: cv_run(e) for n, e in {**cands, "base": base}.items()}
+cvr = {n: r[0] for n, r in runs.items()}
 best = max(cands, key=lambda n: cvr[n].mean())
 p_best = make(cands[best]).fit(X_tr, y_tr).predict_proba(X_te)[:, 1]    # unica valutazione sul test
 test_value = float(roc_auc_score(y_te, p_best))
+pd.DataFrame({"split": ["train"] * len(y_tr) + ["test"] * len(y_te), "y": np.r_[y_tr, y_te],
+              "p": np.r_[runs[best][1], p_best]}).dropna().to_parquet("artifacts/predictions.parquet")  # soglie e punto di decisione: li calcola l'harness, non questo script
 rng, yt, boots = np.random.default_rng(SEED), y_te.to_numpy(), []
 for _ in range(1000):
     i = rng.integers(0, len(yt), len(yt))

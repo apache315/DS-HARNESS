@@ -35,6 +35,7 @@ from harness.checks import (
     run_checks,
     write_checks,
 )
+from harness.decision import load_decision, write_decision
 from harness.events import ModelPrice
 from harness.ingest import ingest_run, load_ingest
 from harness.loop import AgentResult, run_agent
@@ -289,6 +290,14 @@ def _report_facts(run: Run, state: dict[str, Any]) -> str:
             "il modello si distingue dalla baseline" if useful
             else "il modello NON si distingue dalla baseline: nessun segnale utile",
         ]  # fmt: skip
+    decision = load_decision(run)
+    if decision is not None:
+        rule = decision.chosen.rule if decision.chosen else None
+        how = {"f1": ", soglia per il massimo F1", "costs": ", soglia per il costo minimo"}
+        lines.append(
+            "punto di decisione: calcolato dal codice sulle previsioni fuori dal fold "
+            f"(sezione 'Come usarlo' del report{how.get(rule, '')})"
+        )
     if quality and quality.split:
         lines.append(
             f"test: {quality.split.n_test} righe, un solo split train/test; modello scelto con la "
@@ -320,7 +329,7 @@ def _report_task(goal: str, ctx: dict[str, Any]) -> str:
 PIPELINE = [
     Stage("plan", "planner", ["brief.json"], _plan_task),
     Stage("prepare", "data_engineer", ["quality_report.json", "clean.parquet"], _prepare_task),
-    Stage("model", "modeler", ["metrics.json"], _model_task),
+    Stage("model", "modeler", ["metrics.json"], _model_task, post=write_decision),
     Stage("evaluate", "evaluator", ["review.json"], _evaluate_task),
     Stage("report", "reporter", ["narrative.json"], _report_task, post=render_report),
 ]
