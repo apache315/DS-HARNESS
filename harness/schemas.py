@@ -255,6 +255,48 @@ class Metrics(BaseModel):
         return self
 
 
+class OperatingPoint(BaseModel):
+    """Punto di lavoro: segnalando la quota `share` dei casi, a che probabilità e con che esito."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    share: float
+    threshold: float
+    precision: float
+    recall: float
+
+
+class DecisionPoint(BaseModel):
+    """Soglia scelta sulle previsioni fuori dal fold e applicata una volta al test."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rule: Literal["f1", "costs"]
+    threshold: float
+    oof_f1: float
+    oof_cost: float | None = None
+    test_flagged: float
+    test_precision: float
+    test_precision_ci: tuple[float, float]
+    test_recall: float
+    test_recall_ci: tuple[float, float]
+    test_f1: float
+    test_cost: float | None = None
+
+
+class DecisionReport(BaseModel):
+    """`artifacts/decision.json`, scritto dall'harness dalle previsioni del Modeler (AF.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    rows_oof: int
+    prevalence_oof: float
+    prevalence_test: float
+    points: list[OperatingPoint]
+    chosen: DecisionPoint | None = None
+
+
 Severity = Literal["blocker", "major", "minor"]
 Category = Literal["leakage", "validation", "data_quality", "overfitting", "metric", "other"]
 Agent = Literal["planner", "data_engineer", "modeler", "reporter"]

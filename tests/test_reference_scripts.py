@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 from harness.checks import blockers, run_checks
+from harness.decision import write_decision
 from harness.orchestrator import PROFILE_PARAMS, _profile_reference
 from harness.run import Run
 from harness.sandbox import run_python, sandbox_available
@@ -82,6 +83,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
         "positive_class": "bad",
         "success_metric": "roc_auc",
         "threshold": 0.7,
+        "decision": "f1",
     }
     Brief.model_validate(brief)
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
@@ -124,8 +126,12 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     Metrics.model_validate_json((run.artifacts_dir / "metrics.json").read_text())
     model_results = run_checks(run, "model")
     assert all(r.ok for r in model_results), [r for r in model_results if not r.ok]
+    assert "il numero del test viene dalle previsioni" in {r.name for r in model_results}
     metrics = json.loads((run.artifacts_dir / "metrics.json").read_text())
     assert metrics["baseline"]["test"] == pytest.approx(0.5) and metrics["test"]["value"] > 0.7
+    decision = write_decision(run)  # punto di decisione dalle previsioni fuori dal fold (AF.2)
+    assert decision.rows_oof == 280 and decision.chosen.rule == "f1"
+    assert 0 < decision.chosen.test_flagged < 1 and len(decision.points) == 6
 
     # Evaluator: lo script di verifica rifà un modello di riferimento e confronta i numeri
     ev = json.loads(
@@ -155,6 +161,7 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     assert all(r.ok for r in report_results), [r for r in report_results if not r.ok]
     page = (run.artifacts_dir / "report.html").read_text()
     assert f"{metrics['test']['value']:.3f}" in page and "Test piccolo." in page
+    assert "Come usarlo" in page and "per il massimo F1" in page
 
 
 def test_each_prompt_has_the_reference_blocks_it_promises():

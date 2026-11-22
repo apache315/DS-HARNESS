@@ -13,6 +13,7 @@ from typing import Any
 
 from harness import ui_pages
 from harness.checks import load_artifact
+from harness.decision import load_decision
 from harness.ingest import load_ingest
 from harness.join import JOIN_FILE, JoinReport, load_join_report
 from harness.pii import QUASI
@@ -22,6 +23,7 @@ from harness.schemas import (
     SUSPECT_AT,
     Brief,
     DataProfile,
+    DecisionReport,
     IngestReport,
     Metrics,
     Narrative,
@@ -83,10 +85,59 @@ SECONDARY_LABEL = {"average_precision": "average precision", "prevalence": "prev
 
 
 def _secondary(m: Metrics) -> str:
-    if not m.secondary:
+    # Solo i numeri dello script di riferimento: una soglia scelta sul test non si mostra.
+    known = {k: v for k, v in (m.secondary or {}).items() if k in SECONDARY_LABEL}
+    if not known:
         return ""
-    shown = ", ".join(f"{SECONDARY_LABEL.get(k, k)} {v:.3f}" for k, v in m.secondary.items())
+    shown = ", ".join(f"{SECONDARY_LABEL[k]} {v:.3f}" for k, v in known.items())
     return f"<li>Numeri secondari (non decidono l'esito): {_e(shown)}</li>"
+
+
+RULE_TEXT = {"f1": "per il massimo F1", "costs": "per il costo minimo"}
+# Oltre questo scarto relativo tra le prevalenze la soglia del train può valere meno sul test.
+PREVALENCE_SHIFT = 0.2
+
+
+def decision_section(d: DecisionReport | None) -> str:
+    """Come usare il modello: punti di lavoro e, se chiesto, la soglia scelta (AF.2)."""
+    if d is None:
+        return ""
+    rows = "".join(
+        f"<tr><td>{p.share:.0%}</td><td>{p.threshold:.3f}</td><td>{p.precision:.2f}</td>"
+        f"<td>{p.recall:.2f}</td></tr>"
+        for p in d.points
+    )
+    lines = []
+    c = d.chosen
+    if c is not None:
+        cost = f", costo medio per caso {c.test_cost:.3f}" if c.test_cost is not None else ""
+        lines.append(
+            f"Soglia scelta {RULE_TEXT[c.rule]} sulle previsioni fuori dal fold: "
+            f"{c.threshold:.3f}. "
+            f"Sul test, usato una volta, segnala il {c.test_flagged:.1%} dei casi: precisione "
+            f"{c.test_precision:.2f} (IC95% {c.test_precision_ci[0]:.2f}-"
+            f"{c.test_precision_ci[1]:.2f}), richiamo {c.test_recall:.2f} (IC95% "
+            f"{c.test_recall_ci[0]:.2f}-{c.test_recall_ci[1]:.2f}), F1 {c.test_f1:.2f}{cost}."
+        )
+    else:
+        lines.append(
+            "L'obiettivo non chiede una regola: si sceglie una riga della tabella (per esempio "
+            '"segnalo il 5% più a rischio"). Per farla scegliere al codice, scrivi '
+            'nell\'obiettivo "massimizza F1" oppure quanto costano un falso allarme e un caso '
+            "mancato."
+        )
+    if abs(d.prevalence_test - d.prevalence_oof) > PREVALENCE_SHIFT * d.prevalence_oof:
+        lines.append(
+            f"La quota di positivi cambia: {d.prevalence_oof:.1%} nelle righe usate per la soglia, "
+            f"{d.prevalence_test:.1%} nel test. La soglia può valere meno sui dati nuovi."
+        )
+    return (
+        "<h2>Come usarlo</h2><p>Il modello dà una probabilità; si segnala chi supera una soglia. "
+        "Tabella calcolata dal codice sulle previsioni fuori dal fold del train "
+        f"({d.rows_oof} righe).</p><ul>{_items(lines)}</ul><table><tr><th>Segnalati</th>"
+        "<th>Probabilità da</th><th>Precisione</th><th>Richiamo</th></tr>"
+        f"{rows}</table>"
+    )
 
 
 def _split_text(q: QualityReport) -> str:
@@ -337,6 +388,7 @@ def render_report(run: Run) -> Path:
         banner,
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
+        decision_section(load_decision(run)),
         _warnings(profile, quality, load_join_report(run.root / JOIN_FILE)),
         understanding(profile) if profile else "",
         _data(quality) if quality else "",

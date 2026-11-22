@@ -294,3 +294,45 @@ chi conosce i dati distingue un segnale vero da un leakage.
 solo la soglia (0,2, F1 0,51) **sul test**, provando 101 soglie, e l'ha messa in `secondary`. È un numero
 ottimista: la soglia va scelta fuori dal fold e il test va usato una volta per verificarla. È proprio il
 compito di AF.2, che dovrà anche impedire allo script del Modeler di farlo da sé.
+
+### AF.2 · fatta il 2026-11-23
+
+**Cosa è cambiato:**
+- **Script di riferimento binario.** La CV si fa con un ciclo proprio invece di `cross_val_score`: stessi
+  fold e stessi numeri, ma conserva le probabilità fuori dal fold. Lo script scrive
+  `artifacts/predictions.parquet` (righe di train con previsione fuori dal fold, righe di test con la
+  previsione della ROC-AUC). Nessun addestramento in più.
+- **`harness/decision.py`.** Dopo il Modeler (`post` della fase MODEL) scrive `decision.json`:
+  - i punti di lavoro all'1, 2, 5, 10, 20 e 50% dei casi;
+  - con `decision`, la soglia del massimo F1 o del costo minimo, scelta fuori dal fold e applicata una
+    volta al test, con IC bootstrap (1.000 ricampionamenti, seed del run).
+- **Verifiche nuove della fase MODEL:**
+  - previsioni del test allineate a `clean.parquet` (`blocker`);
+  - ROC-AUC del test ricalcolata dalle previsioni, uguale a `metrics.json` a meno di 1e-6 (`blocker`);
+  - previsioni assenti: `major`, nessun punto di decisione;
+  - soglie o F1 calcolati dallo script in `secondary`: `minor`, e il report non li mostra.
+- **Report:** sezione "Come usarlo", con un'avvertenza se la prevalenza cambia di oltre il 20% tra le
+  righe della soglia e il test. I numeri di `decision.json` sono ammessi nella narrativa.
+- **Prompt del Modeler:** regola 7, niente soglie né F1 scelti dallo script.
+
+**Misure:**
+- **IEEE** (`runs/ieee-af2b`, split nel tempo, obiettivo originale): approvato.
+  - **Soglia per il massimo F1:** 0,183, scelta su 70.000 previsioni fuori dal fold.
+  - **Sul test, usato una volta:** segnala l'1,3% dei casi, con precisione 0,59 [0,55-0,64], richiamo
+    0,44 [0,41-0,48] e F1 0,51.
+  - **ROC-AUC:** ricalcolata 0,8991, uguale a quella dello script.
+  - **Prevalenza:** 2,6% contro 1,8%, e il report lo dice.
+  - **Il Modeler** non ha messo soglie in `secondary` e ha usato 10.574 token (34.108 in AF.1).
+- **bench-pipeline:** 12 run validi su 12, criterio M4 soddisfatto; `decision.json` presente in tutti i
+  12 run.
+  - **Token medi:** da 45.282 a 45.909 (+1,4%): lo script di riferimento è più lungo e c'è la regola 7.
+  - **Criterio M5** ("token giù") non soddisfatto. Il criterio 9 di questo piano (≤ +5%) sì.
+
+**Trovato durante AF.2: il ragionamento di Gemma era acceso nei run da riga di comando** (KDD-52).
+- **Prova:** il primo run (`runs/ieee-af2`) si è fermato al primo passo del Modeler. Tutta la risposta
+  era ragionamento (13.000 caratteri), che ripeteva le stesse due righe fino a riempire il contesto.
+- **Causa:** `KDD_EXTRA_BODY={}` nel `.env`, lasciato dalla pagina del modello. I benchmark non leggono
+  `.env` e girano con il ragionamento spento.
+- **Chi lo aveva:** anche `ieee-r56-3`, `ieee-tempo` e `ieee-af1` avevano il ragionamento acceso, come
+  risulta dai loro manifest.
+- **Come è stato misurato AF.2:** con il ragionamento spento passato solo al comando, come nei benchmark.
