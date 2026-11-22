@@ -59,6 +59,7 @@ from harness.schemas import (
     QualityReport,
     Rejection,
     Verdict,
+    keep_user_numbers,
     problem_kind,
 )
 from harness.tools import ToolRegistry, agent_seconds
@@ -221,6 +222,18 @@ def profile_script(csv_name: str, target: str, positive: str | None, task: str) 
 def profile_block(script: str) -> str:
     return ("\n\nScript scripts/profilo.py per questo run, già compilato: scrivilo così com'è ed "
             f"eseguilo per primo.\n```python\n{script}```")  # fmt: skip
+
+
+def _keep_user_numbers(run: Run, goal: str) -> None:
+    """Soglia, costi e decisione restano nel brief solo se scritti dall'utente (KDD-22)."""
+    path = run.artifacts_dir / "brief.json"
+    brief = load_artifact(run, "brief.json", Brief)
+    if brief is None:
+        return  # le verifiche del brief fermano il passo
+    brief, notes = keep_user_numbers(brief, goal)
+    if notes:
+        path.write_text(brief.model_dump_json(indent=2), encoding="utf-8")
+        run.log("brief_corrected", notes=notes)
 
 
 def _profile_reference(run: Run) -> str | None:
@@ -499,6 +512,8 @@ def run_pipeline(
         result = agent_runner(
             spec, stage.task(goal, ctx), run, client, registry, prices, outputs=stage.outputs,
         )  # fmt: skip
+        if result.status == "completed" and stage.name == "plan":
+            _keep_user_numbers(run, goal)
         if result.status == "completed" and stage.post:
             stage.post(run)
         checks = []

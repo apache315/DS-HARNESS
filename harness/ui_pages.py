@@ -332,9 +332,11 @@ def form(token: str, goal: str = "", spec: dict | None = None, origin: str | Non
         + f"<form method='post' action='/start?t={_e(token)}' enctype='multipart/form-data'>"
         + source
         + "<label class='field'><span>Cosa vuoi prevedere?<span class='hint'>Nomina la colonna "
-        "e, se le classi sono due, quella che ti interessa; aggiungi una soglia se la sai."
+        "e, se le classi sono due, quella che ti interessa. Facoltativi: il risultato minimo per "
+        "considerarlo utile (per esempio ROC-AUC 0,75) e come scegliere a chi dare l'allarme "
+        "(massimo F1, oppure i costi di un falso allarme e di un caso mancato)."
         "</span></span><textarea name='goal' rows='3' required placeholder='Prevedi se il cliente "
-        "abbandona (colonna churn = yes). Soglia 0.75.'>"
+        "abbandona (colonna churn = yes). Risultato minimo ROC-AUC 0,75.'>"
         + _e(goal)
         + f"</textarea></label><details{opened}><summary>Dichiarazioni sui dati"
         "<span class='hint'>facoltative: ciò che il codice non può sapere da solo</span></summary>"

@@ -54,7 +54,7 @@ def _items(lines: list[str]) -> str:
 def threshold_verdict(t: TestScore, threshold: float | None) -> str:
     """La soglia in parole; se l'intervallo la contiene il risultato non è conclusivo."""
     if threshold is None:
-        return "nessuna soglia fissata nel brief"
+        return "nessun risultato minimo indicato: si giudica rispetto alla baseline"
     if t.ci_low is not None and t.ci_high is not None and t.ci_low <= threshold <= t.ci_high:
         return f"soglia {threshold}: non conclusivo, l'intervallo la contiene"
     return f"soglia {threshold}: {'raggiunta' if t.value >= threshold else 'non raggiunta'}"

@@ -22,7 +22,7 @@ from tests.test_loop import make_spec
 FIXTURES = Path(__file__).parent / "fixtures"
 AGENTS = ["planner", "data_engineer", "modeler", "evaluator", "reporter"]
 SPECS = {name: make_spec(name=name) for name in AGENTS}
-GOAL = "Prevedi i cattivi pagatori"
+GOAL = "Prevedi i cattivi pagatori. Soglia 0.75."
 
 
 @pytest.fixture
@@ -152,6 +152,16 @@ def test_full_pipeline_approved_at_first_pass(run):
     assert set(copy["stages"]) == {"plan", "prepare", "model", "evaluate", "report"}
     kinds = [e["kind"] for e in events(run)]
     assert kinds.count("stage_start") == 5 and kinds[-1] == "pipeline_end"
+
+
+def test_a_threshold_the_user_never_wrote_is_removed_from_the_brief(run):
+    result = go(run, Stub(), goal="Prevedi i cattivi pagatori")
+    brief = json.loads((run.artifacts_dir / "brief.json").read_text())
+    assert result.status == "approved" and brief["threshold"] is None
+    assert "soglia 0.75 non indicata dall'utente: tolta" in brief["constraints"]
+    assert [e["notes"] for e in events(run) if e["kind"] == "brief_corrected"] == [
+        ["soglia 0.75 non indicata dall'utente: tolta"]
+    ]
 
 
 def test_each_stage_gets_goal_outputs_and_fixed_parameters_and_the_evaluator_a_clean_context(run):
