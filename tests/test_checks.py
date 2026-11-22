@@ -121,8 +121,10 @@ def test_brief_checks(run):
     assert (
         not r["brief: target dichiarato"].ok and r["brief: target dichiarato"].severity == "blocker"
     )
-    assert not r["brief: soglia di successo fissata"].ok
-    assert r["brief: soglia di successo fissata"].severity == "major"
+    assert "brief: risultato minimo sopra il caso" not in r  # senza soglia nessun difetto (KDD-22)
+    put(run, "brief.json", {**BRIEF, "success_metric": "roc_auc", "threshold": 0.5})
+    r = by_name(check_brief(run))["brief: risultato minimo sopra il caso"]
+    assert not r.ok and r.severity == "minor" and "a caso" in r.detail
 
 
 # --- split ----------------------------------------------------------------------------------

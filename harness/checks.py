@@ -70,6 +70,10 @@ def load_artifact(run: Run, name: str, schema):
         return None
 
 
+# Risultato di un modello che tira a caso: una soglia non sopra non dice niente (IEEE: 0,5).
+CHANCE = {"roc_auc": 0.5, "r2": 0.0}
+
+
 def check_brief(run: Run) -> list[CheckResult]:
     brief = load_artifact(run, "brief.json", Brief)
     if brief is None:
@@ -125,17 +129,19 @@ def check_brief(run: Run) -> list[CheckResult]:
             "brief.json",
         )
     )
-    out.append(
-        CheckResult(
-            "brief: soglia di successo fissata",
-            "major",
-            brief.threshold is not None,
-            "nessuna soglia: il risultato non si può giudicare"
-            if brief.threshold is None
-            else str(brief.threshold),
-            "brief.json",
+    chance = CHANCE.get(brief.success_metric)
+    if brief.threshold is not None and chance is not None:
+        out.append(
+            CheckResult(
+                "brief: risultato minimo sopra il caso",
+                "minor",
+                brief.threshold > chance,
+                f"{brief.threshold}: un modello che tira a caso fa {chance}"
+                if brief.threshold <= chance
+                else str(brief.threshold),
+                "brief.json",
+            )  # fmt: skip
         )
-    )
     return out
 
 

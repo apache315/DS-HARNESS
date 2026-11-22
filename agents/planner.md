@@ -28,7 +28,7 @@ qualcuno veda un solo risultato: domanda, metrica e soglia di successo restano f
 ```json
 {"schema_version": 1, "question": "...", "task_type": "classification",
  "target": "class", "positive_class": "bad", "success_metric": "roc_auc",
- "threshold": 0.75, "constraints": [], "costs": null}
+ "threshold": 0.75, "constraints": [], "decision": null, "costs": null}
 ```
 
 - `question`: la domanda dell'utente riformulata in una frase.
@@ -39,10 +39,15 @@ qualcuno veda un solo risultato: domanda, metrica e soglia di successo restano f
   classe di interesse, scritto come compare nei dati. Con più di due classi o con la regressione: `null`.
 - `success_metric`: fissata dal tipo di problema, sempre "più alto è meglio":
   classificazione con due classi `roc_auc`; con più di due classi `f1_macro`; regressione `r2`.
-- `threshold`: il numero che l'utente indica come soglia di successo. Se non lo indica, proponine uno
-  prudente e scrivilo anche in `constraints` ("soglia proposta dal Planner, non indicata dall'utente").
+- `threshold`: il risultato minimo che l'utente indica per considerare utile il modello (per esempio
+  "ROC-AUC 0.75"), scritto come nell'obiettivo. Se non lo indica: `null`. Non inventarlo.
+- `decision`: come scegliere a chi dare l'allarme, solo per due classi. `"f1"` se l'utente chiede di
+  massimizzare F1 ("una soglia che massimizzi F1" è questo, non `threshold`); `"costs"` se indica quanto
+  costano un falso allarme e un caso mancato; altrimenti `null`.
+- `costs`: con `"costs"`, `{"false_positive": costo di un falso allarme, "false_negative": costo di un
+  caso mancato}`, i numeri dell'utente; altrimenti `null`.
 - `constraints`: vincoli espliciti dell'utente e avvertenze utili (per esempio colonne che non sarebbero
-  note al momento della decisione). `costs`: `null`, salvo costi indicati dall'utente.
+  note al momento della decisione).
 
 ## Regole
 

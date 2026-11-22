@@ -6,6 +6,7 @@ deterministici in `checks.py`.
 """
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -113,8 +114,15 @@ class QualityReport(BaseModel):
         return self
 
 
+COST_KEYS = {"false_positive", "false_negative"}
+
+
 class Brief(BaseModel):
-    """Domanda, metrica e soglia di successo, fissate dal Planner prima di vedere i risultati."""
+    """Domanda, metrica e soglia di successo, fissate dal Planner prima di vedere i risultati.
+
+    `threshold` è il risultato minimo indicato dall'utente; `decision` dice come scegliere il punto
+    di decisione (a che probabilità segnalare un caso): massimo F1, o costo minimo con `costs`.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -126,7 +134,58 @@ class Brief(BaseModel):
     success_metric: str
     threshold: float | None = None
     constraints: list[str] = []
+    decision: Literal["f1", "costs"] | None = None
     costs: dict[str, float] | None = None
+
+    @model_validator(mode="after")
+    def _costs_complete(self) -> Self:
+        if self.costs is not None:
+            if set(self.costs) != COST_KEYS or any(v <= 0 for v in self.costs.values()):
+                raise ValueError(f"costs: servono {sorted(COST_KEYS)}, numeri positivi")
+        if self.decision == "costs" and self.costs is None:
+            raise ValueError("decision 'costs' senza costs")
+        return self
+
+
+_NUMBER = re.compile(r"(\d+(?:[.,]\d+)?)\s*(%?)")
+_F1 = re.compile(r"\bf1\b", re.IGNORECASE)
+
+
+def goal_numbers(goal: str) -> set[float]:
+    """I numeri scritti dall'utente: `0,75` vale 0.75, `75%` vale anche 0.75."""
+    out = set()
+    for digits, percent in _NUMBER.findall(goal):
+        value = float(digits.replace(",", "."))
+        out.add(value)
+        if percent:
+            out.add(value / 100)
+    return out
+
+
+def _said(value: float, numbers: set[float]) -> bool:
+    return any(abs(value - n) < 1e-9 for n in numbers)
+
+
+def keep_user_numbers(brief: Brief, goal: str) -> tuple[Brief, list[str]]:
+    """Il brief tiene soglia, costi e regola di decisione solo se li ha chiesti l'utente (KDD-22).
+
+    Nel run IEEE il Planner scrisse una soglia di 0,75 e poi di 0,5 che l'utente non aveva indicato.
+    """
+    numbers, update, notes = goal_numbers(goal), {}, []
+    if brief.threshold is not None and not _said(brief.threshold, numbers):
+        update["threshold"] = None
+        notes.append(f"soglia {brief.threshold} non indicata dall'utente: tolta")
+    if brief.costs is not None and not all(_said(v, numbers) for v in brief.costs.values()):
+        update["costs"] = None
+        notes.append("costi non indicati dall'utente: tolti")
+    decision = brief.decision
+    if (decision == "costs" and "costs" in update) or (decision == "f1" and not _F1.search(goal)):
+        update["decision"] = None
+        notes.append(f"punto di decisione '{decision}' non chiesto dall'utente: tolto")
+    if not update:
+        return brief, []
+    update["constraints"] = [*brief.constraints, *notes]
+    return brief.model_copy(update=update), notes
 
 
 # Tipi di problema supportati e la loro metrica: sempre "più alto è meglio", così le verifiche su

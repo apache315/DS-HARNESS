@@ -130,3 +130,56 @@ def test_two_leaks_are_still_found_and_a_near_copy_always_is():
     group = [(f"misura{i}", "single_feature_auc", 0.97) for i in range(5)] + HARD
     copy = group + [("copia", "single_feature_auc", 0.995)]
     assert QualityReport.model_validate(leakage_report(copy, {"copia"}))
+
+
+# --- soglia e punto di decisione solo dall'utente (KDD-22) ----------------------------------
+
+IEEE_GOAL = "Prevedi se una transazione è fraudolenta (colonna isFraud = 1). Ottimizza per AUC-ROC e scegli una soglia che massimizzi F1."  # noqa: E501
+
+
+def brief(**kw):
+    from harness.schemas import Brief
+
+    base = {"question": "q", "task_type": "classification", "target": "isFraud",
+            "positive_class": "1", "success_metric": "roc_auc"}  # fmt: skip
+    return Brief(**{**base, **kw})
+
+
+def test_goal_numbers_read_commas_and_percent():
+    from harness.schemas import goal_numbers
+
+    assert goal_numbers("soglia 0,75 o 80%; costi 5 e 50") >= {0.75, 0.8, 80.0, 5.0, 50.0}
+
+
+def test_invented_threshold_is_removed_and_the_f1_request_kept():
+    from harness.schemas import keep_user_numbers
+
+    fixed, notes = keep_user_numbers(brief(threshold=0.5, decision="f1"), IEEE_GOAL)
+    assert fixed.threshold is None and fixed.decision == "f1"
+    assert notes == ["soglia 0.5 non indicata dall'utente: tolta"]
+    assert notes[0] in fixed.constraints
+
+
+def test_user_threshold_and_costs_stay():
+    from harness.schemas import keep_user_numbers
+
+    goal = "Prevedi churn = yes. ROC-AUC, soglia 0,75. Un falso allarme costa 5, un caso perso 50."
+    b = brief(threshold=0.75, decision="costs", costs={"false_positive": 5, "false_negative": 50})
+    assert keep_user_numbers(b, goal) == (b, [])
+
+
+def test_invented_costs_and_unasked_decision_are_removed():
+    from harness.schemas import keep_user_numbers
+
+    b = brief(decision="costs", costs={"false_positive": 1, "false_negative": 10})
+    fixed, notes = keep_user_numbers(b, "Prevedi churn = yes.")
+    assert fixed.costs is None and fixed.decision is None and len(notes) == 2
+    fixed, _ = keep_user_numbers(brief(decision="f1"), "Prevedi churn = yes.")
+    assert fixed.decision is None
+
+
+def test_costs_need_both_keys_and_decision_needs_costs():
+    with pytest.raises(ValidationError):
+        brief(costs={"false_positive": 1})
+    with pytest.raises(ValidationError):
+        brief(decision="costs")
