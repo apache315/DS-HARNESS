@@ -184,6 +184,22 @@ def test_timeout_still_stops_a_busy_script(run):
     assert res.timed_out and res.exit_code is None and res.duration_s < 10
 
 
+def test_a_script_that_eats_memory_is_stopped_within_seconds(run):
+    """R5.6: senza RLIMIT_AS su macOS l'harness legge la memoria e ferma lo script."""
+    script = run.scripts_dir / "mangia.py"
+    script.write_text("blocks = []\nwhile True:\n    blocks.append(bytearray(50 * 1024 * 1024))\n")
+    res = run_python(script, run.root, timeout=60, max_memory_mb=300)
+    assert res.memory_exceeded and not res.timed_out and res.exit_code is None
+    assert res.duration_s < 5 and res.peak_memory_mb > 300
+
+
+def test_the_memory_peak_of_a_normal_script_is_measured(run):
+    script = run.scripts_dir / "piccolo.py"
+    script.write_text("import time\nx = bytearray(80 * 1024 * 1024)\ntime.sleep(1)\nprint('ok')\n")
+    res = run_python(script, run.root, timeout=60)
+    assert res.exit_code == 0 and not res.memory_exceeded and res.peak_memory_mb > 60
+
+
 # --- file speciali --------------------------------------------------------------------------
 
 

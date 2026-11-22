@@ -4,7 +4,8 @@ Uso: uv run python -m benchmarks.make_real && uv run python -m benchmarks.run_re
 (dati pubblici reali: make_public, poi --data-dir benchmarks/data/public --expected-dir
 benchmarks/expected_public; dati personali: make_pii, poi benchmarks/data/pii e expected_pii).
 Con `pii_masked` nelle attese (R4) le colonne personali devono essere mascherate e nessun valore
-piantato deve comparire nei file del run. Per ogni dataset delle attese:
+piantato deve comparire nei file del run; con `scale` (R5.6, `make_large`) contano anche tempi,
+memoria, lunghezza dei risultati dei tool e campione dichiarato. Per ogni dataset delle attese:
 - atteso `approved`: la pipeline sul file così com'è va approvata, con il test non sotto
   l'intervallo del riferimento fatto a mano (se c'è; un modello migliore non è un difetto, il
   leakage lo cercano le verifiche), ogni difetto piantato dichiarato dall'ingresso e
@@ -89,9 +90,33 @@ def pii_problem(run: Run, exp: dict) -> str | None:
     return None
 
 
+def scale_problem(run: Run, exp: dict) -> str | None:
+    """Criteri di R5.6 (`scale` nelle attese): tempi, memoria, risultati dei tool, campione."""
+    if (scale := exp.get("scale")) is None:
+        return None
+    events = read_events(run.root / "events.jsonl")
+    scripts = [e for e in events if e["kind"] == "script_run"]
+    if late := [e["script"] for e in scripts if e["timed_out"]]:
+        return f"script in timeout: {', '.join(late)}"
+    if heavy := [e["script"] for e in scripts if e.get("memory_exceeded")]:
+        return f"script oltre il tetto di memoria: {', '.join(heavy)}"
+    longest = max((e["result_chars"] for e in events if e["kind"] == "tool_call"), default=0)
+    if longest > scale["max_tool_chars"]:
+        return f"un risultato di tool di {longest} caratteri (massimo {scale['max_tool_chars']})"
+    stamps = [datetime.fromisoformat(e["ts"]) for e in events]
+    minutes = (max(stamps) - min(stamps)).total_seconds() / 60 if stamps else 0
+    if minutes > scale["max_minutes"]:
+        return f"run di {minutes:.1f} minuti (massimo {scale['max_minutes']})"
+    ingest = load_ingest(run)
+    sampled = any(a.label == "campione" for a in (ingest.actions if ingest else []))
+    if sampled != scale["sample"]:
+        return "campione dichiarato" if sampled else "campione atteso ma non dichiarato"
+    return None
+
+
 def judge(run: Run, result: PipelineResult, exp: dict, phase: str) -> tuple[bool, str]:
     """Il run supera il criterio? Con il motivo in parole."""
-    if problem := pii_problem(run, exp):
+    if problem := pii_problem(run, exp) or scale_problem(run, exp):
         return False, problem
     if phase == "as_is" and exp["outcome"] == "rejected":
         rejected = (load_state(run) or {}).get("rejected", {})

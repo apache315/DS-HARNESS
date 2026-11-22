@@ -109,7 +109,7 @@ date_format: "%d/%m/%Y"   # formato delle date, se ambiguo
 pii_mask: [medico]        # altri dati personali da togliere (sezione "Dati personali")
 ```
 
-Limiti di questa versione: al più 100.000 righe e 500 colonne, almeno 30 righe, un solo file.
+Limiti di questa versione: file fino a 2 GB e 2.000 colonne, almeno 30 righe, un solo file. Fino a 200.000 righe si usano tutte; oltre, l'analisi si fa su un campione casuale di 200.000 righe (sempre lo stesso per lo stesso file), dichiarato nel report. Uno script degli agenti che supera 4 GB di memoria viene fermato.
 
 Esempi pronti con dati pubblici (inclusi in scikit-learn, niente da scaricare):
 

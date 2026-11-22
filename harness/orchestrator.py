@@ -61,7 +61,7 @@ from harness.schemas import (
     Verdict,
     problem_kind,
 )
-from harness.tools import ToolRegistry
+from harness.tools import ToolRegistry, agent_seconds
 
 SEED = 42
 TEST_FRACTION = 0.3
@@ -151,8 +151,7 @@ def _model_task(goal: str, ctx: dict[str, Any]) -> str:
         else ""
     )
     return (
-        _intro(goal)
-        + "Leggi artifacts/brief.json, artifacts/quality_report.json e artifacts/clean.parquet. "
+        _intro(goal) + "Leggi artifacts/brief.json; artifacts/clean.parquet lo legge lo script. "
         "Con uno script addestra una baseline e almeno due modelli (CV sul solo train, "
         f"seed {SEED}), scegli il migliore, valutalo UNA volta sul test e scrivi "
         "artifacts/metrics.json dallo script." + _profile(ctx) + reference + _feedback(ctx)
@@ -495,9 +494,10 @@ def run_pipeline(
         }
         run.log("stage_start", stage=stage.name, agent=stage.agent, feedback=bool(ctx["feedback"]))
         started = time.monotonic()
+        spec = specs[stage.agent]
+        spec = spec.model_copy(update={"max_seconds": agent_seconds(run, spec.max_seconds)})
         result = agent_runner(
-            specs[stage.agent], stage.task(goal, ctx), run, client, registry, prices,
-            outputs=stage.outputs,
+            spec, stage.task(goal, ctx), run, client, registry, prices, outputs=stage.outputs,
         )  # fmt: skip
         if result.status == "completed" and stage.post:
             stage.post(run)

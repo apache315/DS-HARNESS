@@ -15,10 +15,11 @@ from pathlib import Path
 import duckdb
 from pydantic import BaseModel, Field, ValidationError
 
-from harness.ingest import csv_view_sql
+from harness.ingest import csv_view_sql, load_ingest
 from harness.models import INVALID_ARGS_KEY, ToolResult, ToolSpec
 from harness.profile import load_profile
 from harness.run import MAX_RUN_BYTES, Run
+from harness.sandbox import MAX_MEMORY_MB
 from harness.sandbox import run_python as sandbox_run_python
 
 # Tetto di ogni risultato di un tool: ~2.000 token, un quarto del contesto di 8.192. Nei run normali
@@ -36,14 +37,27 @@ QUERY_TIMEOUT_S = 20.0
 COMPACT_MARK = "[abbreviato] "  # marca del contesto compattato dal loop (loop.py)
 MAX_SCRIPT_S = 300
 ROWS_PER_EXTRA_SECOND = 500  # misurato in R5: foresta in CV ~1,5 s ogni 1.000 righe di train
+CELLS_PER_EXTRA_SECOND = 50_000  # R5.6: 20.000 × 500 colonne, foresta in CV in 145 s
 
 
 def script_seconds(run: Run, requested: int) -> int:
     """Il tempo di uno script lo decide il codice in base ai dati, non solo l'agente."""
     profile = load_profile(run)
-    if profile is None:
+    if profile is not None:
+        rows, columns = profile.rows, profile.columns
+    elif (ingest := load_ingest(run)) is not None and ingest.rows:
+        # Profilo fallito (in R5.6 per memoria): non si scende ai 60 s chiesti su 120.000 righe.
+        rows, columns = ingest.rows, 1
+    else:
         return requested
-    return min(MAX_SCRIPT_S, max(requested, 60 + profile.rows // ROWS_PER_EXTRA_SECOND))
+    by_rows = rows // ROWS_PER_EXTRA_SECOND
+    by_cells = rows * columns // CELLS_PER_EXTRA_SECOND  # le tabelle larghe
+    return min(MAX_SCRIPT_S, max(requested, 60 + max(by_rows, by_cells)))
+
+
+def agent_seconds(run: Run, spec_seconds: int) -> int:
+    """Il tempo di un agente: almeno due esecuzioni dello script più lungo e i suoi step (R5.6)."""
+    return max(spec_seconds, 2 * script_seconds(run, 0) + 120)
 
 
 class ReadFileArgs(BaseModel):
@@ -271,8 +285,13 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
         timed_out=res.timed_out,
         timeout_s=seconds,
         duration_s=round(res.duration_s, 3),
+        peak_memory_mb=res.peak_memory_mb,
+        memory_exceeded=res.memory_exceeded,
     )
-    if res.timed_out:
+    if res.memory_exceeded:
+        head = (f"[MEMORIA oltre {MAX_MEMORY_MB} MB: processo terminato] Leggi meno colonne "
+                "o meno righe alla volta.")  # fmt: skip
+    elif res.timed_out:
         head = f"[TIMEOUT dopo {seconds}s: processo terminato]"
     else:
         head = f"[exit_code={res.exit_code}, durata {res.duration_s:.1f}s]"
@@ -280,7 +299,7 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
     if res.stderr:
         parts += ["--- stderr ---", res.stderr]
     text = "\n".join(parts)
-    if res.timed_out or res.exit_code != 0:
+    if res.timed_out or res.memory_exceeded or res.exit_code != 0:
         raise ToolError(text)
     if run.disk_usage() > MAX_RUN_BYTES:
         raise ToolError(f"{text}\n[limite di spazio del run superato da questo script]")

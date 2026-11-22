@@ -33,6 +33,11 @@ OUTPUT_RETRIES = 1
 # 0.75: con 0.6 il Data Engineer compattava al passo 4 del lavoro normale e si confondeva (R5.2);
 # al 75% restano ~2.000 token per scrivere uno script (~1.100 misurati).
 COMPACT_AT = 0.75
+# La prossima richiesta = l'ultima + la risposta + i nuovi risultati dei tool. Un risultato grande
+# saltava oltre la finestra in un colpo (R5.6, run IEEE: 4.344 caratteri = ~2.300 token, 8.848 su
+# 8.192): si stima prima di chiamare, con 2 caratteri per token (JSON e numeri, misurato).
+CHARS_PER_TOKEN = 2
+COMPACT_HARD = 0.9  # se dopo la prima passata la stima resta oltre, si tiene un solo risultato
 KEEP_RECENT_RESULTS = 2
 COMPACT_PREVIEW_CHARS = 200
 COMPACT_ARG_CHARS = 300  # sotto questa lunghezza un argomento resta intero
@@ -148,7 +153,7 @@ def run_agent(
     """Esegue un agente; `outputs` sostituisce quelli della spec (li decide l'orchestratore)."""
     prices = prices or {}
     expected_outputs = spec.outputs if outputs is None else outputs
-    last_input_tokens = 0
+    last_input_tokens = last_output_tokens = pending_chars = 0
     tools = registry.subset(
         spec.tools
     )  # un tool fuori dalla spec non è nemmeno visibile al modello
@@ -212,18 +217,24 @@ def run_agent(
             errors = [f"tempo massimo superato ({spec.max_seconds} s)"]
             break
 
-        if last_input_tokens > COMPACT_AT * spec.max_context:
+        estimate = last_input_tokens + last_output_tokens + pending_chars // CHARS_PER_TOKEN
+        if estimate > COMPACT_AT * spec.max_context:
             saved = compact_messages(messages)
+            if estimate - saved // CHARS_PER_TOKEN > COMPACT_HARD * spec.max_context:
+                saved += compact_messages(messages, keep_recent=1)
+            estimate -= saved // CHARS_PER_TOKEN
             if saved:
                 run.log(
                     "context_compacted",
                     agent=spec.name,
                     step=step,
                     input_tokens=last_input_tokens,
+                    estimated_tokens=estimate,
                     saved_chars=saved,
                 )
+        pending_chars = 0
         # Lo spazio per l'output è quello che resta nella finestra, non oltre il budget residuo.
-        room = max(256, spec.max_context - last_input_tokens - 64)
+        room = max(256, spec.max_context - estimate - 64)
 
         call_started = time.monotonic()
         try:
@@ -243,7 +254,7 @@ def run_agent(
             break
 
         steps = step
-        last_input_tokens = resp.usage.input_tokens
+        last_input_tokens, last_output_tokens = resp.usage.input_tokens, resp.usage.output_tokens
         usage = Usage(
             input_tokens=usage.input_tokens + resp.usage.input_tokens,
             output_tokens=usage.output_tokens + resp.usage.output_tokens,
@@ -285,6 +296,7 @@ def run_agent(
                     result_preview=result.content[:RESULT_PREVIEW_CHARS],
                 )
             messages.append(Message(role="user", tool_results=results))
+            pending_chars = sum(len(r.content) for r in results)
             # Lavoro finito = ogni uscita riscritta in questo giro e valida. Senza questo stop
             # Gemma rifaceva il lavoro e a contesto pieno entrava in ciclo (R5.2).
             now = _stamps(run, expected_outputs)

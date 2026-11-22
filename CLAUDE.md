@@ -77,6 +77,7 @@ make bench-public                         # R5: Adult e Bank Marketing di UCI da
 uv run python cli.py join --spec unione.yaml --out tabella.csv   # più CSV: chiavi dichiarate, una riga per entità (README "Più tabelle")
 make bench-relational                     # R5.5: clienti e ordini uniti con join, e la stessa tabella unita a mano
 make bench-pii                            # R4: dati personali finti, mascherati e mai nei file del run
+make bench-large                          # R5.6: 150.000 righe, 1 milione (campione), 500 e 2.001 colonne (~15 min)
 uv run python cli.py resume --run runs/<id> --confirm-pii   # con un modello remoto: prosegue dopo aver visto il mascheramento
 make ui                                   # pagina locale (127.0.0.1, token): CSV, modello, avanzamento, report; o doppio clic su "Avvia kdd-agents.command"
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
@@ -87,7 +88,7 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 `harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `pii` (+ `pii_names`), `profile`, `join`, `orchestrator`,
 `report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, esclusi da ruff) · `cli.py` (`run`, `resume`, `join`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
-`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/`, `expected_relational/` ed `expected_pii/` versionati; `expected/` versionato, `data/` e `results/`
+`benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `make_large`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/`, `expected_relational/`, `expected_pii/` ed `expected_large/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
 `docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
@@ -97,7 +98,7 @@ La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 **Roadmap completa (M0-M8, tag `m2.1`-`m8`).** R1 e R2 fatti (revisione su sicurezza, ottimizzazioni e semplicità:
 [docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)); R3 fatto. R5 (dati reali difficili) in corso secondo
-[docs/PIANO_R5.md](docs/PIANO_R5.md): R5 fatto il 2026-11-17 (tag `r5.1`-`r5.7`; esiti nella sezione 7; R5.6 non fatta, criterio 14 aperto). **R4 (dati personali) fatta il 2026-11-20 secondo [docs/PIANO_R4.md](docs/PIANO_R4.md) (tag `r4.1`-`r4.4`). Da qui il lavoro si traccia su Linear (workspace KDD-agents, team KDD): Unione semplice, CLI dal vivo, Affidabilità, poi la riscrittura della documentazione.** Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
+[docs/PIANO_R5.md](docs/PIANO_R5.md): R5 fatto il 2026-11-17 (tag `r5.1`-`r5.7`; esiti nella sezione 7; criterio 14 aperto); R5.6 (tabelle grandi) fatta il 2026-11-22 (tag `r5.6`). **R4 (dati personali) fatta il 2026-11-20 secondo [docs/PIANO_R4.md](docs/PIANO_R4.md) (tag `r4.1`-`r4.4`). Da qui il lavoro si traccia su Linear (workspace KDD-agents, team KDD): Unione semplice, CLI dal vivo, Affidabilità, poi la riscrittura della documentazione.** Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
 
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0
 le ripetizioni non sono indipendenti; ogni modifica a un prompt va seguita da un benchmark; Evaluator spento di
