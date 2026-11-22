@@ -362,8 +362,10 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     r.add_argument(
         "--goal",
         required=True,
-        help='cosa prevedere, con la colonna e una soglia se la sai, es. "Prevedi se un cliente '
-        'abbandona (colonna churn = yes). Soglia 0.75."',
+        help='cosa prevedere e quale colonna, es. "Prevedi se un cliente abbandona (colonna '
+        'churn = yes). Risultato minimo ROC-AUC 0.75." Facoltativi: il risultato minimo e come '
+        "scegliere a chi dare l'allarme (massimo F1, o i costi di un falso allarme e di un caso "
+        "mancato); i numeri non scritti qui il Planner non li usa",
     )
     r.add_argument("--runs-dir", type=Path, default=Path("runs"))
     r.add_argument(

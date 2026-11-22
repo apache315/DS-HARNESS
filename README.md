@@ -62,6 +62,11 @@ uv run python cli.py run --data percorso/del/tuo.csv \
   --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."
 ```
 
+Nell'obiettivo puoi indicare, se ti servono, il **risultato minimo** per considerare utile il modello
+("soglia 0.75", cioè ROC-AUC almeno 0,75) e **come scegliere a chi dare l'allarme**: "scegli la soglia che
+massimizza F1", oppure i costi ("un falso allarme costa 5, un caso mancato 50"). Il codice tiene nel brief
+solo i numeri che hai scritto: senza risultato minimo, il modello si giudica rispetto alla baseline.
+
 Oppure dalla pagina locale, senza riga di comando: fai doppio clic su **`Avvia kdd-agents.command`**
 nella cartella del progetto (puoi trascinarlo nel Dock), oppure
 
