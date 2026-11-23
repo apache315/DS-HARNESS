@@ -209,3 +209,23 @@ Cosa cambia rispetto alle bozze su Linear (KDD-29, KDD-30, progetto P-KDD-2):
   comando a parte, quello di oggi.
 - **Una sola pagina in più? No** (semplicità): proposta e anteprima stanno nel passo 2 che c'è già. Se la
   pagina locale verrà tolta (KDD-37), la logica resta in `join.py` e la CLI la usa uguale.
+
+## 9. Esiti
+
+### U.1 · codice fatto il 2026-11-24 (ramo `u1`, in attesa dell'approvazione del piano)
+
+- **`join.suggest(entities, children) -> Suggestion`** con la regola della sezione 3. `Suggestion.spec()`
+  dà la `JoinSpec`, oppure None se manca una chiave.
+- **`cli.py join A.csv B.csv`** scrive solo `unione.yaml`, con i motivi come commenti e `DA SCEGLIERE`
+  dove non propone. Non sovrascrive un `unione.yaml` che c'è già. L'unione resta `--spec … --out`.
+- **Criterio 1:** su `relational_synth` la proposta è uguale a `unione.yaml` del benchmark (test, anche
+  dal comando).
+- **Criterio 2:** nessuna proposta, con il motivo, in quattro casi (test):
+  - due candidate pari;
+  - nessun collegamento;
+  - più colonne di date;
+  - principale forse invertita.
+- **Criterio 6:** sulle tabelle IEEE dell'utente (120.000 e 53.543 righe) propone `TransactionID` per
+  entrambe, in 1,3 s. Le date mancano: `TransactionDT` è un numero di secondi, non una data.
+- **Criterio 5:** `make check` 638 test, quelli di `run_join` invariati.
+- **Da fare in U.2:** anteprima nella CLI e nella pagina, e menu della pagina già compilati con i motivi.
