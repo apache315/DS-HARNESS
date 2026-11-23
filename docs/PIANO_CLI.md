@@ -1,0 +1,198 @@
+# Piano · CLI dal vivo (KDD-44)
+
+Scritto il 2026-11-24, da approvare. Progetto Linear "CLI dal vivo" (P-KDD-3): KDD-34 stato del run,
+KDD-35 vista dal vivo, KDD-36 avvio guidato, KDD-37 futuro della pagina locale. KDD-52 (ragionamento di
+Gemma acceso per errore) è già fatto.
+
+## 1. Il problema
+
+Mentre un'analisi gira, oggi si vede solo il riepilogo finale di `cli.py run`, oppure si legge a mano
+`events.jsonl`. Eppure il file registra già quasi tutto: chiamate al modello con token e costo, ogni
+tool con argomenti ed esito, ogni script con tempo e memoria, inizio e fine di fasi e agenti, verifiche.
+Manca chi lo mostri dal vivo e chi guidi l'avvio. Obiettivo del progetto: "avere tutto sotto controllo
+mentre un'analisi gira: quale fase, quale agente, cosa sta scrivendo o eseguendo, quali file ha creato,
+quanto è costato".
+
+## 2. Vincoli (dal progetto, invariati)
+
+- La vista legge soltanto `events.jsonl`, `state.json`, `run.json` e gli artefatti: non cambia il run.
+- Chiudere la vista non ferma il run.
+- Funziona anche su un run finito, per rivedere cosa è successo.
+- Al massimo una dipendenza nuova, scaricata solo con il sì dell'utente.
+
+## 3. Le scelte
+
+### C.1 · Stato del run da `events.jsonl` (KDD-34)
+
+Il cuore, separato dalla grafica: `harness/run_state.py`, `RunState.update(run) -> RunState`.
+- **Lettura incrementale:** ricorda la posizione nel file e legge solo le righe nuove. Una riga a metà
+  (scritta mentre si legge) resta in attesa della lettura dopo.
+- **Stato:**
+  - fase e agente;
+  - step e tetto (`agent_start.max_steps`);
+  - ultimo tool, con argomenti ed esito;
+  - script in esecuzione o appena finito (esito, secondi, memoria);
+  - file di `artifacts/` e `scripts/`;
+  - token, costo e tempo per fase e totali;
+  - verifiche della fase (da `state.json`);
+  - esito finale.
+- **Un evento nuovo nell'harness, `script_start`** (script, tempo massimo), scritto prima di lanciare lo
+  script. Oggi `script_run` arriva solo alla fine, quindi uno script di due minuti sembrerebbe un blocco.
+  È l'unica modifica al codice del run.
+- **Attesa del modello:** `model_call` si scrive quando la risposta arriva. Tra un evento e l'altro la vista
+  mostra "il modello pensa da N s", calcolato dall'ultimo evento.
+
+### C.2 · La vista dal vivo (KDD-35)
+
+| | Sicurezza | Ottimizzazioni | Semplicità | Esito |
+|---|---|---|---|---|
+| **A. Rich** (`Live` e `Layout`) | Una dipendenza pura Python molto diffusa, più 2 piccole (markdown-it-py, mdurl); pygments c'è già | Ridisegna 4 volte al secondo leggendo solo le righe nuove | Vista di sola lettura in circa 200 righe; test su testo reso (`Console(record=True)`) | **Scelta** |
+| B. Textual | Più pacchetti (Rich compreso, più i plugin di markdown) | Simile | Un framework asincrono a eventi da imparare e testare con il suo pilota; serve se si vogliono pannelli che scorrono e si cliccano | Rimandata: si aggiunge sopra lo stesso `RunState` se Rich non basta |
+| C. Solo libreria standard (codici ANSI, `curses`) | Nessuna dipendenza | Simile | Molto codice per tabelle e colori; difficile da testare | Scartata |
+| D. Langfuse, Arize Phoenix | Docker e database, oppure strumentare il codice | Pesanti | Mostrano chiamate al modello, non fasi CRISP-DM | Scartate nel progetto |
+| E. La pagina locale con aggiornamento | Già c'è (R5.4) | — | Fuori dal terminale | È il tema di C.4 |
+
+**Tasti** (letti con `termios` e `select` della libreria standard, senza Textual):
+- `r` apre `report.html` quando c'è;
+- `f` passa all'anteprima del file successivo;
+- `q` esce dalla vista, e il run continua.
+
+**Come si avvia:**
+- `cli.py run …` in un terminale apre la vista. Il run gira in un processo a sé (`start_new_session`,
+  come fa la pagina), quindi chiudere la vista o premere Ctrl-C non lo ferma: alla domanda "Fermare anche
+  il run? [s/N]" si risponde.
+- Senza terminale (benchmark, script, `| tee`) l'uscita resta quella di oggi.
+- `cli.py watch runs/<id>` riapre la vista su un run in corso o finito.
+
+### C.3 · Avvio guidato (KDD-36)
+
+`cli.py run` senza `--data` o `--goal`, in un terminale, chiede uno alla volta:
+1. il file;
+2. l'obiettivo, con l'esempio e il suggerimento su risultato minimo e decisione (AF.1);
+3. le dichiarazioni facoltative: tempo, gruppo, colonne da escludere. Invio per saltarle.
+
+Poi:
+- **Con un modello in cloud:** mostra il mascheramento dei dati personali (la pausa `awaiting_confirmation`
+  di R4) e chiede "Confermi? [s/N]".
+- **Infine** parte la vista dal vivo.
+
+Usa `DataSpec`, `check_csv` e `run_preflight` di oggi: nessuna regola duplicata. Le domande si fanno con il
+modulo `Prompt` di Rich, quindi nessuna dipendenza in più.
+
+### C.4 · La pagina locale (KDD-37)
+
+Decisione dell'utente, dopo aver provato la CLI. Le tre strade:
+
+| | Costo | Quando |
+|---|---|---|
+| **Congelata:** resta com'è, solo correzioni e la parte sottile dell'Unione semplice | Basso | Proposta per ora |
+| Rifatta sullo stesso `RunState` (stesse informazioni della vista) | Medio | Se la usa anche chi non apre il terminale |
+| Tolta | Basso, ma si perde il doppio clic | Se la CLI basta |
+
+## 4. Le schermate
+
+I numeri sono quelli di un run vero di bench-pipeline su credit-g (`clean`, 2026-11-22, Gemma locale).
+
+### Vista dal vivo, durante la fase MODEL
+
+```
+┌ kdd-agents · credit_g.csv ─────────────────────────────── 01:04 · 42.864 token · 0,00 $ ┐
+│ Fasi              │ Modeler · step 2 di 20                    │ File                       │
+│ ✓ PLAN     8 s    │ ✓ write_file scripts/modello.py  4.908 car │ artifacts/                 │
+│ ✓ PREPARE 38 s    │ ▶ run_python scripts/modello.py           │   brief.json        0,3 KB │
+│ ▶ MODEL   18 s    │   in esecuzione da 3 s (max 62 s)         │   quality_report    2,4 KB │
+│ · REPORT          │                                           │   clean.parquet    25 KB   │
+│                   │ Verifiche di PREPARE: 10 su 10            │ scripts/                   │
+│                   │                                           │   profilo.py, prepara.py,  │
+│                   │                                           │   modello.py               │
+├───────────────────┴───────────────────────────────────────────┴────────────────────────────┤
+│ r report · f file · q esci (il run continua)                                               │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Run finito (anche con `cli.py watch` su un run vecchio)
+
+```
+┌ kdd-agents · credit_g.csv ───────────────────────────── approvato · 70 s · 44.091 token ┐
+│ Fasi                       │ Risultato                                                 │
+│ ✓ PLAN     2 step  3.270 t │ random_forest · ROC-AUC 0,790 [0,738-0,842]               │
+│ ✓ PREPARE  6 step 29.932 t │ sopra la baseline · risultato minimo 0,75 raggiunto       │
+│ ✓ MODEL    2 step  9.662 t │ Come usarlo: decision.json                                │
+│ ✓ REPORT   1 step  1.227 t │ Avvertenze: nessuna                                       │
+├────────────────────────────┴───────────────────────────────────────────────────────────┤
+│ r apri il report · f file · q esci                                                     │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Avvio guidato
+
+```
+$ uv run python cli.py run
+File CSV: data/credit_g.csv
+  ✓ 1.000 righe, 21 colonne
+Obiettivo (cosa prevedere, con quale colonna; facoltativi risultato minimo e decisione):
+> Prevedi i cattivi pagatori (class = bad). Metrica ROC-AUC, soglia 0.75.
+Dichiarazioni (Invio per saltare)
+  Colonna del tempo: 
+  Colonna del gruppo: 
+  Colonne da escludere: 
+Modello: Gemma locale (Unsloth Studio) · ✓ pronto
+Avvio… (vista dal vivo)
+```
+
+## 5. Criteri di accettazione
+
+Scritti prima di misurare.
+
+| # | Criterio | Come si verifica |
+|---|---|---|
+| 1 | Lo stato è giusto | Su un run registrato (pipeline e2e dei test) lo stato finale coincide con `state.json` e `metrics.json` (test) |
+| 2 | Righe a metà | Un `events.jsonl` troncato a metà riga non rompe niente; la riga si legge al giro dopo (test) |
+| 3 | Sola lettura | Dopo la vista nessun file del run è cambiato: hash prima e dopo (test) |
+| 4 | Chiudere non ferma | `q` o Ctrl-C con "no": il processo del run continua fino alla fine (test con un run registrato) |
+| 5 | Niente codici nascosti a schermo | Testo da agenti e file con sequenze di controllo (`\x1b[...`) mostrato ripulito (test) |
+| 6 | Senza terminale non cambia niente | Benchmark e `cli.py run … | cat`: stessa uscita di oggi |
+| 7 | Leggera | Su un run di IEEE (`events.jsonl` di centinaia di righe) ogni aggiornamento legge solo le righe nuove; CPU della vista sotto il 2% |
+| 8 | Avvio guidato senza regole doppie | Le risposte diventano gli stessi argomenti di `cli.py run`; gli errori sono quelli di `check_csv` e `DataSpec` (test) |
+
+## 6. Limiti dichiarati
+
+- L'uscita di uno script in esecuzione non si vede fino alla fine: la sandbox la scrive in file anonimi,
+  per non riempire la memoria. Si vedono il nome, i secondi e il tempo massimo.
+- La vista non mostra il ragionamento del modello, solo quello che fa.
+- Tasti e ridisegno sono per macOS e Linux, come la sandbox.
+
+## 7. Fasi
+
+| Fase | Cosa | Dipendenze | Gemma |
+|---|---|---|---|
+| C.1 · 1 sessione | `run_state.py`, evento `script_start`, test (criteri 1-3) | Nessuna | No |
+| C.2 · 1-2 sessioni | Vista con Rich, `cli.py watch`, tasti; test (4-7) | Rich, con il sì dell'utente prima di scaricarla | Un run di prova su credit-g (~3 min) |
+| C.3 · 1 sessione | Avvio guidato (8) | Nessuna in più | No |
+| C.4 | Decisione sulla pagina | — | — |
+
+## 8. Screening (sicurezza, ottimizzazioni, semplicità)
+
+Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
+
+- **Rich invece di Textual** (semplicità e sicurezza). La vista è di sola lettura: Rich dà la stessa resa
+  grafica con meno pacchetti, meno codice e test che leggono testo invece di pilotare un'app asincrona.
+  Textual resta possibile dopo, sopra lo stesso `RunState`, se servono pannelli che scorrono.
+- **Il run in un processo a sé** (sicurezza dei risultati): la vista non può bloccare né rallentare il run,
+  e chiuderla non lo ferma. È lo stesso schema della pagina locale.
+- **Testo ripulito prima di mostrarlo** (sicurezza): argomenti dei tool, anteprime e file vengono dagli
+  agenti e dai dati. Una sequenza di controllo del terminale potrebbe cambiare quello che si vede (testo
+  nascosto, titolo della finestra). Si tolgono tutti i caratteri di controllo tranne a capo e
+  tabulazione.
+- **Anteprima dei file con un tetto** (ottimizzazioni e sicurezza): JSON e script fino a 2 KB; dei dati
+  (`.parquet`, `.csv`) solo nome e dimensione. La vista non apre mai una tabella intera.
+- **Lettura incrementale** (ottimizzazioni): solo le righe nuove a ogni giro, mai tutto il file.
+- **Un solo evento nuovo nell'harness** (`script_start`) invece di registrare l'uscita degli script
+  mentre girano. Quella richiederebbe di cambiare la sandbox, che oggi scrive su file anonimi per una
+  ragione di sicurezza.
+- **Avvio guidato dentro `cli.py run`**, non un comando nuovo (semplicità): senza argomenti chiede, con gli
+  argomenti fa come oggi.
+- **Test senza dati dell'utente** (sicurezza): i run registrati per i test vengono dalla pipeline e2e con
+  dati sintetici, mai da IEEE, i cui `events.jsonl` contengono nomi di colonne e anteprime dei dati.
+- **Pagina locale congelata finché non si decide** (semplicità): due interfacce da far crescere insieme
+  costano il doppio.
