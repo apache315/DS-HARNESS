@@ -131,3 +131,26 @@ def test_a_remote_server_is_announced_and_a_key_over_plain_http_is_refused():
     )
     assert names(checks) == {"sandbox": True, "dati": False}
     assert "in chiaro" in format_checks(checks) and "https" in format_checks(checks)
+
+
+GEMMA_OFF = {"chat_template_kwargs": {"enable_thinking": False}}
+
+
+def test_reasoning_switched_on_by_leftover_options_stops_gemma_runs():
+    from harness.preflight import DEFAULT_BASE_URL, reasoning
+
+    left = reasoning(DEFAULT_BASE_URL, {})  # KDD-52: `{}` rimasto da un fornitore remoto
+    assert not left.ok and "togli la riga KDD_EXTRA_BODY" in left.detail
+    assert reasoning(DEFAULT_BASE_URL, GEMMA_OFF).ok
+    chosen = reasoning(DEFAULT_BASE_URL, {"chat_template_kwargs": {"enable_thinking": True}})
+    assert chosen.ok and "scelto" in chosen.detail
+    assert reasoning("https://integrate.api.nvidia.com/v1", {}).ok  # i remoti hanno il loro default
+
+
+def test_the_reasoning_check_is_part_of_the_environment_checks():
+    from harness.preflight import DEFAULT_BASE_URL
+
+    entry = {"id": MODEL, "context_length": 8192}
+    checks = check_environment(DEFAULT_BASE_URL, MODEL, fetch=fetch_of([entry]),
+                               sandbox_ok=lambda: True, extra_body={})  # fmt: skip
+    assert [c.name for c in failed(checks)] == ["ragionamento"]

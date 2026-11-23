@@ -148,6 +148,25 @@ def check_anthropic(
     return checks
 
 
+def reasoning(base_url: str, extra_body: dict[str, Any]) -> Check:
+    """Gemma su Unsloth Studio con il ragionamento acceso senza averlo chiesto (KDD-52).
+
+    Con 8.192 token di contesto il ragionamento può riempirlo da solo: in AF.2 il Modeler di IEEE
+    si è fermato al primo passo. Conta solo la scelta esplicita di `enable_thinking`.
+    """
+    kwargs = extra_body.get("chat_template_kwargs")
+    chosen = isinstance(kwargs, dict) and "enable_thinking" in kwargs
+    if base_url.rstrip("/") != DEFAULT_BASE_URL or chosen:
+        on = chosen and bool(kwargs["enable_thinking"])
+        return Check("ragionamento", True, "acceso, scelto" if on else "come da impostazioni")
+    return Check(
+        "ragionamento", False,
+        f"KDD_EXTRA_BODY={json.dumps(extra_body)} accende il ragionamento di Gemma senza averlo "
+        "chiesto: togli la riga KDD_EXTRA_BODY da .env (torna spento), oppure scrivi "
+        '{"chat_template_kwargs": {"enable_thinking": true}} se lo vuoi davvero',
+    )  # fmt: skip
+
+
 def check_environment(
     base_url: str,
     model: str,
@@ -157,9 +176,12 @@ def check_environment(
     client: ModelClient | None = None,
     fetch: Fetch = _fetch_json,
     sandbox_ok: Callable[[], bool] = sandbox_available,
+    extra_body: dict[str, Any] | None = None,
 ) -> list[Check]:
     checks = [_sandbox(sandbox_ok), data_destination(base_url, api_key)]
-    if not checks[-1].ok:
+    if extra_body is not None:
+        checks.append(reasoning(base_url, extra_body))
+    if not checks[1].ok:
         return checks
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:

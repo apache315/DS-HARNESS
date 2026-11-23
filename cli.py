@@ -129,7 +129,8 @@ def run_preflight(model: str, client: ModelClient | None = None) -> list[Check]:
     base_url, api_key = server_settings()
     if anthropic_provider():
         return check_anthropic(model, client, api_key=api_key, base_url=base_url)
-    return check_environment(base_url, model, api_key=api_key, client=client)
+    extra = json.loads(os.environ.get("KDD_EXTRA_BODY", DEFAULT_EXTRA_BODY))
+    return check_environment(base_url, model, api_key=api_key, client=client, extra_body=extra)
 
 
 def describe_server(model: str) -> dict | None:
