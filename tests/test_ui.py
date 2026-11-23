@@ -367,3 +367,28 @@ def test_with_a_remote_model_the_page_asks_to_confirm_before_going_on(page, tmp_
     assert status in (403, 404)  # senza token niente
     status, _, _ = request(server, "POST", "/run/ui-inesistente/confirm?t=" + TOKEN, b"")
     assert status == 404
+
+
+def test_back_to_local_gemma_after_a_remote_provider_reasoning_is_off_again(tmp_path, monkeypatch):
+    """KDD-52: il `{}` dei fornitori remoti, mostrato e rimandato dal modulo, restava a Gemma."""
+    from harness.ui import current_provider, settings_from, shown_extra_body
+
+    for key in ("KDD_PROVIDER", "KDD_BASE_URL", "KDD_MODEL", "KDD_API_KEY", "KDD_EXTRA_BODY"):
+        monkeypatch.delenv(key, raising=False)
+    app = App(tmp_path / "runs", launcher=None, check=lambda p: None, env_file=tmp_path / ".env")
+
+    def save(fields):
+        info = app.model_info()
+        current = {"provider": info["provider"], "base_url": info["base_url"],
+                   "api_key": cli.os.environ.get("KDD_API_KEY")}  # fmt: skip
+        app.save_settings(settings_from(fields, current))
+
+    save({"provider": "nvidia", "model": "nvidia/nemotron", "api_key": "nvapi-test"})
+    assert cli.os.environ["KDD_EXTRA_BODY"] == "{}" and current_provider() == "nvidia"
+    assert app.model_info()["extra_body"] == ""  # il default del fornitore non va nel modulo
+    # Il modulo di prima rimandava il valore che mostrava: anche così torna il default di Gemma.
+    save({"provider": "unsloth", "model": "", "extra_body": "{}"})
+    assert "KDD_EXTRA_BODY" not in (tmp_path / ".env").read_text()
+    assert shown_extra_body("unsloth") == ""
+    described = cli.build_client().describe()
+    assert described["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}

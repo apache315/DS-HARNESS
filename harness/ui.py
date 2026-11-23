@@ -222,6 +222,16 @@ def current_provider() -> str:
     return next((p for p, (_, u, _) in PROVIDERS.items() if u and u.rstrip("/") == url), "other")
 
 
+def shown_extra_body(provider: str) -> str:
+    """Il valore del campo nella pagina: vuoto se è quello del fornitore o il resto di un altro.
+
+    Mostrato e rimandato con il modulo, il `{}` dei fornitori remoti restava a Gemma (KDD-52).
+    """
+    extra = os.environ.get("KDD_EXTRA_BODY", "")
+    preset = PROVIDERS[provider][2].get("KDD_EXTRA_BODY")
+    return "" if extra == preset or (provider == "unsloth" and extra.strip() == "{}") else extra
+
+
 def settings_from(fields: dict[str, str], current: dict[str, Any]) -> dict[str, str | None]:
     """Fornitore, modello e chiave dal modulo, controllati prima di toccare `.env`.
 
@@ -260,6 +270,8 @@ def settings_from(fields: dict[str, str], current: dict[str, Any]) -> dict[str, 
         if not isinstance(parsed, dict):
             raise FormError("opzioni extra non valide: serve un oggetto JSON, per esempio {}")
         extra = json.dumps(parsed, ensure_ascii=True, separators=(",", ":"))  # una sola riga
+    if provider == "unsloth" and extra == "{}":  # resto di un fornitore remoto (KDD-52)
+        extra = ""
     values: dict[str, str | None] = dict.fromkeys(ENV_KEYS)
     values.update(PROVIDERS[provider][2])
     values.update(KDD_BASE_URL=url, KDD_MODEL=model or None, KDD_API_KEY=key)
@@ -341,7 +353,7 @@ class App:
                 "provider": provider, "provider_label": PROVIDERS[provider][0],
                 "providers": [(p, label) for p, (label, _, _) in PROVIDERS.items()],
                 "default_model": self.default_model, "has_key": bool(key),
-                "extra_body": os.environ.get("KDD_EXTRA_BODY", ""),
+                "extra_body": shown_extra_body(provider),
                 "destination": data_destination(url, key),
                 "editable": self.env_file is not None}  # fmt: skip
 
