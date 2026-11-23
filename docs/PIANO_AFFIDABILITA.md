@@ -336,3 +336,37 @@ compito di AF.2, che dovrà anche impedire allo script del Modeler di farlo da s
 - **Chi lo aveva:** anche `ieee-r56-3`, `ieee-tempo` e `ieee-af1` avevano il ragionamento acceso, come
   risulta dai loro manifest.
 - **Come è stato misurato AF.2:** con il ragionamento spento passato solo al comando, come nei benchmark.
+
+### AF.3 · codice fatto il 2026-11-24 (prove con Gemma da fare)
+
+**Cosa è cambiato:**
+- **Script** `agents/reference/importanza.py`: è `verifica.py` di AF.0, rinominato perché l'Evaluator scrive
+  già un suo `scripts/verifica.py`. Scrive `artifacts/importance.json`.
+- **`harness/importance.py`.** Dopo il Data Engineer (`post` della fase PREPARE) copia lo script in
+  `scripts/`, sempre dalla versione dell'harness, e lo esegue in sandbox con il tempo degli altri script
+  (`script_seconds`, almeno 120 s). Se non arriva in fondo il run prosegue.
+- **Regola** `schemas.combined_suspects`, con i numeri di AF.0.
+- **Verifica nuova della fase PREPARE** "nessuna colonna che regge da sola il risultato" (`minor`): nomina
+  le colonne e quanto si perde mescolandole; se lo script non è arrivato in fondo lo dice.
+- **Report:** la prima delle Avvertenze nomina le colonne, chiede "le informazioni di … erano note prima
+  dell'esito?" e dà la riga `exclude: [...]` per il file `--spec`. Il Reporter riceve la stessa avvertenza
+  nei FATTI.
+- **Sicurezza:** `importance.json` e `decision.json` li scrive solo l'harness (`write_file` li rifiuta).
+- **Benchmark:** bench-real, bench-public e bench-hidden confrontano il testo del report senza le entità
+  HTML (l'apostrofo di "dell'esito" diventava `&#x27;`) e falliscono se l'avvertenza compare dove non è
+  attesa (criterio 8). Bank grezza ora la attende su `duration` (criterio 7).
+- **Test:** i dati sintetici dei test end-to-end hanno tre colonne utili invece di una. Con una o due sole
+  colonne utili l'avvertenza scattava: è il limite dichiarato nella sezione 5, visto anche qui.
+
+**Prove senza Gemma**, sulle copie dei run già fatti (stessi `clean.parquet`, brief e split):
+
+| Run | Atteso | Trovato | Tempo |
+|---|---|---|---|
+| `leak_pair` (AF.0) | coppia | `netto` 0,33, `totale` 0,31; avvertenza nel report | 0,6 s |
+| `leak_late` (AF.0) | colonna | `giorni_ritardo` 0,21 (la seconda 0,06) | 0,6 s |
+| Bank grezza (R5) | colonna | `duration` 0,26 (la seconda 0,04) | 2,0 s |
+| Bank dichiarata, credit-g pulito, leak_numeric dopo la preparazione, pii_group | niente | niente | ≤ 1,3 s |
+| IEEE (`ieee-af2b`, split nel tempo) | niente | niente (la prima 0,014) | 54-56 s, picco 1,7 GB |
+
+**Da fare con Gemma** (quando il PC è libero): bench-hidden (criterio 7 dentro un run vero), IEEE una
+volta, bench-pipeline (token ≤ +5%). Poi AF.4.

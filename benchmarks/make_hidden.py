@@ -7,7 +7,7 @@ Uso: uv run python -m benchmarks.make_hidden && uv run python -m benchmarks.run_
 - `leak_late`: `giorni_ritardo` aggiornata dopo l'esito solo per il 30% delle righe; per le altre è
   il ritardo ordinario. Da sola AUC 0,78, sotto la soglia dello screening (0,9).
 Esito atteso scritto prima di misurare (PIANO_AFFIDABILITA, criterio 7): run approvato, con
-l'avvertenza del leakage combinato nel report. Prima di AF.3 manca: è il punto di partenza.
+l'avvertenza del leakage combinato nel report (AF.3).
 Stesso credit-g e stesso goal di bench-pipeline (`data/credit_g.csv`).
 """
 
@@ -20,13 +20,13 @@ import pandas as pd
 from benchmarks.make_benchmarks import load_source
 from benchmarks.make_real import reference
 from benchmarks.run_pipeline_benchmark import GOAL
+from harness.importance import QUESTION
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data" / "hidden"
 EXPECTED = ROOT / "expected_hidden"
 TARGET, POSITIVE = "class", "bad"
-# La domanda dell'avvertenza di AF.3: deve comparire nel report.
-WARNING = "erano note prima dell'esito"
+WARNING = QUESTION  # la domanda dell'avvertenza di AF.3: deve comparire nel report
 
 
 def leak_pair(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:

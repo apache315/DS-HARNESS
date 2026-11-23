@@ -60,6 +60,6 @@ ranked = sorted(({"column": c, "mean": round(float(a), 4), "std": round(float(s)
 out = {"schema_version": 1, "metric": scoring, "split": kind, "folds": len(scores), "rows": len(X),
        "rows_fit": max_fit, "validation": round(float(np.mean(scores)), 4), "importances": ranked,
        "seconds": round(time.monotonic() - started, 1)}
-json.dump(out, open("artifacts/verifica.json", "w"), indent=1)
+json.dump(out, open("artifacts/importance.json", "w"), indent=1)
 print(json.dumps({k: out[k] for k in ("metric", "folds", "validation", "seconds")}
                  | {"top": [(d["column"], d["mean"]) for d in ranked[:3]]}))

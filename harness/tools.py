@@ -32,7 +32,7 @@ MAX_QUERY_CHARS = MAX_RESULT_CHARS
 # Artefatti numerici o binari: li produce uno script eseguito, mai il modello con write_file.
 SCRIPT_ONLY_ARTIFACTS = {"metrics.json", "clean.parquet", "quality_report.json"}
 # Scritto solo dall'harness: decide se una fase è superata.
-HARNESS_ARTIFACTS = {"checks.json"}
+HARNESS_ARTIFACTS = {"checks.json", "importance.json", "decision.json"}
 QUERY_TIMEOUT_S = 20.0
 COMPACT_MARK = "[abbreviato] "  # marca del contesto compattato dal loop (loop.py)
 MAX_SCRIPT_S = 300

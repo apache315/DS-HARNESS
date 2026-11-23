@@ -27,6 +27,7 @@ from harness.decision import (
     recomputed_auc,
 )
 from harness.events import read_events
+from harness.importance import QUESTION, RESULT, load_importance, suspects
 from harness.ingest import load_ingest
 from harness.run import Run
 from harness.schemas import (
@@ -660,6 +661,25 @@ def check_leakage_screen(run: Run) -> list[CheckResult]:
     ]
 
 
+def check_combined_leakage(run: Run) -> list[CheckResult]:
+    """Una o due colonne che reggono da sole il risultato (AF.3): avvertenza, non blocco.
+
+    `importance.json` lo scrive l'harness dopo il Data Engineer (`importance.write_importance`).
+    """
+    if not (run.artifacts_dir / "clean.parquet").is_file():
+        return []
+    name, f = "nessuna colonna che regge da sola il risultato", f"artifacts/{RESULT}"
+    report = load_importance(run)
+    if report is None:
+        detail = "importanza per permutazione non calcolata: il leakage combinato non è verificato"
+        return [CheckResult(name, "minor", False, detail, f, category="leakage")]
+    found = suspects(report)
+    by_column = {i.column: i.mean for i in report.importances}
+    listed = ", ".join(f"{c} (perde {by_column[c]:.2f})" for c in found)
+    detail = f"{listed}: {QUESTION}?" if found else f"ok ({report.seconds:.0f} s)"
+    return [CheckResult(name, "minor", not found, detail, f, category="leakage")]
+
+
 def check_usefulness(run: Run) -> list[CheckResult]:
     """Il modello scelto deve distinguersi dalla baseline: assume una metrica più alta = meglio."""
     metrics = load_artifact(run, "metrics.json", Metrics)
@@ -779,7 +799,13 @@ def check_predictions(run: Run) -> list[CheckResult]:
 
 STAGE_CHECKS = {
     "plan": [check_brief],
-    "prepare": [check_scripts, check_report_columns, check_split, check_leakage_screen],
+    "prepare": [
+        check_scripts,
+        check_report_columns,
+        check_split,
+        check_leakage_screen,
+        check_combined_leakage,
+    ],
     "model": [check_metrics, check_usefulness, check_predictions],
     "evaluate": [check_review],
     "report": [check_narrative, check_report],

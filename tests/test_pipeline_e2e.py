@@ -152,13 +152,17 @@ def make_dataset(tmp_path_factory, kind="plain"):
     rng = np.random.default_rng(3)
     n = 500
     x = rng.normal(size=n)
-    y = np.where(x + rng.normal(scale=0.8, size=n) > 0.6, "bad", "good")
+    age = rng.integers(20, 70, n)
+    housing = rng.choice(["own", "rent", "free"], n)
+    # Più colonne utili, come nei dati veri: una o due sole farebbero scattare l'avvertenza di AF.3.
+    risk = x + (45 - age) / 14 + 0.9 * (housing == "rent")
+    y = np.where(risk + rng.normal(scale=0.8, size=n) > 0.6, "bad", "good")
     df = pd.DataFrame(
         {
-            "age": rng.integers(20, 70, n),
+            "age": age,
             "amount": rng.lognormal(7, 0.6, n).round(0),
             "signal": x.round(3),
-            "housing": rng.choice(["own", "rent", "free"], n),
+            "housing": housing,
             "class": y,
         }
     )
@@ -200,7 +204,7 @@ def test_whole_pipeline_with_real_loop_tools_sandbox_and_checks(dataset, tmp_pat
     state = load_state(run)
     all_checks = [c for st in state["stages"].values() for c in st["checks"]]
     assert all_checks and all(c["ok"] for c in all_checks), [c for c in all_checks if not c["ok"]]
-    for name in ("brief", "quality_report", "metrics", "review", "checks"):
+    for name in ("brief", "quality_report", "metrics", "review", "checks", "importance"):
         assert (run.artifacts_dir / f"{name}.json").is_file(), name
     assert (run.artifacts_dir / "clean.parquet").is_file() and (
         run.artifacts_dir / "report.html"

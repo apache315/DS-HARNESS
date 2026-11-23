@@ -297,6 +297,64 @@ class DecisionReport(BaseModel):
     chosen: DecisionPoint | None = None
 
 
+class Importance(BaseModel):
+    """Quanto si perde mescolando una colonna: media e deviazione tra i fold."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str
+    mean: float
+    std: float
+
+
+class ImportanceReport(BaseModel):
+    """`artifacts/importance.json`, da `scripts/importanza.py`, script fisso dell'harness (AF.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1]
+    metric: Literal["roc_auc", "r2", "f1_macro"]
+    split: Literal["random", "time", "group"]
+    folds: int = Field(ge=1)
+    rows: int
+    rows_fit: int
+    validation: float
+    importances: list[Importance]  # dalla più importante
+    seconds: float
+
+
+# Leakage combinato (AF.3): numeri fissati in AF.0, ognuno a metà tra il caso pulito più vicino e
+# il caso piantato più debole su 22 dataset e 5 seed (PIANO_AFFIDABILITA, sezione 7).
+LEAK_MIN_DROP = 0.17  # la metrica persa mescolando la colonna (o la coppia, sommata)
+LEAK_ALONE_BY = 3.0  # una colonna: almeno 3 volte la seconda
+LEAK_PAIR_SIMILAR = 0.7  # una coppia: la più debole almeno il 70% della più forte
+LEAK_PAIR_BY = 6.0  # e almeno 6 volte la terza
+
+
+def _beats(a: float, b: float, by: float) -> bool:
+    return b <= 0 or a >= by * b
+
+
+def combined_suspects(importances: list[Importance]) -> list[str]:
+    """Le colonne che reggono da sole il risultato: una, una coppia o nessuna.
+
+    Una combinazione che funziona solo insieme rende le due colonne ugualmente importanti:
+    mescolarne una qualunque la rompe.
+    """
+    ranked = sorted(importances, key=lambda i: -i.mean)
+    first, second, third = ([i.mean for i in ranked] + [0.0, 0.0, 0.0])[:3]
+    if first >= LEAK_MIN_DROP and _beats(first, second, LEAK_ALONE_BY):
+        return [ranked[0].column]
+    if (
+        second > 0
+        and second >= LEAK_PAIR_SIMILAR * first
+        and first + second >= LEAK_MIN_DROP
+        and _beats(second, third, LEAK_PAIR_BY)
+    ):
+        return [ranked[0].column, ranked[1].column]
+    return []
+
+
 Severity = Literal["blocker", "major", "minor"]
 Category = Literal["leakage", "validation", "data_quality", "overfitting", "metric", "other"]
 Agent = Literal["planner", "data_engineer", "modeler", "reporter"]
