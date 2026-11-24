@@ -323,3 +323,24 @@ def test_cli_without_a_command(monkeypatch, capsys):
     monkeypatch.setattr(KddApp, "run", lambda self: opened.append(self))
     assert cli.main([]) == 0 and len(opened) == 1
     assert opened[0].runs_dir == cli.Path("runs") and opened[0].env_file == cli.ROOT / ".env"
+
+
+def test_a_narrow_terminal_keeps_every_line_on_one_row(tmp_path, monkeypatch):
+    """Nel pannello stretto (72 colonne) niente righe spezzate: omini solo se c'è spazio."""
+    clean_env(monkeypatch)
+    monkeypatch.setenv("KDD_MODEL", "unsloth/gemma-4-26B-A4B-it-qat-GGUF")
+
+    async def go(width):
+        app = KddApp(tmp_path / "runs", lambda: OK, env_file=tmp_path / ".env")
+        async with app.run_test(size=(width, 30)) as pilot:
+            await settle(app, pilot)
+            model = app.model_text
+            return app.team_shown, model.plain, model.no_wrap, app.menu_labels()
+
+    team, line, no_wrap, menu = asyncio.run(go(72))
+    assert not team and no_wrap
+    assert "gemma-4-26B-A4B-it-qat-GGUF" in line and "unsloth/" not in line
+    assert "Unsloth Studio · locale" in line
+    assert all(len(x) <= 72 - 6 for x in menu)
+    team, *_ = asyncio.run(go(120))
+    assert team

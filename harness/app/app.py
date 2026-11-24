@@ -77,6 +77,9 @@ class KddApp(App):
         self.history: list[str] = []
         self.welcome = ""
         self.problem = ""
+        self.team_shown = False
+        self.model_text = Text()
+        self._last_menu: tuple[str, str, list] | None = None
         self.ready: bool | None = None
         self.last_checks: list[Check] = []
         self.current: RunSummary | None = None
@@ -122,12 +125,22 @@ class KddApp(App):
     def status(self, text: str) -> None:
         self.query_one("#status", Static).update(Text(printable(text)))
 
+    def on_resize(self) -> None:
+        """Al cambio di larghezza omini e descrizioni del menu si adattano: niente righe a capo."""
+        self.show_banner()
+        if self._last_menu:
+            menu = self.query_one("#menu", OptionList)
+            highlighted = menu.highlighted
+            self.menu(*self._last_menu)
+            menu.highlighted = highlighted
+
     def show_banner(self) -> None:
         lines = logo()
-        art = Text()
+        art = Text(no_wrap=True, overflow="ellipsis")
+        self.team_shown = self.size.width >= len(lines[0]) + 18  # 5 omini e i margini
         for i, line in enumerate(lines):
             art.append(" " + line, style=f"bold {AMBER}")
-            if i == 1:
+            if i == 1 and self.team_shown:
                 art.append("    ")
                 for color in TEAM:
                     art.append("█ ", style=color)
@@ -139,20 +152,25 @@ class KddApp(App):
     def model_line(self) -> None:
         """Una riga: nome del modello, fornitore, dove gira, stato."""
         provider = current_provider()
-        name = os.environ.get("KDD_MODEL") or self.default_model
-        where = PROVIDERS[provider][0]
-        if provider == "other":
-            where = f"{where} · {os.environ.get('KDD_BASE_URL', DEFAULT_BASE_URL)}"
+        name = (os.environ.get("KDD_MODEL") or self.default_model).rsplit("/", 1)[-1]
+        where = PROVIDERS[provider][0].split(",")[0]  # "Unsloth Studio", senza "su questo computer"
+        if provider in LOCAL:
+            where += " · locale"
+        elif provider == "other":
+            where = f"{os.environ.get('KDD_BASE_URL', DEFAULT_BASE_URL)}"
         state, color = {None: ("controllo…", "yellow"), True: ("pronto", "green"),
                         False: ("non pronto", "red")}[self.ready]  # fmt: skip
-        line = Text()
+        line = Text(no_wrap=True, overflow="ellipsis")
         line.append(" ● ", style=color)
         line.append("Modello  ", style="dim")
         line.append(printable(name), style="bold")
         line.append(printable(f" · {where}"), style="dim")
         if provider in CLOUD:
             line.append(" · in cloud: i dati escono dal computer", style="yellow")
+        if provider == "other":
+            line.append(" · server compatibile OpenAI", style="dim")
         line.append(f"   {state}", style=f"bold {color}")
+        self.model_text = line
         self.query_one("#model", Static).update(line)
         self.welcome = "\n".join(logo()) + f"\n{SUBTITLE}\n" + line.plain
 
@@ -216,14 +234,20 @@ class KddApp(App):
     def menu(self, view: str, title: str, items: list[tuple[str, str, str, Any]]) -> None:
         """Voci (azione, nome, descrizione, valore); azione "" = intestazione non selezionabile."""
         self._view = view
+        self._last_menu = (view, title, items)
         self.query_one("#title", Static).update(Text(printable(title), style="bold"))
+        room = max(self.size.width - 8, 20)  # margini, bordo e barra di scorrimento
         menu = self.query_one("#menu", OptionList)
         menu.clear_options()
         self._items = []
         for action, name, desc, value in items:
-            text = Text(printable(name), style="dim italic" if not action else "")
+            text = Text(printable(name), style="dim italic" if not action else "", no_wrap=True,
+                        overflow="ellipsis")  # fmt: skip
             if desc:
                 text.append(" " * max(2, 24 - len(name)) + printable(desc), style="dim")
+            if len(text) > room:  # una voce sta sempre su una riga
+                text.truncate(room - 1)
+                text.append("…", style="dim")
             menu.add_option(Option(text, disabled=not action))
             self._items.append((action, value))
         menu.highlighted = next((i for i, (a, _) in enumerate(self._items) if a), None)
