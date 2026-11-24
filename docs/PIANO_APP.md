@@ -407,3 +407,45 @@ Piano di implementazione: `docs/superpowers/plans/2026-11-24-app-a2.md`.
   - "1.000" all'italiana nei costi.
 - **`make check`:** 732 test.
 
+### A.3 · fatta il 2026-11-24 (tag `a.3`)
+
+Piano di implementazione: `docs/superpowers/plans/2026-11-24-app-a3.md`.
+
+- **Il run nell'app.** "Avvia l'analisi", `cli.py run` e `cli.py resume` in un terminale lanciano
+  `cli.py run … --no-live --run-id <id>` in un processo a sé, e l'app lo segue: legge `RunReader` 4
+  volte al secondo e solo le righe nuove.
+  - **Storico** (`harness/app/transcript.py`): una riga per fase, tool e script.
+  - **Riga viva:** "✻ Data Engineer pensa… 12 s · step 3 di 25 · 16.640 token", oppure lo script in
+    sandbox.
+  - **Alla fine** la scheda del risultato: esito, domanda, metrica con l'intervallo, baseline e
+    soglia, modello, tempi delle fasi. Poi un menu: report · file · ufficio · nuova analisi · home.
+  - **Pausa del mascheramento:** si conferma dall'app (`resume --confirm-pii`).
+  - **Stop:** `ctrl-c` o `/stop` lo chiedono prima.
+  - **Uscita durante un run:** il run continua, e si dice come riaprirlo (`watch`, o "Segui il run"
+    in Analisi passate).
+  - **Errori iniziali:** se il run si ferma ai controlli, l'app mostra l'uscita del comando.
+- **`/web` (O.3):** lancia la pagina locale, ne legge l'indirizzo con il token e apre l'ufficio del
+  run nel browser. La pagina si chiude con l'app.
+- **Andati via:** `harness/live.py` (vista Rich), `harness/guided.py` (avvio guidato di C.3), con i
+  loro test. Il testo per lo schermo è in `harness/text.py`.
+- **Revisione indipendente:** un problema critico, cinque importanti e diversi minori, corretti con un
+  test ciascuno.
+  - *Critico:* la ripresa dopo la conferma rileggeva la pausa vecchia e si fermava, e un secondo
+    "Conferma" lanciava due riprese. Ora il log vecchio si legge e si salta prima del lancio; fine e
+    pausa contano solo se viste da questa app.
+  - `--runs-dir` ignorato, e `--run=…` non riconosciuto: ora la cartella del run viene da argparse.
+  - Esc non funzionava sulla scheda di un'analisi passata: il run in corso ha una vista sua.
+  - I log temporanei restavano: ora si cancellano alla fine, e si tengono solo per un run lasciato
+    in corso (il percorso è stampato).
+  - Un secondo run partiva sopra il primo: ora è rifiutato finché il primo gira.
+  - *Minori:*
+    - "Interrotto" invece di "In corso" sulla scheda di un run fermato;
+    - YAML delle dichiarazioni cancellato anche se il run non parte;
+    - `/web` che non parte lo dice, e non apre due pagine;
+    - la pagina nello stesso gruppo di processi dell'app;
+    - `watch` senza terminale stampa la scheda;
+    - `run --data x.csv` senza obiettivo apre la procedura su quel file;
+    - l'uscita di `cli.py` è di nuovo quella del run;
+    - "Segui il run" per un run ancora in corso in Analisi passate.
+- **`make check`:** 735 test.
+

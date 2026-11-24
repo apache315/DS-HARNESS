@@ -2,8 +2,8 @@
 
 Comandi: `run` (pipeline completa su un CSV), `resume` (riprende un run interrotto), `run-agent`
 (un solo agente), `doctor` (controlla che sandbox, server e modello siano pronti).
-Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."; `run` senza argomenti, in un
-terminale, li chiede uno alla volta (avvio guidato).
+Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."; in un terminale `cli.py` da
+solo apre l'app (docs/PIANO_APP.md), e `run`, `resume` e `watch` si seguono lì.
 """
 
 import argparse
@@ -465,18 +465,31 @@ def in_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def open_app(registry: ToolRegistry, **kw) -> int:
-    """L'app nel terminale; con un run lasciato in corso, come riaprirlo."""
+def open_app(registry: ToolRegistry, runs_dir: Path = Path("runs"), **kw) -> int:
+    """L'app nel terminale. Con un run seguito l'uscita è la sua; se continua, come riaprirlo."""
     from harness.app.app import KddApp  # solo qui: i comandi senza terminale non caricano Textual
 
     default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
-    app = KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
+    app = KddApp(runs_dir, lambda: model_checks(registry), env_file=ROOT / ".env",
                  default_model=default_model, check=check_csv, **kw)  # fmt: skip
     app.run()
     if app.left_running is not None:
-        print(
-            f"Il run continua: per seguirlo di nuovo, uv run python cli.py watch {app.left_running}"
-        )
+        print(f"Il run continua. Per seguirlo: uv run python cli.py watch {app.left_running}")
+        if app.left_log is not None:
+            print(f"Uscita del run: {app.left_log}")
+    if app.left_awaiting is not None:
+        print("Il run aspetta la conferma del mascheramento. Per proseguire:\n"
+              f"  uv run python cli.py resume --run {app.left_awaiting} --confirm-pii")  # fmt: skip
+    return app.run_code or 0
+
+
+def print_card(root: Path) -> int:
+    """`watch` senza terminale: la scheda del risultato come testo."""
+    from harness.app.transcript import result_card
+    from harness.run_state import RunReader
+
+    for text, _ in result_card(root, RunReader(root).update()):
+        print(text)
     return 0
 
 
@@ -533,7 +546,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
     rs.add_argument("--confirm-pii", action="store_true", help=CONFIRM_HELP)
     rs.add_argument("--no-live", action="store_true", help=NO_LIVE_HELP)
-    w = sub.add_parser("watch", help="segue dal vivo un run in corso, o rivede uno finito")
+    w = sub.add_parser("watch", help="segue nell'app un run in corso, o rivede uno finito")
     w.add_argument("run", type=Path, help="cartella del run, es. runs/<id>")
     u = sub.add_parser("ui", help="pagina locale per lanciare e seguire un run (solo 127.0.0.1)")
     u.add_argument("--runs-dir", type=Path, default=Path("runs"))
@@ -578,18 +591,23 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     if args.command == "watch":
         if not (args.run / "events.jsonl").is_file():
             parser.error(f"nessun run in {args.run}")
-        return open_app(registry, watch=args.run)
+        if not in_terminal():
+            return print_card(args.run)
+        return open_app(registry, runs_dir=args.run.parent, watch=args.run)
 
     given = sys.argv[1:] if argv is None else argv
     if args.command == "run" and (args.data is None or args.goal is None):
         if not in_terminal():
-            parser.error(
-                "servono --data e --goal; in un terminale `run` senza argomenti apre l'app"
-            )
-        return open_app(registry, start="new")
+            parser.error("servono --data e --goal (in un terminale `run` da solo apre l'app)")
+        return open_app(registry, runs_dir=args.runs_dir, start="new", start_data=args.data)
     live = args.command in ("run", "resume") and not args.no_live and client is None
     if live and in_terminal():
-        return open_app(registry, follow=given)
+        if args.command == "resume":
+            return open_app(registry, runs_dir=args.run.parent, follow=given, follow_root=args.run)
+        run_id = args.run_id or Run.new_id()  # la cartella la decide argparse, come nel run
+        argv = given if args.run_id else [*given, "--run-id", run_id]
+        return open_app(registry, runs_dir=args.runs_dir, follow=argv,
+                        follow_root=args.runs_dir / run_id)  # fmt: skip
 
     if args.command in ("run", "resume"):
         return _pipeline_command(args, parser, registry, client)

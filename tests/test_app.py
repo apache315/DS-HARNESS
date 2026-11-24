@@ -356,7 +356,8 @@ def test_run_resume_and_watch_in_a_terminal_open_the_app(tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr(KddApp, "run", lambda self: opened.append(self))
     argv = ["run", "--data", "data/x.csv", "--goal", "Prevedi esito = bad."]
-    assert cli.main(argv) == 0 and opened[-1]._follow == argv
+    assert cli.main(argv) == 0 and opened[-1]._follow[:5] == argv
+    assert opened[-1]._follow_root.parent == cli.Path("runs")  # la cartella da argparse
     assert cli.main(["resume", "--run", str(tmp_path)]) == 0
     assert opened[-1]._follow == ["resume", "--run", str(tmp_path)]
     (tmp_path / "events.jsonl").write_text("")

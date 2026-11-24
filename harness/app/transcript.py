@@ -92,9 +92,11 @@ def live_line(state: RunState, now: datetime) -> str:
     return printable(f"✻ {who} pensa… {since} s · step {max(state.step, 1)}{cap} · {tokens}")
 
 
-def result_card(root: Path, state: RunState) -> list[Line]:
+def result_card(root: Path, state: RunState, interrupted: bool = False) -> list[Line]:
     """La scheda finale: esito, domanda, metrica e intervallo, baseline e soglia, modello."""
     label, color = OUTCOME.get(state.status, (state.status, ""))
+    if interrupted:  # il processo è uscito senza un esito: niente "in corso"
+        label, color = "interrotto", "red"
     end = state.last_event
     took = clock(_seconds(state.started, end))
     tokens = it_number(state.input_tokens + state.output_tokens)

@@ -3,11 +3,21 @@
 import json
 from datetime import UTC, datetime
 
+import pytest
+
 from harness.app.transcript import lines, live_line, result_card
 from harness.run_state import RunReader, RunState, ScriptView, StageView, ToolView
 from tests.test_run_state import lines_of, recorded  # noqa: F401  fixture del run registrato
 
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def logs_in_the_test_folder(tmp_path, monkeypatch):
+    """I log temporanei dei run (anche quelli tenuti apposta) nella cartella del test."""
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 def replay(recorded, tmp_path):  # noqa: F811
@@ -271,3 +281,187 @@ def test_watch_on_a_finished_run_shows_the_card_without_a_process(recorded, tmp_
     clean_env(monkeypatch)
     app, menu, _ = run_in_app(tmp_path, Launcher(None, tmp_path), watch=recorded)
     assert any("Approvato" in line for line in app.history) and app.proc is None
+
+
+# ---------- correzioni della revisione di A.3 ----------
+def test_after_confirm_the_resumed_run_is_followed_not_the_old_pause(
+    recorded,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    """Revisione, punto 1: la ripresa non deve rileggere la pausa vecchia e fermarsi lì."""
+    clean_env(monkeypatch)
+    runs = tmp_path / "runs"
+    root = runs / "20261124-120000-pausa"
+    root.mkdir(parents=True)
+    events = (recorded / "events.jsonl").read_text().splitlines()
+    pause = [*events[:2], '{"kind": "awaiting_confirmation", "ts": "2026-11-24T10:00:01+00:00"}']
+    (root / "events.jsonl").write_text("\n".join(pause) + "\n")
+    (root / "state.json").write_text('{"status": "awaiting_confirmation", "stages": {}}')
+    resume = """
+import pathlib, shutil, sys, time
+src, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+time.sleep(0.5)  # controlli e ingresso prima di scrivere
+for name in ("artifacts", "scripts"):
+    shutil.copytree(src / name, root / name, dirs_exist_ok=True)
+for line in (src / "events.jsonl").read_bytes().splitlines(keepends=True)[2:]:
+    with (root / "events.jsonl").open("ab") as f:
+        f.write(line)
+shutil.copy2(src / "state.json", root / "state.json")
+"""
+    launcher = Launcher(recorded, runs, script=resume)
+    app, menu, _ = run_in_app(tmp_path, launcher, follow=["resume", "--run", str(root)],
+                              follow_root=root)  # fmt: skip
+    assert app._view == "result" and any("Approvato" in line for line in app.history)
+    assert len(launcher.calls) == 1
+
+
+def test_runs_dir_and_run_equals_form_come_from_the_parser(tmp_path, monkeypatch):
+    """Revisione, punti 2 e 3: la cartella del run viene da argparse, non da una ricerca in argv."""
+    import cli
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    opened = []
+    monkeypatch.setattr(KddApp, "run", lambda self: opened.append(self))
+    other = tmp_path / "altrove"
+    cli.main(["run", "--data", "x.csv", "--goal", "g", "--runs-dir", str(other), "--run-id", "r1"])
+    assert opened[-1]._follow_root == other / "r1" and opened[-1].runs_dir == other
+    cli.main(["resume", f"--run={tmp_path / 'r2'}"])
+    assert opened[-1]._follow_root == tmp_path / "r2" and "--run-id" not in opened[-1]._follow
+
+
+def test_escape_on_a_past_run_goes_back_to_the_list(recorded, tmp_path, monkeypatch):  # noqa: F811
+    """Revisione, punto 4."""
+    clean_env(monkeypatch)
+    runs = tmp_path / "runs"
+    __import__("shutil").copytree(recorded, runs / "20261124-101451-5cbc")
+
+    async def go():
+        app = KddApp(runs, lambda: OK, env_file=tmp_path / ".env")
+        async with app.run_test(size=(110, 40)) as pilot:
+            await until(pilot, lambda: app.ready is not None)
+            await pilot.pause(0.2)
+            for key in ["down", "enter", "enter", "escape"]:
+                await pilot.press(key)
+                await pilot.pause(0.2)
+            return app._view
+
+    assert asyncio.run(go()) == "runs"
+
+
+def test_the_run_log_is_removed_when_the_run_ends(recorded, tmp_path, monkeypatch):  # noqa: F811
+    """Revisione, punto 5: nessun log lasciato nella cartella temporanea."""
+    clean_env(monkeypatch)
+    launcher = Launcher(recorded, tmp_path / "runs")
+    app, _, _ = run_in_app(tmp_path, launcher, follow=ARGV)
+    assert app._run_log is None or not app._run_log.exists()
+
+
+def test_a_second_run_is_refused_while_one_is_running(recorded, tmp_path, monkeypatch):  # noqa: F811
+    """Revisione, punto 6."""
+    clean_env(monkeypatch)
+    launcher = Launcher(recorded, tmp_path / "runs", stop='"stage_start"')
+    app, _, _ = run_in_app(tmp_path, launcher, keys=[*"/nuova", "enter"], follow=ARGV,
+                           wait=lambda app: app.reader is not None)  # fmt: skip
+    try:
+        assert len(launcher.calls) == 1
+        assert any("già un run in corso" in line for line in app.history)
+    finally:
+        os.killpg(launcher.procs[0].pid, signal.SIGKILL)
+        launcher.procs[0].wait()
+
+
+def test_a_stopped_run_ends_with_interrupted_not_in_corso(recorded, tmp_path, monkeypatch):  # noqa: F811
+    """Revisione, punto 8."""
+    clean_env(monkeypatch)
+    launcher = Launcher(recorded, tmp_path / "runs", stop='"stage_start"')
+    app, _, _ = run_in_app(tmp_path, launcher, keys=["ctrl+c", "enter"], follow=ARGV,
+                           wait=lambda app: app.reader is not None)  # fmt: skip
+
+    launcher.procs[0].wait(timeout=5)
+    text = "\n".join(app.history)
+    assert "In corso ·" not in text
+
+
+def test_esci_and_ctrl_c_no_leave_the_run_running(recorded, tmp_path, monkeypatch):  # noqa: F811
+    """Criterio 6, revisione punto 15: anche /esci e ctrl-c con "No"."""
+    clean_env(monkeypatch)
+    for keys in ([*"/esci", "enter"], ["ctrl+c", "down", "enter"]):
+        launcher = Launcher(recorded, tmp_path / "runs", stop='"stage_start"')
+        app, _, alive = run_in_app(tmp_path, launcher, keys=keys, follow=ARGV,
+                                   wait=lambda app: app.reader is not None)  # fmt: skip
+        proc = launcher.procs[0]
+        try:
+            assert proc.poll() is None
+        finally:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
+def test_a_run_still_going_can_be_followed_from_past_runs(recorded, tmp_path, monkeypatch):  # noqa: F811
+    """Revisione, punto 11: da Analisi passate si segue un run ancora in corso."""
+    clean_env(monkeypatch)
+    runs = tmp_path / "runs"
+    root = runs / "20261124-130000-vivo"
+    root.mkdir(parents=True)
+    (root / "run.json").write_text('{"input": {"file": "dati.csv"}}')
+    head = (recorded / "events.jsonl").read_text().splitlines()[:6]
+    (root / "events.jsonl").write_text("\n".join(head) + "\n")
+
+    async def go():
+        app = KddApp(runs, lambda: OK, env_file=tmp_path / ".env")
+        async with app.run_test(size=(110, 40)) as pilot:
+            await until(pilot, lambda: app.ready is not None)
+            await pilot.pause(0.2)
+            for key in ["down", "enter", "enter"]:
+                await pilot.press(key)
+                await pilot.pause(0.2)
+            labels = app.menu_labels()
+            await pilot.press("enter")  # Segui il run
+            await pilot.pause(0.3)
+            return labels, app._view, app.run_root
+
+    labels, view, followed = asyncio.run(go())
+    assert labels[0].startswith("Segui il run") and view == "live" and followed == root
+
+
+def test_web_that_cannot_start_says_so(tmp_path, monkeypatch):
+    """Revisione, punto 12."""
+    clean_env(monkeypatch)
+
+    def broken(argv):
+        raise OSError("niente")
+
+    async def go():
+        app = KddApp(tmp_path / "runs", lambda: OK, env_file=tmp_path / ".env",
+                     web_launcher=broken)  # fmt: skip
+        app.run_root = tmp_path / "runs" / "x"
+        async with app.run_test(size=(110, 40)) as pilot:
+            await pilot.pause()
+            for key in [*"/web", "enter"]:
+                await pilot.press(key)
+            await pilot.pause()
+            return app.history
+
+    assert any("pagina locale non è partita" in line for line in asyncio.run(go()))
+
+
+def test_cli_watch_without_a_terminal_prints_the_card(recorded, monkeypatch, capsys):  # noqa: F811
+    """Revisione, punto 13: watch senza terminale non apre Textual."""
+    import cli
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    assert cli.main(["watch", str(recorded)]) == 0
+    assert "Approvato" in capsys.readouterr().out
+
+
+def test_run_with_data_but_no_goal_keeps_the_file(tmp_path, monkeypatch):
+    import cli
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    opened = []
+    monkeypatch.setattr(KddApp, "run", lambda self: opened.append(self))
+    cli.main(["run", "--data", "data/credit_g.csv"])
+    assert opened[-1]._start == "new" and opened[-1]._start_data == cli.Path("data/credit_g.csv")
