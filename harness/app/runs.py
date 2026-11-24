@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harness.live import OUTCOME, printable
+from harness.text import OUTCOME, printable
 
 STAMP = re.compile(r"\d{8}-\d{6}")
 OWN_PREFIXES = ("", "ui-")  # lanciati dall'utente: da riga di comando, dall'app o dalla pagina

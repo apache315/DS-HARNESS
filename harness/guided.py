@@ -5,14 +5,13 @@ dagli stessi controlli: `check_csv` per il file, `DataSpec` per le dichiarazioni
 nomi delle colonne. Nessuna regola ripetuta qui. Piano: docs/PIANO_CLI.md, sezione 3.
 """
 
-import csv
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import ValidationError
 
-from harness.live import printable
+from harness.app.wizard import clean_path, columns_line  # noqa: F401
 from harness.schemas import DataSpec
 
 GOAL_HINT = (
@@ -23,8 +22,6 @@ GOAL_HINT = (
 )
 GOAL_PROMPT = "Obiettivo: "
 GOAL_EMPTY = "  ✗ serve l'obiettivo: senza, il run non sa cosa prevedere"
-COLUMNS_SHOWN = 12
-HEADER_BYTES = 64 * 1024
 
 
 @dataclass
@@ -32,29 +29,6 @@ class Answers:
     data: Path
     goal: str
     spec: DataSpec | None
-
-
-def clean_path(text: str) -> Path:
-    """Il percorso come arriva trascinando un file nel Terminale: tra apici o con `\\ `."""
-    text = text.strip()
-    if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"":
-        text = text[1:-1]
-    return Path(text.replace("\\ ", " ")).expanduser()
-
-
-def columns_line(path: Path) -> str:
-    """Quante colonne e i primi nomi, dalla prima riga: aiutano a rispondere alle dichiarazioni."""
-    with path.open("rb") as f:
-        head = f.read(HEADER_BYTES).decode("utf-8", errors="replace")
-    first = head.splitlines()[0] if head else ""
-    try:
-        dialect = csv.Sniffer().sniff(first, delimiters=",;\t|")
-        names = next(csv.reader([first], dialect))
-    except (csv.Error, StopIteration):
-        names = first.split(",")
-    shown = ", ".join(printable(n.strip()) for n in names[:COLUMNS_SHOWN])
-    more = ", …" if len(names) > COLUMNS_SHOWN else ""
-    return f"{len(names)} colonne: {shown}{more}"
 
 
 def _names(text: str) -> list[str]:

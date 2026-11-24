@@ -32,6 +32,7 @@ from harness.app.commands import COMMANDS, HINT, parse
 from harness.app.runs import RunSummary, count_bench, label, list_runs
 from harness.app.wizard import (
     Column,
+    clean_path,
     compose_goal,
     csv_files,
     number_text,
@@ -40,12 +41,10 @@ from harness.app.wizard import (
     summarize,
     summarize_all,
 )
-from harness.guided import clean_path
-from harness.live import OUTCOME, file_preview, printable
-from harness.live import _size as size_text
 from harness.preflight import DEFAULT_BASE_URL, FIX, Check, failed, format_checks, list_models
 from harness.run_state import RunReader
 from harness.schemas import DataSpec
+from harness.text import OUTCOME, file_preview, printable, size_text
 from harness.ui import PROVIDERS, FormError, current_provider, settings_from, write_env
 
 SUBTITLE = "analisi di dati tabellari, fatta da agenti e verificata dal codice"
