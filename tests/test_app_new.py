@@ -1,6 +1,8 @@
 """La procedura "Nuova analisi" nell'app (docs/PIANO_APP.md, A.2), con il pilota di Textual."""
 
 import asyncio
+import subprocess
+import sys
 import time
 
 import duckdb
@@ -18,14 +20,25 @@ def dataset(folder):
     return path
 
 
+class Recorder:
+    """Lanciatore finto: registra gli argomenti del run, e il processo finisce subito."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, log):
+        self.calls.append(argv)
+        return subprocess.Popen([sys.executable, "-c", "pass"])
+
+
 def drive(tmp_path, keys, extra=None):
-    """Home → Nuova analisi e poi i tasti; restituisce l'app (con return_value) e cosa si vedeva."""
+    """Home → Nuova analisi e poi i tasti; restituisce l'app (con i lanci registrati)."""
     data = dataset(tmp_path / "data")
     seen = {}
 
     async def go():
         app = KddApp(tmp_path / "runs", lambda: OK, env_file=tmp_path / ".env",
-                     data_dirs=[tmp_path / "data"])  # fmt: skip
+                     data_dirs=[tmp_path / "data"], launcher=Recorder())  # fmt: skip
         async with app.run_test(size=(110, 40)) as pilot:
             await settle(app, pilot)
             for key in ["enter", *keys]:  # "enter" sceglie Nuova analisi
@@ -66,7 +79,8 @@ def test_the_whole_procedure_gives_the_arguments_of_cli_run(tmp_path, monkeypatc
         "enter",
     ]  # fmt: skip  riepilogo: avvia
     app, data, _ = drive(tmp_path, keys)
-    assert app.return_value == ["run", "--data", str(data.resolve()), f"--goal={GOAL_F1}"]
+    assert app.launcher.calls[0][:4] == ["run", "--data", str(data.resolve()),
+                                         f"--goal={GOAL_F1}"]  # fmt: skip
     assert app.spec_file is None
 
 
@@ -93,7 +107,8 @@ def test_the_goal_can_be_edited_by_hand_and_wins(tmp_path, monkeypatch):
     ]  # fmt: skip  avvia
     app, _, _ = drive(tmp_path, keys)
     assert (
-        app.return_value[-1] == "--goal=Prevedi esito = good. Metrica ROC-AUC. Usa anche le date."
+        app.launcher.calls[0][3]
+        == "--goal=Prevedi esito = good. Metrica ROC-AUC. Usa anche le date."
     )
 
 
@@ -140,7 +155,7 @@ def test_declarations_go_through_dataspec(tmp_path, monkeypatch):
     assert any(
         "la colonna del tempo non può stare anche in exclude" in line for line in app.history
     )
-    assert seen["view"] == "w_spec" and app.return_value is None
+    assert seen["view"] == "w_spec" and app.launcher.calls == []
 
 
 def test_unreadable_file_falls_back_to_a_written_goal(tmp_path, monkeypatch):
@@ -223,7 +238,7 @@ def test_a_slow_old_file_does_not_take_over(tmp_path, monkeypatch):
 
     async def go():
         app = KddApp(tmp_path / "runs", lambda: OK, env_file=tmp_path / ".env",
-                     data_dirs=[tmp_path / "data"])  # fmt: skip
+                     data_dirs=[tmp_path / "data"], launcher=Recorder())  # fmt: skip
         async with app.run_test(size=(110, 40)) as pilot:
             await settle(app, pilot)
             await pilot.press("enter")  # Nuova analisi

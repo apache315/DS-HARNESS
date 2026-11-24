@@ -74,17 +74,22 @@ def list_runs(runs_dir: Path, limit: int = 30, bench: bool = False) -> list[RunS
             break
         if root.name.startswith("join-") or not (root / "run.json").is_file():
             continue
-        state = _json(root / "state.json")
-        source = _json(root / "run.json").get("input") or {}
-        status = str(state.get("status") or "running")
-        out.append(RunSummary(
-            run_id=printable(root.name), root=root,
-            data=printable(str(source.get("file", "") if isinstance(source, dict) else "")),
-            goal=printable(str(state.get("goal") or "")),
-            status=STATUS.get(status, status),
-            result=_result(_json(root / "artifacts" / "metrics.json")),
-        ))  # fmt: skip
+        out.append(summary(root))
     return out
+
+
+def summary(root: Path) -> RunSummary:
+    """Il riassunto di un run dai suoi file piccoli."""
+    state = _json(root / "state.json")
+    source = _json(root / "run.json").get("input") or {}
+    status = str(state.get("status") or "running")
+    return RunSummary(
+        run_id=printable(root.name), root=root,
+        data=printable(str(source.get("file", "") if isinstance(source, dict) else "")),
+        goal=printable(str(state.get("goal") or "")),
+        status=STATUS.get(status, status),
+        result=_result(_json(root / "artifacts" / "metrics.json")),
+    )  # fmt: skip
 
 
 def count_bench(runs_dir: Path) -> int:

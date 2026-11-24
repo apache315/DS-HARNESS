@@ -71,3 +71,141 @@ def test_text_from_the_run_is_cleaned(tmp_path):
              "duration_s": 0.1}  # fmt: skip
     text = " ".join(t for t, _ in lines(event, state))
     assert "\x1b" not in text and "\x07" not in text and "titolo" in text
+
+
+# ---------- il run nell'app, con un lanciatore finto ----------
+import asyncio  # noqa: E402
+import os  # noqa: E402
+import signal  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+import time  # noqa: E402
+
+from harness.app.app import KddApp  # noqa: E402
+from tests.test_app import OK, clean_env  # noqa: E402
+
+REPLAY = """
+import pathlib, shutil, sys, time
+src, root, stop = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+root.mkdir(parents=True, exist_ok=True)
+for name in ("artifacts", "scripts"):
+    shutil.copytree(src / name, root / name, dirs_exist_ok=True)
+shutil.copy2(src / "run.json", root / "run.json")
+for line in (src / "events.jsonl").read_bytes().splitlines(keepends=True):
+    with (root / "events.jsonl").open("ab") as f:
+        f.write(line)
+    time.sleep(0.003)
+    if stop and stop.encode() in line:
+        time.sleep(600)
+shutil.copy2(src / "state.json", root / "state.json")
+print("riepilogo del run")
+"""
+
+
+class Launcher:
+    """Registra gli argomenti; il processo riscrive il run registrato nella cartella del run."""
+
+    def __init__(self, source, runs, stop="", script=None):
+        self.recorded, self.runs, self.stop, self.script = source, runs, stop, script
+        self.calls, self.procs = [], []
+
+    def __call__(self, argv, log):
+        self.calls.append(argv)
+        if "--run" in argv:  # resume
+            root = __import__("pathlib").Path(argv[argv.index("--run") + 1])
+        else:
+            root = self.runs / argv[argv.index("--run-id") + 1]
+        code = self.script or REPLAY
+        args = [sys.executable, "-c", code, str(self.recorded), str(root), self.stop]
+        with open(log, "wb") as out:
+            proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+        self.procs.append(proc)
+        return proc
+
+
+async def until(pilot, check, timeout=15.0):
+    end = time.monotonic() + timeout
+    while not check() and time.monotonic() < end:
+        await pilot.pause(0.05)
+
+
+def run_in_app(tmp_path, launcher, keys=(), wait=lambda app: app._view == "result", **kw):
+    async def go():
+        app = KddApp(tmp_path / "runs", lambda: OK, env_file=tmp_path / ".env", launcher=launcher,
+                     **kw)  # fmt: skip
+        async with app.run_test(size=(110, 40)) as pilot:
+            await until(pilot, lambda: wait(app))
+            for key in keys:
+                await pilot.press(key)
+                await pilot.pause(0.1)
+            await pilot.pause(0.3)
+            return app, app.menu_labels(), app.is_running
+
+    return asyncio.run(go())
+
+
+ARGV = ["run", "--data", "dati.csv", "--goal=Prevedi esito = bad."]
+
+
+def test_the_run_is_followed_in_the_app_and_ends_with_the_card(recorded, tmp_path, monkeypatch):  # noqa: F811
+    clean_env(monkeypatch)
+    launcher = Launcher(recorded, tmp_path / "runs")
+    app, menu, _ = run_in_app(tmp_path, launcher, follow=ARGV)
+    argv = launcher.calls[0]
+    assert argv[:4] == ARGV and "--no-live" in argv and "--run-id" in argv
+    text = "\n".join(app.history)
+    assert "▶ PLAN · Planner" in text and "✓ REPORT" in text and "Approvato" in text
+    assert [m.split("  ")[0] for m in menu][:3] == ["Apri il report", "File dell'analisi",
+                                                     "Guarda l'ufficio"]  # fmt: skip
+
+
+def test_a_run_that_stops_at_the_checks_shows_the_command_output(tmp_path, monkeypatch):
+    clean_env(monkeypatch)
+    fail = ("import sys; print('[KO] server: non raggiungibile'); "
+            "print('ambiente non pronto'); sys.exit(2)")  # fmt: skip
+    launcher = Launcher(None, tmp_path / "runs", script=fail)
+    app, menu, _ = run_in_app(tmp_path, launcher, follow=ARGV)
+    assert "ambiente non pronto" in app.history and "[KO] server: non raggiungibile" in app.history
+    assert menu[0].startswith("Torna alla home")
+
+
+def test_the_masking_pause_asks_and_resumes_with_confirm(recorded, tmp_path, monkeypatch):  # noqa: F811
+    clean_env(monkeypatch)
+    pause = recorded.parent / "pausa"
+    if not pause.exists():
+        __import__("shutil").copytree(recorded, pause)
+        lines = (recorded / "events.jsonl").read_text().splitlines()
+        first = [x for x in lines if '"stage_start"' not in x][:2]
+        first.append('{"kind": "awaiting_confirmation", "ts": "2026-11-24T10:00:01+00:00"}')
+        (pause / "events.jsonl").write_text("\n".join(first) + "\n")
+        (pause / "state.json").write_text('{"status": "awaiting_confirmation", "stages": {}}')
+    launcher = Launcher(pause, tmp_path / "runs")
+    app, menu, _ = run_in_app(tmp_path, launcher, keys=["enter"], follow=ARGV,
+                              wait=lambda app: app._view == "awaiting")  # fmt: skip
+    assert any("mascheramento" in line for line in app.history)
+    assert launcher.calls[1][0] == "resume" and launcher.calls[1][3] == "--confirm-pii"
+
+
+def test_stop_asks_then_stops_the_run(recorded, tmp_path, monkeypatch):  # noqa: F811
+    clean_env(monkeypatch)
+    launcher = Launcher(recorded, tmp_path / "runs", stop='"stage_start"')
+    app, menu, _ = run_in_app(tmp_path, launcher, keys=["ctrl+c", "enter"], follow=ARGV,
+                              wait=lambda app: app.reader is not None)  # fmt: skip
+    proc = launcher.procs[0]
+    proc.wait(timeout=5)
+    assert proc.returncode is not None and any("fermato" in line.lower() for line in app.history)
+
+
+def test_leaving_the_app_leaves_the_run_running(recorded, tmp_path, monkeypatch):  # noqa: F811
+    """Criterio 6: chiudere l'app non ferma il run."""
+    clean_env(monkeypatch)
+    launcher = Launcher(recorded, tmp_path / "runs", stop='"stage_start"')
+    app, _, alive = run_in_app(tmp_path, launcher, keys=["ctrl+d"], follow=ARGV,
+                               wait=lambda app: app.reader is not None)  # fmt: skip
+    proc = launcher.procs[0]
+    try:
+        assert not alive and proc.poll() is None and app.left_running is not None
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()

@@ -11,10 +11,15 @@ ha un numero, così un risultato vecchio non sovrascrive quello nuovo.
 
 import math
 import os
+import signal
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import webbrowser
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +34,8 @@ from textual.widgets.option_list import Option
 
 from harness.app.banner import logo
 from harness.app.commands import COMMANDS, HINT, parse
-from harness.app.runs import RunSummary, count_bench, label, list_runs
+from harness.app.runs import RunSummary, count_bench, label, list_runs, summary
+from harness.app.transcript import lines, live_line, result_card
 from harness.app.wizard import (
     Column,
     clean_path,
@@ -41,7 +47,10 @@ from harness.app.wizard import (
     summarize,
     summarize_all,
 )
+from harness.ingest import load_ingest
 from harness.preflight import DEFAULT_BASE_URL, FIX, Check, failed, format_checks, list_models
+from harness.report import privacy_lines
+from harness.run import Run
 from harness.run_state import RunReader
 from harness.schemas import DataSpec
 from harness.text import OUTCOME, file_preview, printable, size_text
@@ -68,8 +77,22 @@ HINTS = {
 }
 
 
+CLI = Path(__file__).resolve().parents[2] / "cli.py"
+POLL_S = 0.25  # quante volte al secondo si legge il run
+LOG_TAIL = 30  # righe dell'uscita del comando mostrate se il run non parte
+
+
 def _models(url: str, key: str | None) -> list[str] | None:
     return list_models(url, key)
+
+
+def _launch(argv: list[str], log: Path) -> subprocess.Popen:
+    """Il run in un processo a sé, senza shell: chiudere l'app non lo ferma."""
+    with log.open("wb") as out:
+        return subprocess.Popen(  # noqa: S603  il nostro cli.py
+            [sys.executable, str(CLI), *argv], stdout=out, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+        )  # fmt: skip
 
 
 class KddApp(App):
@@ -90,6 +113,9 @@ class KddApp(App):
         models: Callable[[str, str | None], list[str] | None] = _models,
         data_dirs: list[Path] | None = None,
         check: Callable[[Path], str | None] | None = None,
+        launcher: Callable[[list[str], Path], subprocess.Popen] = _launch,
+        follow: list[str] | None = None,
+        watch: Path | None = None,
     ) -> None:
         super().__init__()
         self.runs_dir, self.checks, self.env_file = runs_dir, checks, env_file
@@ -99,7 +125,14 @@ class KddApp(App):
             from cli import check_csv as check
         self.check = check
         self.wizard: dict[str, Any] = {}  # le scelte di "Nuova analisi"
-        self.spec_file: Path | None = None  # lo YAML temporaneo delle dichiarazioni, per cli.py
+        self.spec_file: Path | None = None  # lo YAML temporaneo delle dichiarazioni
+        self.launcher, self._follow, self._watch = launcher, follow, watch
+        self.proc: subprocess.Popen | None = None  # il run lanciato da qui
+        self.reader: RunReader | None = None
+        self.run_root: Path | None = None
+        self.left_running: Path | None = None  # run ancora in corso all'uscita dall'app
+        self._run_log: Path | None = None
+        self._timer: Any = None
         self._cols: list[Column] = []
         self._file_round = 0  # numero dell'ultimo file aperto: i riassunti vecchi non contano
         self.history: list[str] = []
@@ -128,6 +161,7 @@ class KddApp(App):
         yield Static(id="title")
         yield OptionList(id="menu", markup=False)
         yield RichLog(id="log", markup=False, highlight=False, wrap=True)
+        yield Static(id="live")
         yield Input(
             placeholder=PROMPT, id="prompt", select_on_focus=False,  # la "/" del menu resta
             suggester=SuggestFromList([c.name for c in COMMANDS], case_sensitive=True),
@@ -137,9 +171,15 @@ class KddApp(App):
     def on_mount(self) -> None:
         self.query_one("#log", RichLog).can_focus = False
         self.query_one("#problem", Static).display = False
+        self.query_one("#live", Static).display = False
         self.show_banner()
         self.start_checks()
-        self.home()
+        if self._follow:
+            self.start_run(self._follow)
+        elif self._watch:
+            self.follow_run(self._watch, None)
+        else:
+            self.home()
 
     # ---------- testo a schermo ----------
     def say(self, text: str, style: str = "") -> None:
@@ -313,6 +353,11 @@ class KddApp(App):
         if self._view.startswith("w_"):
             self.wizard_back()
             return
+        if self._view == "stop":
+            self.do_stop_no(None)
+            return
+        if self._view == "run":
+            return  # durante il run Esc non porta via: ctrl-d esce, il run continua
         if self._view == "files" and self.current:
             self.do_run(self.current)
         elif self._view == "run":
@@ -801,7 +846,161 @@ class KddApp(App):
     def do_w_start(self, value: Any) -> None:
         w = self.wizard
         argv, self.spec_file = run_args(w["data"], w["goal"], w.get("spec"))
-        self.exit(argv)
+        self.start_run(argv)
+
+    # ---------- il run nell'app ----------
+    def start_run(self, argv: list[str]) -> None:
+        """Lancia `cli.py run` (o `resume`) in un processo a sé e lo segue."""
+        if "--run" in argv:  # resume: la cartella c'è già
+            root = Path(argv[argv.index("--run") + 1])
+        else:
+            if "--run-id" not in argv:
+                argv = [*argv, "--run-id", Run.new_id()]
+            root = self.runs_dir / argv[argv.index("--run-id") + 1]
+        argv = [*argv, "--no-live"] if "--no-live" not in argv else argv
+        fd, name = tempfile.mkstemp(prefix="kdd-run-", suffix=".log")
+        os.close(fd)
+        self._run_log = Path(name)
+        self.proc = self.launcher(argv, self._run_log)
+        self.say(f"Avvio dell'analisi {root.name}…", "bold")
+        self.follow_run(root, self.proc)
+
+    def follow_run(self, root: Path, proc: subprocess.Popen | None) -> None:
+        self.run_root, self.proc, self.reader = root, proc, None
+        self.current = None
+        self._view = "run"
+        self.query_one("#title", Static).update(
+            Text(printable(f"Analisi {root.name}"), style="bold")
+        )
+        self.query_one("#menu", OptionList).clear_options()
+        self._items = []
+        self.query_one("#live", Static).display = True
+        self.status(f"{root.name} · ctrl-c ferma il run · ctrl-d esce (il run continua)")
+        if self._timer is not None:
+            self._timer.stop()
+        self._timer = self.set_interval(POLL_S, self.poll_run)
+        self.poll_run()
+
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def poll_run(self) -> None:
+        root = self.run_root
+        if root is None:
+            return
+        if self.reader is None:
+            if not (root / "events.jsonl").is_file():
+                if self.proc is not None and self.proc.poll() is not None:
+                    self.run_failed_to_start()
+                return
+            self.reader = RunReader(root)
+            if self.spec_file is not None:  # il run l'ha già letto
+                self.spec_file.unlink(missing_ok=True)
+                self.spec_file = None
+        state = self.reader.update()
+        for event in self.reader.last_events:
+            for text, style in lines(event, state):
+                self.say(text, style)
+        live = self.query_one("#live", Static)
+        if state.status == "awaiting":
+            self.stop_polling()
+            self.awaiting(root)
+        elif state.finished:
+            self.stop_polling()
+            self.finished(root, state)
+        elif self.proc is not None and self.proc.poll() is not None:
+            state = self.reader.update()  # le ultime righe scritte prima di uscire
+            self.stop_polling()
+            if state.finished:
+                self.finished(root, state)
+            else:
+                self.say("Il run si è interrotto prima della fine.", "red")
+                self.show_log_tail()
+                self.finished(root, state)
+        else:
+            live.update(Text(live_line(state, datetime.now(UTC)), style="yellow"))
+
+    def stop_polling(self) -> None:
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        self.query_one("#live", Static).display = False
+
+    def show_log_tail(self) -> None:
+        if self._run_log is None or not self._run_log.is_file():
+            return
+        text = self._run_log.read_text(encoding="utf-8", errors="replace")
+        for line in text.splitlines()[-LOG_TAIL:]:
+            self.say(line, "dim")
+
+    def run_failed_to_start(self) -> None:
+        self.stop_polling()
+        self.say("Il run non è partito. Ecco cosa ha detto:", "red")
+        self.show_log_tail()
+        self.menu("result", "Il run non è partito", [
+            ("home_", "Torna alla home", "", None),
+            ("model", "Scegli un altro modello", "se il problema è il modello", None),
+        ])  # fmt: skip
+
+    def finished(self, root: Path, state: Any) -> None:
+        self.say("")
+        for text, style in result_card(root, state):
+            self.say(text, style)
+        self.current = summary(root)
+        items = []
+        if (root / "artifacts" / "report.html").is_file():
+            items.append(("report", "Apri il report", "nel browser", None))
+        items += [("files", "File dell'analisi", "script, metriche, dati preparati", None),
+                  ("web", "Guarda l'ufficio", "gli omini al lavoro, nel browser", None),
+                  ("new", "Nuova analisi", "", None),
+                  ("home_", "Torna alla home", "", None)]  # fmt: skip
+        self.menu("result", f"Analisi {root.name}", items)
+
+    def awaiting(self, root: Path) -> None:
+        self.say("Modello remoto: prima di inviare i dati controlla il mascheramento.", "bold")
+        try:
+            ingest = load_ingest(Run(root))
+        except (OSError, ValueError):
+            ingest = None
+        for line in privacy_lines(ingest) if ingest else []:
+            self.say(f"  - {line}")
+        self.menu("awaiting", "Confermi il mascheramento?", [
+            ("confirm", "Conferma e prosegui", "i dati mascherati vanno al modello remoto", None),
+            ("home_", "Ferma qui", "niente esce dal computer", None),
+        ])  # fmt: skip
+
+    def do_confirm(self, value: Any) -> None:
+        assert self.run_root is not None
+        self.start_run(["resume", "--run", str(self.run_root), "--confirm-pii"])
+
+    def do_web(self, value: Any) -> None:
+        self.cmd_web("")
+
+    def ask_stop(self) -> None:
+        self.menu("stop", "Fermare il run?", [
+            ("stop_yes", "Sì, fermalo", "gli script in corso si fermano con lui", None),
+            ("stop_no", "No, continua", "", None),
+        ])  # fmt: skip
+
+    def do_stop_yes(self, value: Any) -> None:
+        if self.running():
+            assert self.proc is not None
+            try:
+                os.killpg(
+                    self.proc.pid, signal.SIGTERM
+                )  # capo di una sessione a sé: anche gli script
+            except ProcessLookupError:
+                pass
+            self.say("Run fermato.", "red")
+
+    def do_stop_no(self, value: Any) -> None:
+        self._view = "run"
+        self.query_one("#menu", OptionList).clear_options()
+        self._items = []
+
+    def on_unmount(self) -> None:
+        if self.running():
+            self.left_running = self.run_root
 
     # ---------- la casella ----------
     def ask(self, what: str, placeholder: str, password: bool = False, value: str = "") -> None:
@@ -923,13 +1122,19 @@ class KddApp(App):
                  "pagina locale: uv run python cli.py ui")  # fmt: skip
 
     def cmd_stop(self, arg: str) -> None:
-        self.say("Fermare un run arriva con il run nell'app (A.3).")
+        if self.running():
+            self.ask_stop()
+        else:
+            self.say("Nessun run in corso da fermare.")
 
     def cmd_esci(self, arg: str) -> None:
         self.exit()
 
     # ---------- tasti ----------
     def action_interrupt(self) -> None:
+        if self.running():
+            self.ask_stop()
+            return
         now = time.monotonic()
         if now - self._ctrl_c_at < CTRL_C_S:
             self.exit()
