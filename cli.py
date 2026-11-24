@@ -2,12 +2,14 @@
 
 Comandi: `run` (pipeline completa su un CSV), `resume` (riprende un run interrotto), `run-agent`
 (un solo agente), `doctor` (controlla che sandbox, server e modello siano pronti).
-Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."
+Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."; `run` senza argomenti, in un
+terminale, li chiede uno alla volta (avvio guidato).
 """
 
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,6 +22,7 @@ from pydantic import ValidationError
 
 from harness.checks import load_artifact
 from harness.events import load_prices, summarize
+from harness.guided import ask_run
 from harness.ingest import load_ingest
 from harness.join import (
     JOIN_FILE,
@@ -473,6 +476,7 @@ def live_command(args: argparse.Namespace, argv: list[str]) -> int:
         run_id = args.run_id or Run.new_id()
         root = args.runs_dir / run_id
         child += [] if args.run_id else ["--run-id", run_id]
+        args.run_id = run_id
     else:
         root = args.run
     with tempfile.NamedTemporaryFile(prefix="kdd-run-", suffix=".log", delete=False) as log:
@@ -495,6 +499,55 @@ def live_command(args: argparse.Namespace, argv: list[str]) -> int:
     return code if how == "finished" else 130
 
 
+def guided_command(
+    args: argparse.Namespace,
+    argv: list[str],
+    parser,
+    registry: ToolRegistry,
+    client: ModelClient | None,
+) -> int:
+    """`run` senza --data o --goal: li chiede, poi è lo stesso `run` con quegli argomenti."""
+    try:
+        got = ask_run(args.data, args.goal, args.spec is None, check_csv)
+    except (EOFError, KeyboardInterrupt):
+        print("\navvio annullato: nessun run creato")
+        return 130
+    argv = list(argv)
+    argv += [] if args.data else ["--data", str(got.data)]
+    argv += [] if args.goal else ["--goal", got.goal]
+    args.data, args.goal = got.data, got.goal
+    command = "uv run python cli.py " + shlex.join(argv)
+    if args.run_id is None:  # serve a riprendere dopo la conferma del mascheramento
+        args.run_id = Run.new_id()
+        argv += ["--run-id", args.run_id]
+    spec_file = None
+    if got.spec is not None:
+        import yaml
+
+        fd, name = tempfile.mkstemp(prefix="kdd-spec-", suffix=".yaml")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            yaml.safe_dump(got.spec.model_dump(exclude_defaults=True), f, allow_unicode=True)
+        spec_file = args.spec = Path(name)
+        argv += ["--spec", name]
+    print(f"\nLo stesso run da riga di comando:\n  {command}")
+    if spec_file:
+        print("  (le dichiarazioni restano nel run, in ingest.json; per ripeterle: --spec, README)")
+    try:
+        live = live_mode(args, client)
+        code = (live_command(args, argv) if live
+                else _pipeline_command(args, parser, registry, client))  # fmt: skip
+    finally:
+        if spec_file:
+            spec_file.unlink(missing_ok=True)  # letto dal run prima di crearlo
+    if code != WAITING_EXIT:
+        return code
+    answer = input("\nConfermi il mascheramento e prosegui con il modello remoto? [s/N] ")
+    if answer.strip().lower() not in ("s", "si", "sì"):
+        return code
+    again = ["resume", "--run", str(args.runs_dir / args.run_id), "--confirm-pii"]
+    return main(again + ([] if live else ["--no-live"]), client)
+
+
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:
     load_env(ROOT / ".env")
     parser = argparse.ArgumentParser(prog="kdd")
@@ -510,12 +563,10 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     r.add_argument(
         "--data",
         type=Path,
-        required=True,
         help="CSV: una riga per osservazione, una colonna per variabile (e quella da prevedere)",
     )
     r.add_argument(
         "--goal",
-        required=True,
         help='cosa prevedere e quale colonna, es. "Prevedi se un cliente abbandona (colonna '
         'churn = yes). Risultato minimo ROC-AUC 0.75." Facoltativi: il risultato minimo e come '
         "scegliere a chi dare l'allarme (massimo F1, o i costi di un falso allarme e di un caso "
@@ -597,8 +648,14 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         follow(args.run)
         return 0
 
+    given = sys.argv[1:] if argv is None else argv
+    if args.command == "run" and (args.data is None or args.goal is None):
+        if not sys.stdin.isatty():
+            parser.error("servono --data e --goal; in un terminale `run` senza argomenti li chiede")
+        return guided_command(args, given, parser, registry, client)
+
     if live_mode(args, client):
-        return live_command(args, sys.argv[1:] if argv is None else argv)
+        return live_command(args, given)
 
     if args.command in ("run", "resume"):
         return _pipeline_command(args, parser, registry, client)
