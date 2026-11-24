@@ -1,8 +1,9 @@
 """Log JSONL degli eventi (una riga per evento) e calcolo di costi e metriche per agente.
 
 Interfaccia: `EventLog.log(kind, **data)`, `cost_usd(...)`, `summarize(path)`.
-Eventi principali: agent_start, model_call, tool_call, agent_end, error; l'orchestratore
-aggiunge quelli delle fasi (stage_start, stage_end, sent_back, pipeline_end).
+Eventi principali: agent_start, model_call, tool_call, agent_end, error; script_start e
+script_run attorno a ogni script; l'orchestratore aggiunge quelli delle fasi (stage_start,
+stage_end, sent_back, pipeline_end). Li legge `run_state.RunReader` per la vista dal vivo.
 """
 
 import json

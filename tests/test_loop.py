@@ -70,7 +70,8 @@ def test_happy_path_from_recorded_responses(run):
     assert report["rows_in"] == 8 and report["missing_by_column"] == {"income": 2}
 
     expected = ["run_start", "agent_start"] + ["model_call", "tool_call"] * 2
-    expected += ["model_call", "script_run", "tool_call", "outputs_complete", "agent_end"]
+    expected += ["model_call", "script_start", "script_run", "tool_call", "outputs_complete",
+                 "agent_end"]  # fmt: skip
     assert kinds(run) == expected
     stats = summarize(run.root / "events.jsonl")["data_engineer"]
     assert (
