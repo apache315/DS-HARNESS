@@ -16,6 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import duckdb
+import pandas as pd
 import yaml
 
 from harness.pii import NAMES, normalize_name
@@ -190,6 +191,40 @@ def summarize(path: Path, name: str) -> Column:
         low, high = rel.aggregate(f"min({q}), max({q})").fetchall()[0]
         col.low, col.high = _number(low), _number(high)
     return col
+
+
+KNOWN_SHOWN = 8  # colonne mostrate nel passo "note prima dell'esito?"
+SAMPLE_ROWS = 50_000
+
+
+def association(path: Path, target: str, kind: str, positive: str | None,
+                limit: int = KNOWN_SHOWN) -> list[tuple[str, str, float]]:  # fmt: skip
+    """Le colonne più legate all'esito, con la misura del controllo del leakage (KDD-20).
+
+    Su un campione: valori letti come testo (yes resta yes), poi i numeri tornano numeri.
+    """
+    from harness.checks import leakage_values  # sklearn e scipy solo quando servono
+
+    con = duckdb.connect()
+    con.read_csv(str(path), all_varchar=True).create_view("t")
+    df = con.sql(f"SELECT * FROM t USING SAMPLE {SAMPLE_ROWS} ROWS (reservoir, 42)").df()
+    for col in df.columns.drop(target):
+        numbers = pd.to_numeric(df[col], errors="coerce")
+        if numbers.notna().sum() >= 0.95 * df[col].notna().sum():
+            df[col] = numbers
+    df = df.dropna(subset=[target])
+    if kind == "regression":
+        df[target] = pd.to_numeric(df[target], errors="coerce")
+        df = df.dropna(subset=[target])
+    values = leakage_values(
+        df, target, kind == "regression", positive if kind == "binary" else None
+    )
+    return sorted(values, key=lambda v: _strength(v[1], v[2]), reverse=True)[:limit]
+
+
+def _strength(method: str, value: float) -> float:
+    """Su una scala sola, da 0 (nessun legame) a 1: l'AUC di una colonna parte da 0,5."""
+    return 2 * (value - 0.5) if method == "single_feature_auc" else value
 
 
 def problem_of(col: Column) -> str:

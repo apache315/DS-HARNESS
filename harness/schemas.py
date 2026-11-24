@@ -416,6 +416,9 @@ class DataSpec(BaseModel):
     # Dati personali (R4): colonne da mascherare in più, o da tenere (solo con un server locale).
     pii_keep: list[str] = []
     pii_mask: list[str] = []
+    # KDD-20: quali colonne si conoscono solo dopo l'esito (tolte) e quali prima (confermate).
+    after_outcome: list[str] = []
+    known_before: list[str] = []
 
     @model_validator(mode="after")
     def _one_split(self) -> Self:
@@ -428,6 +431,12 @@ class DataSpec(BaseModel):
             raise ValueError(f"{', '.join(both)}: una colonna non può stare in pii_keep e pii_mask")
         if self.time_column and self.time_column in self.pii_mask:
             raise ValueError("la colonna del tempo non può stare in pii_mask: serve allo split")
+        if both := sorted(set(self.after_outcome) & set(self.known_before)):
+            raise ValueError(f"{', '.join(both)}: una colonna non può essere nota prima e dopo")
+        if self.time_column and self.time_column in self.after_outcome:
+            raise ValueError(
+                "la colonna del tempo non può stare in after_outcome: serve allo split"
+            )
         return self
 
     def split_kind(self) -> str:

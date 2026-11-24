@@ -319,6 +319,19 @@ PII_EVIDENCE = {"valori": "dai valori", "nome e valori": "dal nome e dai valori"
                 "nome": "dal solo nome", "utente": "dichiarata da te"}  # fmt: skip
 
 
+def known_columns(ingest: IngestReport | None) -> str:
+    """KDD-20: le colonne che l'utente ha detto note prima dell'esito, e quelle note solo dopo."""
+    if ingest is None or not (ingest.spec.known_before or ingest.spec.after_outcome):
+        return ""
+    lines = []
+    if ingest.spec.known_before:
+        lines.append("Note prima dell'esito (confermate): " + ", ".join(ingest.spec.known_before))
+    if ingest.spec.after_outcome:
+        lines.append("Note solo dopo l'esito (tolte prima del modello): "
+                     + ", ".join(ingest.spec.after_outcome))  # fmt: skip
+    return f"<h2>Colonne e momento della decisione</h2><ul>{_items(lines)}</ul>"
+
+
 def privacy(ingest: IngestReport | None) -> str:
     """Le colonne personali: tipo, prova e azione, mai un valore."""
     if ingest is None:
@@ -400,6 +413,7 @@ def render_report(run: Run) -> Path:
         _warnings(profile, quality, load_join_report(run.root / JOIN_FILE), leaked),
         understanding(profile) if profile else "",
         _data(quality) if quality else "",
+        known_columns(load_ingest(run)),
         privacy(load_ingest(run)),
         _verdict(review) if review else _checks_only(),
         f"<h2>Problemi trovati durante il lavoro</h2><ul>{_items(history)}</ul>",

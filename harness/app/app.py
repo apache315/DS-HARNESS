@@ -39,6 +39,7 @@ from harness.app.runs import RunSummary, count_bench, label, list_runs, summary
 from harness.app.transcript import lines, live_line, result_card
 from harness.app.wizard import (
     Column,
+    association,
     clean_path,
     compose_goal,
     csv_files,
@@ -584,6 +585,9 @@ class KddApp(App):
     def wizard_back(self) -> None:
         view, kind = self._view, self.wizard.get("kind")
         if view == "w_threshold":
+            target = "w_known" if self.wizard.get("known") else (
+                "w_positive" if kind == "binary" else "w_target")  # fmt: skip
+        elif view == "w_known":
             target = "w_positive" if kind == "binary" else "w_target"
         elif view == "w_spec":
             target = "w_decision" if kind == "binary" else "w_threshold"
@@ -595,7 +599,7 @@ class KddApp(App):
             target = BACK.get(view, "home")
         {"home": self.home, "w_file": self.w_file, "w_target": self.w_target_menu,
          "w_positive": self.w_positive, "w_threshold": self.w_threshold,
-         "w_decision": self.w_decision, "w_spec": self.w_spec,
+         "w_decision": self.w_decision, "w_spec": self.w_spec, "w_known": self.w_known_menu,
          "w_summary": self.w_summary}[target]()  # fmt: skip
 
     def w_file(self) -> None:
@@ -603,7 +607,7 @@ class KddApp(App):
         items = [("w_pickfile", f.path.name, f"{size_text(f.size)} · {f.columns} colonne · "
                   f"{f.path.parent}", f.path) for f in files]  # fmt: skip
         items.append(("w_other", "Altro percorso…", "scrivilo o trascina qui il file", None))
-        self.menu("w_file", "Quale file? (1 di 6)", items)
+        self.menu("w_file", "Quale file? (1 di 7)", items)
 
     def do_w_pickfile(self, path: Path) -> None:
         self.w_path(str(path))
@@ -671,7 +675,7 @@ class KddApp(App):
                 desc = "numeri" if c.kind == "number" else "testo"
             items.append(("w_target", c.name, desc, c))
         items.append(("w_free", "Scrivi l'obiettivo a mano…", "se nessuna colonna va bene", None))
-        self.menu("w_target", "Cosa vuoi prevedere? (2 di 6)", items)
+        self.menu("w_target", "Cosa vuoi prevedere? (2 di 7)", items)
         chosen = self.wizard.get("target")
         names = [c.name for c in self._cols]
         if chosen in names:
@@ -709,24 +713,76 @@ class KddApp(App):
                      f"non è un numero. Scegli un'altra colonna.", "red")  # fmt: skip
             return
         if self.wizard.get("target") != col.name:  # scelte legate alla colonna di prima: via
-            for key in ("positive", "threshold", "decision", "fp", "fn", "edited"):
+            for key in ("positive", "threshold", "decision", "fp", "fn", "edited", "known",
+                        "after", "before"):  # fmt: skip
                 self.wizard.pop(key, None)
         self.wizard.update(target=col.name, kind=kind, column=col)
         if kind == "binary":
             self.w_positive()
         else:
-            self.w_threshold()
+            self.w_known()
 
     def w_positive(self) -> None:
         col = self.wizard["column"]
         items = [("w_positive", v, f"{n} righe", v) for v, n in col.top]
-        self.menu("w_positive", "Quale caso vuoi trovare? (3 di 6)", items)
+        self.menu("w_positive", "Quale caso vuoi trovare? (3 di 7)", items)
         chosen = self.wizard.get("positive")
         if chosen in [v for v, _ in col.top]:
             self.query_one("#menu", OptionList).highlighted = [v for v, _ in col.top].index(chosen)
 
     def do_w_positive(self, value: str) -> None:
+        if self.wizard.get("positive") != value:
+            self.wizard.pop("known", None)  # le misure dipendono dal caso da trovare
         self.wizard["positive"] = value
+        self.w_known()
+
+    def w_known(self) -> None:
+        """KDD-20: le colonne più legate all'esito, e per ciascuna "nota prima o solo dopo?"."""
+        w = self.wizard
+        if "known" in w:
+            self.w_known_menu()
+            return
+        data, target, kind, positive = w["data"], w["target"], w["kind"], w.get("positive")
+        number = self._file_round
+        self.status("misuro quanto ogni colonna è legata all'esito…")
+
+        def done(result: Any) -> None:
+            if number != self._file_round or self._view not in ("w_positive", "w_target"):
+                return
+            w["known"] = [] if isinstance(result, Exception) else result
+            w.setdefault("after", [])
+            if not w["known"]:
+                self.w_threshold()  # niente da chiedere (o misura non riuscita): si va avanti
+                return
+            self.w_known_menu()
+
+        self.background(lambda: association(data, target, kind, positive), done)
+
+    def w_known_menu(self) -> None:
+        from harness.checks import LEAKAGE_LABEL  # sklearn e scipy solo in questo passo
+
+        after = self.wizard.setdefault("after", [])
+        items = [("w_known_done", "Fatto", "le colonne non segnate sono note prima dell'esito",
+                  None)]  # fmt: skip
+        for col, method, value in self.wizard["known"]:
+            mark = "✗ dopo   " if col in after else "  prima  "
+            measure = f"{LEAKAGE_LABEL.get(method, method)} {value:.2f}".replace(".", ",")
+            items.append(("w_known", mark + col, measure, col))
+        self.menu("w_known", "Quali di queste si conoscono solo DOPO l'esito? (4 di 7)", items)
+        self.say("Le più legate all'esito: se una si conosce solo dopo, il modello barerebbe. "
+                 "Invio segna o toglie «dopo».", "dim")  # fmt: skip
+
+    def do_w_known(self, col: str) -> None:
+        after = self.wizard.setdefault("after", [])
+        after.remove(col) if col in after else after.append(col)
+        menu = self.query_one("#menu", OptionList)
+        where = menu.highlighted
+        self.w_known_menu()
+        menu.highlighted = where
+
+    def do_w_known_done(self, value: Any) -> None:
+        w = self.wizard
+        w["before"] = [c for c, _, _ in w["known"] if c not in w.get("after", [])]
         self.w_threshold()
 
     def w_threshold(self) -> None:
@@ -763,7 +819,7 @@ class KddApp(App):
                  ("w_decision", "Massimo F1", "equilibrio tra falsi allarmi e casi mancati", "f1"),
                  ("w_decision", "Costi", "quanto costa un falso allarme e un caso mancato",
                   "costs")]  # fmt: skip
-        self.menu("w_decision", "Come scegliere a chi dare l'allarme? (4 di 6)", items)
+        self.menu("w_decision", "Come scegliere a chi dare l'allarme? (5 di 7)", items)
 
     def do_w_decision(self, value: str | None) -> None:
         self.wizard["decision"] = value
@@ -805,7 +861,7 @@ class KddApp(App):
                   "le righe della stessa entità restano insieme", "group"),
                  ("w_spec_pick", f"Colonne da escludere: {excluded}",
                   "per esempio quelle note solo dopo l'esito", "exclude")]  # fmt: skip
-        self.menu("w_spec", "Dichiarazioni facoltative (5 di 6)", items)
+        self.menu("w_spec", "Dichiarazioni facoltative (6 di 7)", items)
 
     def do_w_spec_pick(self, what: str) -> None:
         names = [c.name for c in self._cols if c.name != self.wizard.get("target")]
@@ -840,7 +896,8 @@ class KddApp(App):
         w = self.wizard
         try:
             spec = DataSpec(time_column=w.get("time"), group_column=w.get("group"),
-                            exclude=w.get("exclude", []))  # fmt: skip
+                            exclude=w.get("exclude", []), after_outcome=w.get("after", []),
+                            known_before=w.get("before", []))  # fmt: skip
         except ValidationError as e:  # le regole delle dichiarazioni sono quelle di DataSpec
             for err in e.errors():
                 self.say(f"✗ {err['msg'].removeprefix('Value error, ')}", "red")
@@ -871,7 +928,7 @@ class KddApp(App):
                  ("w_edit", "Modifica l'obiettivo", "il testo che leggerà il Planner", None),
                  ("w_again", "Cambia le scelte", "ricomincia dal file", None),
                  ("home_", "Annulla", "torna alla home", None)]  # fmt: skip
-        self.menu("w_summary", "Tutto pronto (6 di 6)", items)
+        self.menu("w_summary", "Tutto pronto (7 di 7)", items)
 
     def do_w_edit(self, value: Any) -> None:
         self._view = "w_edit"
