@@ -200,3 +200,53 @@ Scritti prima di misurare.
 - **Sul run vero di credit-g** (`20261124-101451-5cbc`): quattro omini festeggiano, l'Evaluator è
   spento, il responsabile timbra "5 su 5" di REPORT, lo schedario ha 12 file.
 - **`make check`:** 682 test.
+
+### O.2 · fatta il 2026-11-24 (tag `o.2`)
+
+- **`harness/static/office.js`:** circa 500 righe di JS, senza librerie.
+  - **Canvas:** 320×180 pixel logici disegnati a 3× e ingranditi a pixel nitidi. Lavagna, sandbox a
+    vetri con monitor e spia, schedario, macchinetta del caffè con il vapore, cinque scrivanie con il
+    nome e la scrivania del responsabile.
+  - **Omini:** disegnati nel codice, un colore per agente.
+    - Camminano tra caffè, scrivania, sandbox e schedario.
+    - Alla scrivania battono sulla tastiera. Con `write_file` portano un foglio allo schedario; con
+      `read_file`, `query_duckdb` e `list_files` leggono dei fogli.
+    - Hanno il fumetto della scena ("… 5 s", "scripts/profilo.py 0/62 s").
+    - Mostrano ✓ quando hanno finito e ! quando si sono fermati. A run approvato festeggiano, con i
+      coriandoli.
+  - **Responsabile:** a ogni fase verificata timbra, con il fumetto "PREPARE 10 su 10", e dice a chi
+    rimanda il lavoro.
+  - **Sotto il canvas:**
+    - tempo, token e costo;
+    - una riga di stato letta dagli screen reader (`aria-live`);
+    - il pulsante del report, quando c'è;
+    - il pannello: clic su un omino per i suoi ultimi tool, clic sullo schedario per i file;
+      l'anteprima viene da `file.json`.
+  - **Consumi:** una richiesta al secondo, e nessuna quando la scheda è nascosta o il run è finito.
+    Con "riduci movimento" del sistema gli omini si spostano senza camminare e non ci sono coriandoli.
+  - **Testo del run:** solo `textContent` o `fillText`. Nessun `innerHTML`, `eval` né `localStorage`.
+- **Pagina `GET /run/<id>/office`:**
+  - CSP propria: `script-src 'self'`, `connect-src 'self'`, il resto come le altre pagine;
+  - un solo script, `/office.js`, che vuole anch'esso il token;
+  - la pagina di avanzamento ha il collegamento "Guarda l'ufficio" (il passaggio completo è O.3).
+- **Reception:** palette calda come il pavimento dell'ufficio e i cinque omini in pixel art accanto al
+  nome, in SVG dentro la pagina. Funziona anche al buio.
+- **Criterio 2:** CSP, un solo script dal server, nessun indirizzo esterno nella pagina né nello script
+  (test).
+- **Criterio 3, nel browser:** niente `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` né
+  `eval` (test); sintassi controllata con `node --check` quando c'è node.
+- **Prova nel browser** (pannello del browser dell'app):
+  - il run vero di credit-g riprodotto evento per evento, con gli orari di adesso, da uno script nella
+    cartella temporanea della sessione;
+  - visti, nell'ordine: tutti al caffè all'avvio; il Planner alla scrivania; il Data Engineer che porta
+    un foglio allo schedario, va nella sandbox per `profilo.py` (monitor "0/62s", spia accesa, poi
+    verde) e torna; il timbro "PREPARE 10 su 10"; le fasi che avanzano sulla lavagna; alla fine
+    "random_forest · roc_auc 0,790", i coriandoli, il pulsante del report;
+  - schedario cliccato: 12 file, anteprima di `brief.json`;
+  - nessun errore nella console, nemmeno violazioni della CSP.
+- **Corretto durante la prova:**
+  - il pulsante del report si vedeva anche senza report (`hidden` battuto dallo stile `.btn`);
+  - gli omini seduti stavano dietro il monitor: ora il monitor è di lato e la scrivania copre le gambe;
+  - il cartello "spento" copriva il monitor.
+- **Script brevi:** `profilo.py` dura 1,7 s e l'omino arriva alla sandbox quando ha già finito. Va bene
+  così: la spia verde lo dice, e gli script lunghi si vedono interi.

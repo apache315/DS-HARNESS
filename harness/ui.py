@@ -70,6 +70,11 @@ CSP = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; "
     "frame-ancestors 'none'; base-uri 'none'"
 )
+OFFICE_CSP = (  # l'ufficio: in più il suo script e le richieste della scena, solo da qui
+    "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; "
+    "img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
+OFFICE_JS = Path(__file__).parent / "static" / "office.js"
 TEXT_FIELDS = ("encoding", "delimiter", "decimal", "date_format", "time_column", "group_column")
 LIST_FIELDS = ("na_values", "exclude", "pii_mask", "pii_keep")  # separati da virgole nel modulo
 JOIN_SLOTS = ("entities", "child1", "child2", "child3")  # tabella delle entità e tre figlie
@@ -470,12 +475,12 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write(f"{self.command} {urlsplit(self.path).path}\n")  # mai il token
 
     def _send(self, status: int, body: str, location: str | None = None,
-              content_type: str = "text/html; charset=utf-8") -> None:  # fmt: skip
+              content_type: str = "text/html; charset=utf-8", csp: str = CSP) -> None:  # fmt: skip
         data = body.encode("utf-8")
         self.send_response(status)
         for key, value in (
             ("Content-Type", content_type), ("Content-Length", str(len(data))),
-            ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"),
+            ("Content-Security-Policy", csp), ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"), ("Cache-Control", "no-store"),
             ("X-Frame-Options", "DENY"),
         ):  # fmt: skip
@@ -513,15 +518,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(HTTPStatus.OK, ui_pages.model(self.app.token, self.app.model_info()))
         if path == "/join":
             return self._send(HTTPStatus.OK, ui_pages.join_files(self.app.token))
+        if path == "/office.js":
+            return self._send(HTTPStatus.OK, OFFICE_JS.read_text(encoding="utf-8"),
+                              content_type="text/javascript; charset=utf-8")  # fmt: skip
         if (joined := re.fullmatch(r"/join/([^/]+)", path)) and (job := self.app.join_dir(
                 joined.group(1))):  # fmt: skip
             return self._join_page(job)
-        found = re.fullmatch(r"/run/([^/]+)(/report|/scene\.json|/file\.json)?", path)
+        found = re.fullmatch(r"/run/([^/]+)(/report|/office|/scene\.json|/file\.json)?", path)
         run_dir = self.app.run_dir(found.group(1)) if found else None
         if run_dir is None:
             return self._error(HTTPStatus.NOT_FOUND, "pagina non trovata")
         if found.group(2) == "/report":
             return self._report(run_dir)
+        if found.group(2) == "/office":
+            return self._send(HTTPStatus.OK, ui_pages.office(run_dir.name, self.app.token),
+                              csp=OFFICE_CSP)  # fmt: skip
         if found.group(2) == "/scene.json":
             return self._json(scene(self.app.read_run(run_dir).state, datetime.now(UTC)))
         if found.group(2) == "/file.json":

@@ -182,3 +182,53 @@ def test_file_previews_only_for_the_files_of_the_run(recorded, tmp_path, page): 
     for bad in ("../../segreto.json", "%2e%2e/%2e%2e/segreto.json", "input/x.csv", "state.json",
                 "/etc/passwd"):  # fmt: skip
         assert preview(bad)[0] == 404
+
+
+OFFICE_JS = Path(__file__).parent.parent / "harness" / "static" / "office.js"
+
+
+def test_the_office_page_loads_only_its_own_script(recorded, tmp_path, page):  # noqa: F811
+    """Criterio 2: nessuna risorsa esterna; script solo dal server, mai in linea."""
+    runs = served_run(recorded, tmp_path)
+    _, server = page(Launcher(), runs)
+    status, headers, body = request(server, "GET", f"/run/rec/office?t={TOKEN}")
+    assert status == 200
+    csp = headers["Content-Security-Policy"]
+    assert "script-src 'self'" in csp and "connect-src 'self'" in csp
+    assert "unsafe-inline" not in csp.split("script-src")[1].split(";")[0]
+    assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
+    assert f"<script src='/office.js?t={TOKEN}'></script>" in body
+    assert "<script>" not in body and " onclick=" not in body
+    status, headers, js = request(server, "GET", f"/office.js?t={TOKEN}")
+    assert status == 200 and headers["Content-Type"].startswith("text/javascript")
+    assert request(server, "GET", "/office.js")[0] == 403  # anche lo script vuole il token
+    for text in (body, js):
+        assert "http://" not in text and "https://" not in text
+
+
+def test_the_script_writes_text_only_as_text():
+    """Criterio 3, nel browser: niente HTML costruito con il testo del run, niente eval."""
+    js = OFFICE_JS.read_text(encoding="utf-8")
+    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(",
+                   "new Function", "setTimeout(\"", "localStorage"):  # fmt: skip
+        assert banned not in js, banned
+    assert "textContent" in js
+
+
+def test_the_script_is_valid_javascript():
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node non installato: il controllo della sintassi si fa nel browser")
+    subprocess.run([node, "--check", str(OFFICE_JS)], check=True)
+
+
+def test_the_progress_page_links_to_the_office(recorded, tmp_path, page):  # noqa: F811
+    runs = served_run(recorded, tmp_path)
+    _, server = page(Launcher(), runs)
+    body = request(server, "GET", f"/run/rec?t={TOKEN}")[2]
+    assert f"/run/rec/office?t={TOKEN}" in body
