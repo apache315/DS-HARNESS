@@ -9,8 +9,8 @@ e la pagina lo inserisce solo come testo. Piano: docs/PIANO_UFFICIO.md, sezione 
 from datetime import datetime
 from typing import Any
 
-from harness.live import LABEL, OUTCOME, printable
 from harness.run_state import RunState
+from harness.text import LABEL, OUTCOME, printable
 
 AGENTS = [("planner", "plan"), ("data_engineer", "prepare"), ("modeler", "model"),
           ("evaluator", "evaluate"), ("reporter", "report")]  # fmt: skip

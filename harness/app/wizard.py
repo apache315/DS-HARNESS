@@ -7,6 +7,7 @@ una colonna si mostrano solo quelli di una classe (al massimo 20 diversi), con i
 nomi e codici non compaiono mai. Piano: docs/PIANO_APP.md, sezione 5.
 """
 
+import csv
 import math
 import os
 import tempfile
@@ -17,9 +18,9 @@ from pathlib import Path
 import duckdb
 import yaml
 
-from harness.guided import columns_line
 from harness.pii import NAMES, normalize_name
 from harness.schemas import DataSpec
+from harness.text import printable
 
 MAX_CLASSES = 20
 TOP = 5
@@ -33,6 +34,33 @@ WORDS = {2: "due", 3: "tre", 4: "quattro", 5: "cinque", 6: "sei", 7: "sette", 8:
          10: "dieci", 11: "undici", 12: "dodici", 13: "tredici", 14: "quattordici",
          15: "quindici", 16: "sedici", 17: "diciassette", 18: "diciotto", 19: "diciannove",
          20: "venti"}  # fmt: skip
+
+
+COLUMNS_SHOWN = 12
+HEADER_BYTES = 64 * 1024
+
+
+def clean_path(text: str) -> Path:
+    """Il percorso come arriva trascinando un file nel Terminale: tra apici o con `\\ `."""
+    text = text.strip()
+    if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"":
+        text = text[1:-1]
+    return Path(text.replace("\\ ", " ")).expanduser()
+
+
+def columns_line(path: Path) -> str:
+    """Quante colonne e i primi nomi, dalla prima riga."""
+    with path.open("rb") as f:
+        head = f.read(HEADER_BYTES).decode("utf-8", errors="replace")
+    first = head.splitlines()[0] if head else ""
+    try:
+        dialect = csv.Sniffer().sniff(first, delimiters=",;\t|")
+        names = next(csv.reader([first], dialect))
+    except (csv.Error, StopIteration):
+        names = first.split(",")
+    shown = ", ".join(printable(n.strip()) for n in names[:COLUMNS_SHOWN])
+    more = ", …" if len(names) > COLUMNS_SHOWN else ""
+    return f"{len(names)} colonne: {shown}{more}"
 
 
 @dataclass

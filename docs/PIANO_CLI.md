@@ -301,3 +301,10 @@ Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
   - comando equivalente stampato;
   - controlli iniziali falliti senza cartella del run, file YAML temporaneo cancellato.
 - **`make check`:** 671 test.
+
+### Superate da A.3 (2026-11-24)
+
+La vista Rich di C.2 e l'avvio guidato di C.3 sono stati tolti: l'app a schermo intero
+(docs/PIANO_APP.md) li sostituisce. `run`, `resume` e `watch` in un terminale aprono l'app su quel
+run. `run_state.RunReader` (C.1) resta: è quello che l'app legge. Restano anche `printable` e
+`file_preview`, ora in `harness/text.py`.

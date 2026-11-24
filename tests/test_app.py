@@ -7,13 +7,15 @@ import sys
 import threading
 import time
 
+import pytest
+
 import cli
 from harness.app.app import KddApp
 from harness.app.banner import logo
 from harness.app.commands import COMMANDS, HINT, complete, parse
 from harness.app.runs import label, list_runs
-from harness.live import file_preview
 from harness.preflight import Check, list_models
+from harness.text import file_preview
 from tests.test_run_state import recorded  # noqa: F401  fixture del run registrato
 
 KO = [Check("server", False, "http://127.0.0.1:8888/v1 non raggiungibile")]
@@ -346,27 +348,29 @@ def test_a_narrow_terminal_keeps_every_line_on_one_row(tmp_path, monkeypatch):
     assert team
 
 
-def test_the_run_chosen_in_the_app_starts_like_cli_run(tmp_path, monkeypatch):
-    """A.2: l'app restituisce gli argomenti di `run`, e `cli.py` li esegue come scritti a mano."""
-    spec = tmp_path / "kdd-spec-x.yaml"
-    spec.write_text("exclude: [id]\n")
-    argv = ["run", "--data", "data/x.csv", "--goal", "Prevedi esito = bad.", "--spec", str(spec)]
+def test_run_resume_and_watch_in_a_terminal_open_the_app(tmp_path, monkeypatch):
+    """A.3: in un terminale `run` e `resume` si seguono nell'app, `watch` riapre un run; senza
+    argomenti `run` apre Nuova analisi."""
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    opened = []
+    monkeypatch.setattr(KddApp, "run", lambda self: opened.append(self))
+    argv = ["run", "--data", "data/x.csv", "--goal", "Prevedi esito = bad."]
+    assert cli.main(argv) == 0 and opened[-1]._follow[:5] == argv
+    assert opened[-1]._follow_root.parent == cli.Path("runs")  # la cartella da argparse
+    assert cli.main(["resume", "--run", str(tmp_path)]) == 0
+    assert opened[-1]._follow == ["resume", "--run", str(tmp_path)]
+    (tmp_path / "events.jsonl").write_text("")
+    assert cli.main(["watch", str(tmp_path)]) == 0 and opened[-1]._watch == tmp_path
+    assert cli.main(["run"]) == 0 and opened[-1]._start == "new"
+    with pytest.raises(SystemExit):  # con --no-live come oggi: "file non trovato", niente app
+        cli.main(["run", "--no-live", "--data", "x.csv", "--goal", "g"])
+    assert len(opened) == 4
 
-    def fake_run(self):
-        self.spec_file = spec
-        return argv
 
-    monkeypatch.setattr(KddApp, "run", fake_run)
-    calls, real = [], cli.main
-
-    def spy(args=None, client=None):
-        if args == []:
-            return real(args, client)
-        calls.append(args)
-        return 0
-
-    monkeypatch.setattr(cli, "main", spy)
-    assert cli.main([]) == 0 and calls == [argv]
-    assert not spec.exists()  # lo YAML temporaneo va via dopo l'avvio
+def test_run_without_a_terminal_is_unchanged(monkeypatch, capsys):
+    """Criterio 8: benchmark, script e pipe restano come prima."""
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(SystemExit):
+        cli.main(["run"])
+    assert "--data" in capsys.readouterr().err

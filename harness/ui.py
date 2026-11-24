@@ -46,7 +46,6 @@ from harness.join import (
     run_join,
     suggest,
 )
-from harness.live import file_preview
 from harness.office import scene
 from harness.orchestrator import AWAITING
 from harness.preflight import (
@@ -61,6 +60,7 @@ from harness.report import privacy, threshold_verdict, understanding
 from harness.run import RUN_ID, Run
 from harness.run_state import RunReader
 from harness.schemas import Brief, DataSpec, Metrics
+from harness.text import file_preview
 
 MAX_UPLOAD = 200 * 1024 * 1024  # il CSV caricato
 MAX_FIELDS = 64 * 1024  # tutto il resto del modulo
