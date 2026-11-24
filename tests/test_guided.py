@@ -60,11 +60,15 @@ def test_only_the_missing_answers_are_asked(tmp_path):
     assert got.goal == "Prevedi esito." and got.spec is None and len(asked) == 1
 
 
-def test_an_empty_goal_is_asked_again(tmp_path):
+def test_an_empty_answer_is_asked_again_saying_why(tmp_path):
+    """Invio a vuoto: la domanda torna con il motivo, non un prompt muto."""
     data = csv_file(tmp_path)
-    ask, asked = answers("  ", "Prevedi esito.")
-    assert ask_run(data, None, False, cli.check_csv, ask, lambda _: None).goal == "Prevedi esito."
-    assert len(asked) == 2
+    ask, asked = answers("", str(data), "  ", "Prevedi esito.")
+    said = []
+    assert ask_run(None, None, False, cli.check_csv, ask, said.append).goal == "Prevedi esito."
+    assert asked == ["File CSV: ", "File CSV: ", "Obiettivo: ", "Obiettivo: "]
+    assert any("serve il percorso" in s for s in said)
+    assert any("serve l'obiettivo" in s for s in said)
 
 
 def test_a_dragged_path_is_cleaned(tmp_path):

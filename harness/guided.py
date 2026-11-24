@@ -16,11 +16,13 @@ from harness.live import printable
 from harness.schemas import DataSpec
 
 GOAL_HINT = (
-    "Obiettivo: cosa prevedere e con quale colonna, per esempio\n"
-    '  "Prevedi se un cliente abbandona (colonna churn = yes). Risultato minimo ROC-AUC 0.75."\n'
+    "Scrivi cosa prevedere e con quale colonna, poi Invio. Per esempio:\n"
+    "  Prevedi se un cliente abbandona (colonna churn = yes). Risultato minimo ROC-AUC 0.75.\n"
     "  Facoltativi: il risultato minimo, e come scegliere a chi dare l'allarme (massimo F1, o i\n"
     "  costi di un falso allarme e di un caso mancato). I numeri non scritti qui non si usano."
 )
+GOAL_PROMPT = "Obiettivo: "
+GOAL_EMPTY = "  ✗ serve l'obiettivo: senza, il run non sa cosa prevedere"
 COLUMNS_SHOWN = 12
 HEADER_BYTES = 64 * 1024
 
@@ -60,7 +62,7 @@ def _names(text: str) -> list[str]:
 
 
 def _spec(ask: Callable[[str], str], say: Callable[[str], None]) -> DataSpec | None:
-    say("Dichiarazioni facoltative (Invio per saltare)")
+    say("Dichiarazioni facoltative: Invio per saltarle. Poi parte il run.")
     while True:
         time = ask("  Colonna del tempo (lo split segue il tempo): ").strip()
         group = ask("  Colonna del gruppo (le righe della stessa entità restano insieme): ").strip()
@@ -87,6 +89,7 @@ def ask_run(
     while data is None:
         text = ask("File CSV: ")
         if not text.strip():
+            say("  ✗ serve il percorso di un file CSV (puoi trascinarlo qui dal Finder)")
             continue
         path = clean_path(text)
         if problem := check(path):
@@ -97,5 +100,7 @@ def ask_run(
     if goal is None:
         say(GOAL_HINT)
     while goal is None:
-        goal = ask("> ").strip() or None
+        goal = ask(GOAL_PROMPT).strip() or None
+        if goal is None:
+            say(GOAL_EMPTY)
     return Answers(data, goal, _spec(ask, say) if ask_spec else None)
