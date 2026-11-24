@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -28,10 +29,21 @@ from textual.widgets.option_list import Option
 from harness.app.banner import logo
 from harness.app.commands import COMMANDS, HINT, parse
 from harness.app.runs import RunSummary, count_bench, label, list_runs
+from harness.app.wizard import (
+    Column,
+    columns,
+    compose_goal,
+    csv_files,
+    problem_of,
+    run_args,
+    summarize,
+)
+from harness.guided import clean_path
 from harness.live import OUTCOME, file_preview, printable
 from harness.live import _size as size_text
 from harness.preflight import DEFAULT_BASE_URL, FIX, Check, failed, format_checks, list_models
 from harness.run_state import RunReader
+from harness.schemas import DataSpec
 from harness.ui import PROVIDERS, FormError, current_provider, settings_from, write_env
 
 SUBTITLE = "analisi di dati tabellari, fatta da agenti e verificata dal codice"
@@ -43,6 +55,10 @@ KEYS = ("Tasti: ↑↓ e invio nel menu · esc torna indietro · / per scrivere 
         " · ctrl-c due volte o ctrl-d per uscire")  # fmt: skip
 CTRL_C_S = 2.0  # entro quanto il secondo ctrl-c chiude l'app
 PROMPT = "/ per un comando · /aiuto li elenca"
+BIG_FILE = 50 * 1024 * 1024  # sopra, delle colonne solo nomi e tipi: il riassunto costerebbe troppo
+METRIC_NAME = {"binary": "ROC-AUC", "multiclass": "F1 macro", "regression": "R²"}
+BACK = {"w_file": "home", "w_target": "w_file", "w_positive": "w_target",
+        "w_decision": "w_threshold", "w_pick": "w_spec", "w_summary": "w_spec"}  # fmt: skip
 HINTS = {
     "home": "↑↓ scegli · invio conferma · / scrivi un comando · ctrl-d esce",
     "list": "↑↓ scegli · invio apre · esc torna indietro",
@@ -70,10 +86,19 @@ class KddApp(App):
         env_file: Path | None = None,
         default_model: str = "",
         models: Callable[[str, str | None], list[str] | None] = _models,
+        data_dirs: list[Path] | None = None,
+        check: Callable[[Path], str | None] | None = None,
     ) -> None:
         super().__init__()
         self.runs_dir, self.checks, self.env_file = runs_dir, checks, env_file
         self.default_model, self.models = default_model, models
+        self.data_dirs = data_dirs if data_dirs is not None else [Path("data"), Path.cwd()]
+        if check is None:  # le regole del file sono quelle di `cli.py run`, non copiate qui
+            from cli import check_csv as check
+        self.check = check
+        self.wizard: dict[str, Any] = {}  # le scelte di "Nuova analisi"
+        self.spec_file: Path | None = None  # lo YAML temporaneo delle dichiarazioni, per cli.py
+        self._cols: list[Column] = []
         self.history: list[str] = []
         self.welcome = ""
         self.problem = ""
@@ -282,6 +307,9 @@ class KddApp(App):
         if self._asking:
             self.end_asking()
             self.say("Annullato.", "dim")
+        if self._view.startswith("w_"):
+            self.wizard_back()
+            return
         if self._view == "files" and self.current:
             self.do_run(self.current)
         elif self._view == "run":
@@ -301,8 +329,11 @@ class KddApp(App):
             why = failed(self.last_checks)[0].detail
             self.say(f"Il modello non è pronto: {why}. Sistema e scegli Riprova.", "red")
         else:
-            self.say("La procedura guidata per una nuova analisi arriva nella prossima versione "
-                     "(A.2). Per ora: uv run python cli.py run --data … --goal …")  # fmt: skip
+            self.wizard = {}
+            if value:
+                self.w_path(str(value))
+            else:
+                self.w_file()
 
     def do_help(self, value: Any) -> None:
         self.say("kdd-agents fa un'analisi completa di un file CSV: gli agenti preparano i dati, "
@@ -464,11 +495,261 @@ class KddApp(App):
         self.start_checks()
         self.home()
 
+    # ---------- Nuova analisi ----------
+    def wizard_back(self) -> None:
+        view, kind = self._view, self.wizard.get("kind")
+        if view == "w_threshold":
+            target = "w_positive" if kind == "binary" else "w_target"
+        elif view == "w_spec":
+            target = "w_decision" if kind == "binary" else "w_threshold"
+        else:
+            target = BACK.get(view, "home")
+        {"home": self.home, "w_file": self.w_file, "w_target": self.w_target_menu,
+         "w_positive": self.w_positive, "w_threshold": self.w_threshold,
+         "w_decision": self.w_decision, "w_spec": self.w_spec}[target]()  # fmt: skip
+
+    def w_file(self) -> None:
+        files = csv_files(self.data_dirs)
+        items = [("w_pickfile", f.path.name, f"{size_text(f.size)} · {f.columns} colonne · "
+                  f"{f.path.parent}", f.path) for f in files]  # fmt: skip
+        items.append(("w_other", "Altro percorso…", "scrivilo o trascina qui il file", None))
+        self.menu("w_file", "Quale file? (1 di 6)", items)
+
+    def do_w_pickfile(self, path: Path) -> None:
+        self.w_path(str(path))
+
+    def do_w_other(self, value: Any) -> None:
+        self.ask("path", "Percorso del file CSV (puoi trascinarlo qui dal Finder)")
+
+    def w_path(self, text: str) -> None:
+        path = clean_path(text) if text else None
+        if path is None:
+            self.say("Serve il percorso di un file CSV.")
+            return
+        if problem := self.check(path):
+            self.say(f"✗ {problem}", "red")
+            if not self._asking:
+                self.ask("path", "Percorso del file CSV (puoi trascinarlo qui dal Finder)")
+            return
+        self.end_asking()
+        self.wizard = {"data": path.resolve()}
+        self.say(f"File: {path}", "bold")
+        self.status("leggo le colonne…")
+        big = path.stat().st_size > BIG_FILE
+
+        def work() -> list[Column] | None:
+            cols = columns(path)
+            if cols is None or big:
+                return cols
+            return [summarize(path, c.name) for c in cols]
+
+        def done(result: Any) -> None:
+            if isinstance(result, Exception) or result is None:
+                self.say("Non riesco a leggere le colonne di questo file (codifica, separatore o "
+                         "decimali): scrivi l'obiettivo a mano, e l'ingresso del run ti dirà cosa "
+                         "dichiarare.", "yellow")  # fmt: skip
+                self.ask("goal", "Obiettivo: cosa prevedere e con quale colonna")
+                return
+            self._cols = result
+            self.w_target_menu()
+
+        self.background(work, done)
+
+    def w_target_menu(self) -> None:
+        items = []
+        for c in self._cols:
+            if c.kind == "number" and c.low is not None:
+                desc = f"numeri · da {c.low:g} a {c.high:g}"
+            elif c.top:
+                desc = "testo · " + " · ".join(f"{v} {n}" for v, n in c.top[:3])
+            elif c.distinct:
+                desc = (
+                    f"{'numeri' if c.kind == 'number' else 'testo'} · {c.distinct} valori diversi"
+                )
+            else:
+                desc = "numeri" if c.kind == "number" else "testo"
+            items.append(("w_target", c.name, desc, c))
+        self.menu("w_target", "Cosa vuoi prevedere? (2 di 6)", items)
+
+    def do_w_target(self, col: Column) -> None:
+        if not col.distinct:  # file grande: il riassunto solo di questa colonna
+            col = summarize(self.wizard["data"], col.name)
+        kind = problem_of(col)
+        if kind == "unsupported":
+            self.say(f"{col.name}: troppi valori diversi ({col.distinct}) per essere una classe, e "
+                     f"non è un numero. Scegli un'altra colonna.", "red")  # fmt: skip
+            return
+        self.wizard.update(target=col.name, kind=kind, column=col)
+        self.wizard.pop("positive", None)
+        if kind == "binary":
+            self.w_positive()
+        else:
+            self.w_threshold()
+
+    def w_positive(self) -> None:
+        col = self.wizard["column"]
+        items = [("w_positive", v, f"{n} righe", v) for v, n in col.top]
+        self.menu("w_positive", "Quale caso vuoi trovare? (3 di 6)", items)
+        chosen = self.wizard.get("positive")
+        if chosen in [v for v, _ in col.top]:
+            self.query_one("#menu", OptionList).highlighted = [v for v, _ in col.top].index(chosen)
+
+    def do_w_positive(self, value: str) -> None:
+        self.wizard["positive"] = value
+        self.w_threshold()
+
+    def w_threshold(self) -> None:
+        kind = self.wizard["kind"]
+        span = "tra 0 e 1" if kind != "regression" else "per esempio 0.5"
+        self._view = "w_threshold"
+        self.ask("threshold", f"Risultato minimo di {METRIC_NAME[kind]} ({span}). Invio per "
+                              "nessuno: il modello si giudica sulla baseline")  # fmt: skip
+
+    def w_threshold_answer(self, text: str) -> None:
+        kind = self.wizard["kind"]
+        if not text:
+            self.wizard["threshold"] = None
+        else:
+            try:
+                value = float(text.replace(",", "."))
+            except ValueError:
+                self.say("Serve un numero, per esempio 0.75, oppure Invio per nessuno.")
+                return
+            if kind != "regression" and not 0 < value <= 1:
+                self.say(f"{METRIC_NAME[kind]} va da 0 a 1: per esempio 0.75.")
+                return
+            self.wizard["threshold"] = value
+        self.end_asking()
+        if kind == "binary":
+            self.w_decision()
+        else:
+            self.w_spec()
+
+    def w_decision(self) -> None:
+        items = [("w_decision", "Nessuna regola", "allarme sopra il 50% di probabilità", None),
+                 ("w_decision", "Massimo F1", "equilibrio tra falsi allarmi e casi mancati", "f1"),
+                 ("w_decision", "Costi", "quanto costa un falso allarme e un caso mancato",
+                  "costs")]  # fmt: skip
+        self.menu("w_decision", "Come scegliere a chi dare l'allarme? (4 di 6)", items)
+
+    def do_w_decision(self, value: str | None) -> None:
+        self.wizard["decision"] = value
+        if value == "costs":
+            self._view = "w_decision"
+            self.ask("cost_fp", "Quanto costa un falso allarme? (un numero, es. 5)")
+        else:
+            self.w_spec()
+
+    def w_cost_answer(self, what: str, text: str) -> None:
+        try:
+            value = float(text.replace(",", "."))
+        except ValueError:
+            value = 0
+        if value <= 0:
+            self.say("Serve un numero maggiore di zero.")
+            return
+        self.end_asking()
+        if what == "cost_fp":
+            self.wizard["fp"] = value
+            self.ask("cost_fn", "E quanto costa un caso mancato? (es. 50)")
+        else:
+            self.wizard["fn"] = value
+            self.w_spec()
+
+    def w_spec(self) -> None:
+        w = self.wizard
+        excluded = ", ".join(w.get("exclude", [])) or "nessuna"
+        declared = w.get("time") or w.get("group") or w.get("exclude")
+        items = [("w_spec_done", "Vai al riepilogo" if declared else "Nessuna, vai al riepilogo",
+                  "", None),
+                 ("w_spec_pick", f"Colonna del tempo: {w.get('time') or 'nessuna'}",
+                  "il train usa il passato, il test il futuro", "time"),
+                 ("w_spec_pick", f"Colonna del gruppo: {w.get('group') or 'nessuna'}",
+                  "le righe della stessa entità restano insieme", "group"),
+                 ("w_spec_pick", f"Colonne da escludere: {excluded}",
+                  "per esempio quelle note solo dopo l'esito", "exclude")]  # fmt: skip
+        self.menu("w_spec", "Dichiarazioni facoltative (5 di 6)", items)
+
+    def do_w_spec_pick(self, what: str) -> None:
+        names = [c.name for c in self._cols if c.name != self.wizard.get("target")]
+        self.wizard["picking"] = what
+        if what == "exclude":
+            chosen = set(self.wizard.get("exclude", []))
+            items = [("w_pick_done", "Fatto", "torna alle dichiarazioni", None)]
+            items += [("w_pick", ("✓ " if n in chosen else "  ") + n, "", n) for n in names]
+            title = "Colonne da escludere: invio aggiunge o toglie"
+        else:
+            items = [("w_pick", "Nessuna", "", None)] + [("w_pick", n, "", n) for n in names]
+            title = "Colonna del tempo" if what == "time" else "Colonna del gruppo"
+        self.menu("w_pick", title, items)
+
+    def do_w_pick(self, name: str | None) -> None:
+        what = self.wizard["picking"]
+        if what != "exclude":
+            self.wizard[what] = name
+            self.w_spec()
+            return
+        chosen = self.wizard.setdefault("exclude", [])
+        chosen.remove(name) if name in chosen else chosen.append(name)
+        menu = self.query_one("#menu", OptionList)
+        where = menu.highlighted
+        self.do_w_spec_pick("exclude")
+        menu.highlighted = where
+
+    def do_w_pick_done(self, value: Any) -> None:
+        self.w_spec()
+
+    def do_w_spec_done(self, value: Any) -> None:
+        w = self.wizard
+        try:
+            spec = DataSpec(time_column=w.get("time"), group_column=w.get("group"),
+                            exclude=w.get("exclude", []))  # fmt: skip
+        except ValidationError as e:  # le regole delle dichiarazioni sono quelle di DataSpec
+            for err in e.errors():
+                self.say(f"✗ {err['msg'].removeprefix('Value error, ')}", "red")
+            return
+        w["spec"] = spec if spec != DataSpec() else None
+        w["goal"] = compose_goal(w["target"], w["kind"], positive=w.get("positive"),
+                                 threshold=w.get("threshold"), decision=w.get("decision"),
+                                 costs=(w["fp"], w["fn"]) if w.get("decision") == "costs" else None,
+                                 classes=w["column"].distinct)  # fmt: skip
+        self.w_summary()
+
+    def w_summary(self) -> None:
+        w = self.wizard
+        self.say("Riepilogo", "bold")
+        self.say(f"File: {w['data']}")
+        self.say(f"Obiettivo: {w['goal']}")
+        if w.get("spec"):
+            self.say(
+                "Dichiarazioni: "
+                + ", ".join(
+                    f"{k} = {v}" for k, v in w["spec"].model_dump(exclude_defaults=True).items()
+                )
+            )
+        items = [("w_start", "Avvia l'analisi", "parte il run, con la vista dal vivo", None),
+                 ("w_edit", "Modifica l'obiettivo", "il testo che leggerà il Planner", None),
+                 ("w_again", "Cambia le scelte", "ricomincia dal file", None),
+                 ("home_", "Annulla", "torna alla home", None)]  # fmt: skip
+        self.menu("w_summary", "Tutto pronto (6 di 6)", items)
+
+    def do_w_edit(self, value: Any) -> None:
+        self.ask("goal", "Obiettivo: modificalo e premi invio", value=self.wizard["goal"])
+
+    def do_w_again(self, value: Any) -> None:
+        self.w_file()
+
+    def do_w_start(self, value: Any) -> None:
+        w = self.wizard
+        argv, self.spec_file = run_args(w["data"], w["goal"], w.get("spec"))
+        self.exit(argv)
+
     # ---------- la casella ----------
-    def ask(self, what: str, placeholder: str, password: bool = False) -> None:
+    def ask(self, what: str, placeholder: str, password: bool = False, value: str = "") -> None:
         self._asking = what
         prompt = self.query_one("#prompt", Input)
-        prompt.password, prompt.placeholder, prompt.value = password, placeholder, ""
+        prompt.password, prompt.placeholder, prompt.value = password, placeholder, value
+        prompt.cursor_position = len(value)
         prompt.focus()
         self.say(placeholder, "bold")
         self.status(HINTS["ask"])
@@ -537,10 +818,23 @@ class KddApp(App):
             self.say(f"> {text}", "dim")
             self.end_asking()
             self.save_model(text)
+        elif what == "path":
+            self.w_path(text)
+        elif what == "threshold":
+            self.w_threshold_answer(text)
+        elif what in ("cost_fp", "cost_fn"):
+            self.w_cost_answer(what, text)
+        elif what == "goal":
+            if not text:
+                self.say("Serve l'obiettivo: cosa prevedere e con quale colonna.")
+                return
+            self.end_asking()
+            self.wizard["goal"] = text
+            self.w_summary()
 
     # ---------- i comandi (scorciatoie) ----------
     def cmd_nuova(self, arg: str) -> None:
-        self.do_new(arg)
+        self.do_new(arg or None)
 
     def cmd_runs(self, arg: str) -> None:
         self.do_runs(False)
