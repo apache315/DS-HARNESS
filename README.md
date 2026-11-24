@@ -341,9 +341,15 @@ anonimizzazione, quindi per il GDPR i dati restano personali. I file caricati da
 
 ## Limiti da conoscere
 
-- Il controllo del leakage è statistico: segnala una colonna che contiene quasi la risposta e spicca
-  sulle altre. Una colonna vera molto forte può essere segnalata; un leakage debole su un problema facile
-  può sfuggire. Chiediti sempre se ogni colonna sarebbe nota al momento della decisione.
+- Il controllo del leakage è statistico e ha due parti. Una colonna che da sola contiene quasi la
+  risposta ferma il passo; una o due colonne che reggono da sole gran parte del risultato (anche solo
+  insieme, come un rapporto) danno un'avvertenza nel report con la domanda "erano note prima
+  dell'esito?". Il codice non distingue un leakage da un segnale vero e forte: lo sa solo chi conosce i
+  dati. La seconda parte usa un modello ad alberi su un campione: un leakage che emerge solo con tutte
+  le righe può sfuggire. Chiediti sempre se ogni colonna sarebbe nota al momento della decisione.
+- Il punto di decisione (sezione "Come usarlo" del report) c'è solo per la classificazione a due classi.
+  Con lo split nel tempo, una soglia scelta sul passato vale meno sul futuro se la prevalenza cambia: il
+  report lo segnala quando cambia di oltre il 20%.
 - Un modello locale piccolo può sbagliare o fermarsi: per questo i numeri li produce il codice e le
   verifiche sono deterministiche. Un esito "approvato" dice che il lavoro è corretto nei modi che il
   codice sa controllare, non che il modello sia adatto al tuo scopo.
@@ -358,6 +364,7 @@ make bench-general    # diabetes e wine contro riferimenti fatti a mano (~6 min)
 make bench-real       # CSV sporchi e ambigui: gestiti, oppure rifiutati e poi dichiarati (~35 min)
 make bench-public     # Adult e Bank Marketing di UCI dal file originale (~12 min)
 make bench-relational # clienti e ordini uniti con join, e la stessa tabella unita a mano (~7 min)
+make bench-hidden     # leakage nascosto: una coppia di colonne, una colonna aggiornata dopo l'esito (~5 min)
 ```
 
 Piano e architettura: [docs/PLAN.md](docs/PLAN.md). Storia e risultati: [docs/REPORT.md](docs/REPORT.md).

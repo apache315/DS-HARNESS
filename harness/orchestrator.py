@@ -37,6 +37,7 @@ from harness.checks import (
 )
 from harness.decision import load_decision, write_decision
 from harness.events import ModelPrice
+from harness.importance import load_importance, suspects, write_importance
 from harness.ingest import ingest_run, load_ingest
 from harness.loop import AgentResult, run_agent
 from harness.models import ModelClient
@@ -298,6 +299,13 @@ def _report_facts(run: Run, state: dict[str, Any]) -> str:
             "punto di decisione: calcolato dal codice sulle previsioni fuori dal fold "
             f"(sezione 'Come usarlo' del report{how.get(rule, '')})"
         )
+    importance = load_importance(run)
+    if importance is not None and (found := suspects(importance)):
+        lines.append(
+            f"avvertenza: {', '.join(found)} reggono da sole gran parte del risultato, forse un "
+            "leakage; chi conosce i dati deve dire se erano note prima dell'esito (sezione "
+            "Avvertenze del report)"
+        )
     if quality and quality.split:
         lines.append(
             f"test: {quality.split.n_test} righe, un solo split train/test; modello scelto con la "
@@ -328,7 +336,13 @@ def _report_task(goal: str, ctx: dict[str, Any]) -> str:
 
 PIPELINE = [
     Stage("plan", "planner", ["brief.json"], _plan_task),
-    Stage("prepare", "data_engineer", ["quality_report.json", "clean.parquet"], _prepare_task),
+    Stage(
+        "prepare",
+        "data_engineer",
+        ["quality_report.json", "clean.parquet"],
+        _prepare_task,
+        post=write_importance,
+    ),
     Stage("model", "modeler", ["metrics.json"], _model_task, post=write_decision),
     Stage("evaluate", "evaluator", ["review.json"], _evaluate_task),
     Stage("report", "reporter", ["narrative.json"], _report_task, post=render_report),

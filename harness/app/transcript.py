@@ -67,6 +67,9 @@ def lines(event: dict[str, Any], state: RunState) -> list[Line]:
             f"  ⏺ {event.get('tool')}({_target(event.get('args'))})  ⎿ {'ok' if ok else 'errore'}"
         )
         return [(printable(f"{text} · {took} s"), "" if ok else "red")]
+    if kind == "importance":  # lo script fisso dell'harness (AF.3)
+        event = {**event, "script": "scripts/importanza.py", "duration_s": event.get("seconds")}
+        kind = "script_run"
     if kind == "script_run":
         ok = event.get("exit_code") == 0
         took = _it(float(event.get("duration_s") or 0), 1)

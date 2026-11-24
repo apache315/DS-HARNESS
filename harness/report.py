@@ -14,6 +14,7 @@ from typing import Any
 from harness import ui_pages
 from harness.checks import load_artifact
 from harness.decision import load_decision
+from harness.importance import load_importance, suspects, warning_text
 from harness.ingest import load_ingest
 from harness.join import JOIN_FILE, JoinReport, load_join_report
 from harness.pii import QUASI
@@ -151,7 +152,10 @@ def _split_text(q: QualityReport) -> str:
 
 
 def _warnings(
-    p: DataProfile | None, q: QualityReport | None, joined: JoinReport | None = None
+    p: DataProfile | None,
+    q: QualityReport | None,
+    joined: JoinReport | None = None,
+    leaked: list[str] | None = None,
 ) -> str:
     """Ciò che il codice non può decidere: lo dice, con la domanda da porsi."""
     actions = p.ingest if p else []
@@ -185,6 +189,8 @@ def _warnings(
         top = ", ".join(a.column for a in p.target.association[:5])
         out.append(f"Colonne più legate al target: {top}. Era nota ciascuna al momento della "
                    "decisione? Se no, mettila in `exclude`.")  # fmt: skip
+    if leaked:  # leakage combinato (AF.3): per primo, è il dubbio più grave
+        out.insert(0, warning_text(leaked))
     return f"<h2>Avvertenze</h2><ul>{_items(out)}</ul>" if out else ""
 
 
@@ -355,6 +361,8 @@ def render_report(run: Run) -> Path:
     metrics = load_artifact(run, "metrics.json", Metrics)
     review = load_artifact(run, "review.json", Verdict)
     profile = load_profile(run)
+    importance = load_importance(run)
+    leaked = suspects(importance) if importance else []
     state_path = run.root / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
 
@@ -389,7 +397,7 @@ def render_report(run: Run) -> Path:
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
         decision_section(load_decision(run)),
-        _warnings(profile, quality, load_join_report(run.root / JOIN_FILE)),
+        _warnings(profile, quality, load_join_report(run.root / JOIN_FILE), leaked),
         understanding(profile) if profile else "",
         _data(quality) if quality else "",
         privacy(load_ingest(run)),

@@ -43,10 +43,10 @@ def test_every_stage_tool_and_script_appears_once_in_order(recorded, tmp_path): 
     assert shown == [s.upper() for s in starts]
     tools = [e for e in events if e["kind"] == "tool_call"]
     assert sum(1 for x in out if x.lstrip().startswith("⏺ ") and "sandbox" not in x) == len(tools)
-    scripts = [e["script"] for e in events if e["kind"] == "script_run"]
-    assert [x for x in out if "⏺ sandbox · " in x] == [x for x in out if any(
-        f"sandbox · {s}" in x for s in scripts)]  # fmt: skip
-    assert len([x for x in out if "⏺ sandbox · " in x]) == len(scripts)
+    scripts = [e["script"] if e["kind"] == "script_run" else "scripts/importanza.py"
+               for e in events if e["kind"] in ("script_run", "importance")]  # fmt: skip
+    shown = [x.split("⏺ sandbox · ")[1].split()[0] for x in out if "⏺ sandbox · " in x]
+    assert shown == scripts  # anche lo script dell'harness (AF.3), una volta e in ordine
     ends = [x for x in out if x.startswith(("✓ ", "✗ "))]
     assert len(ends) == sum(1 for e in events if e["kind"] == "stage_end")
 
@@ -465,3 +465,27 @@ def test_run_with_data_but_no_goal_keeps_the_file(tmp_path, monkeypatch):
     monkeypatch.setattr(KddApp, "run", lambda self: opened.append(self))
     cli.main(["run", "--data", "data/credit_g.csv"])
     assert opened[-1]._start == "new" and opened[-1]._start_data == cli.Path("data/credit_g.csv")
+
+
+def test_the_importance_script_is_shown_while_it_runs_and_when_it_ends(tmp_path):
+    """AF.3 nell'app: lo script dell'harness compare come gli altri, senza un `script_run` (che le
+    verifiche delle fasi leggono come script dell'agente)."""
+    events = [
+        {"kind": "stage_start", "stage": "prepare", "agent": "data_engineer",
+         "ts": "2026-11-24T12:00:00+00:00"},
+        {"kind": "script_start", "script": "scripts/importanza.py", "timeout_s": 120,
+         "ts": "2026-11-24T12:00:01+00:00"},
+    ]  # fmt: skip
+    log = tmp_path / "events.jsonl"
+    log.write_text("".join(json.dumps(e) + "\n" for e in events))
+    reader = RunReader(tmp_path)
+    state = reader.update()
+    assert state.script.script == "scripts/importanza.py" and not state.script.finished
+    end = {"kind": "importance", "exit_code": 0, "seconds": 61.3, "peak_memory_mb": 1700,
+           "suspects": [], "ts": "2026-11-24T12:01:02+00:00"}  # fmt: skip
+    with log.open("a") as f:
+        f.write(json.dumps(end) + "\n")
+    state = reader.update()
+    assert state.script.finished and state.script.exit_code == 0
+    text = " ".join(t for e in reader.last_events for t, _ in lines(e, state))
+    assert "⏺ sandbox · scripts/importanza.py  ⎿ ok · 61,3 s · 1700 MB" in text

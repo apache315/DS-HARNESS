@@ -30,5 +30,6 @@
     "ci_low": 0.5714,
     "ci_high": 0.5965,
     "n_test": 11821
-  }
+  },
+  "warning": "erano note prima dell'esito"
 }

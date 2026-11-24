@@ -202,6 +202,10 @@ class RunReader:
             s.script.duration_s, s.script.peak_memory_mb = e.get("duration_s"), e.get(
                 "peak_memory_mb")  # fmt: skip
             s.script.timeout_s = s.script.timeout_s or e.get("timeout_s")
+        elif kind == "importance" and s.script is not None and not s.script.finished:
+            # lo script dell'harness (AF.3) finisce con il suo evento, non con `script_run`
+            s.script.exit_code, s.script.finished = e.get("exit_code"), True
+            s.script.duration_s, s.script.peak_memory_mb = e.get("seconds"), e.get("peak_memory_mb")
         elif kind == "stage_end":
             st = self._stage(e["stage"])
             st.status = "done" if e.get("status") == "done" else "failed"

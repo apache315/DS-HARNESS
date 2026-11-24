@@ -15,6 +15,7 @@ import pytest
 
 from harness.checks import blockers, run_checks
 from harness.decision import write_decision
+from harness.importance import write_importance
 from harness.orchestrator import PROFILE_PARAMS, _profile_reference
 from harness.run import Run
 from harness.sandbox import run_python, sandbox_available
@@ -48,13 +49,17 @@ def dataset(tmp_path_factory):
     rng = np.random.default_rng(3)
     n = 400
     x = rng.normal(size=n)
-    y = np.where(x + rng.normal(scale=0.8, size=n) > 0.6, "bad", "good")
+    age = rng.integers(20, 70, n)
+    housing = rng.choice(["own", "rent", "free"], n)
+    # Più colonne utili, come nei dati veri: una o due sole farebbero scattare l'avvertenza di AF.3.
+    risk = x + (45 - age) / 14 + 0.9 * (housing == "rent")
+    y = np.where(risk + rng.normal(scale=0.8, size=n) > 0.6, "bad", "good")
     df = pd.DataFrame(
         {
-            "age": rng.integers(20, 70, n),
+            "age": age,
             "amount": rng.lognormal(7, 0.6, n).round(0),
             "signal": x.round(3),
-            "housing": rng.choice(["own", "rent", "free"], n),
+            "housing": housing,
             "job": rng.choice(["skilled", "unskilled", "mgmt"], n),
             "class": y,
         }
@@ -63,6 +68,19 @@ def dataset(tmp_path_factory):
     path = tmp_path_factory.mktemp("ds") / CSV_NAME
     df.to_csv(path, index=False)
     return path
+
+
+COMBINED = "nessuna colonna che regge da sola il risultato"
+
+
+def prepare_checks(run):
+    """Come nella pipeline: l'importanza (AF.3) gira dopo il Data Engineer, poi le verifiche.
+
+    I dati sintetici di questi test hanno spesso una sola colonna utile: l'avvertenza del leakage
+    combinato (minor) scatterebbe, ed è il limite dichiarato. La provano `test_importance.py`.
+    """
+    assert write_importance(run) is not None
+    return [r for r in run_checks(run, "prepare") if r.name != COMBINED]
 
 
 def execute(run, name, code, timeout=120):
@@ -117,7 +135,8 @@ def test_prompt_scripts_run_end_to_end_and_pass_the_pipeline_checks(dataset, tmp
     QualityReport.model_validate(report)
     (run.artifacts_dir / "quality_report.json").write_text(json.dumps(report))
     assert (run.artifacts_dir / "clean.parquet").is_file()
-    prepare_results = run_checks(run, "prepare")
+    prepare_results = prepare_checks(run)
+    assert (run.artifacts_dir / "importance.json").is_file()
     assert all(r.ok for r in prepare_results), [r for r in prepare_results if not r.ok]
     assert profile["missing_by_column"] == {"amount": 15}
 
@@ -244,7 +263,7 @@ def test_reference_scripts_for_other_problems_pass_the_pipeline_checks(kind, tmp
         (run.artifacts_dir / "quality_report.json").read_text()
     )
     assert quality.split.stratified_by == (None if kind == "regression" else "y")
-    prepare = run_checks(run, "prepare")
+    prepare = prepare_checks(run)
     assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
 
     execute(run, "modello.py", reference(kind), timeout=240)
@@ -282,7 +301,7 @@ def test_reference_scripts_handle_numeric_target_constant_and_many_categories(tm
     QualityReport.model_validate_json((run.artifacts_dir / "quality_report.json").read_text())
     assert profile["suspect"] == []
     execute(run, "prepara.py", prepare_script())
-    prepare = run_checks(run, "prepare")
+    prepare = prepare_checks(run)
     assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
 
     execute(run, "modello.py", reference("binary"), timeout=240)
@@ -340,7 +359,7 @@ def test_reference_scripts_handle_missing_target_and_many_categories(tmp_path):
     )
     assert quality.rows_out == n - 18 and quality.duplicates_removed == 0
     assert any("18 righe senza target" in t.description for t in quality.transformations)
-    prepare = run_checks(run, "prepare")
+    prepare = prepare_checks(run)
     assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
     execute(run, "modello.py", reference("binary"), timeout=240)
     model = run_checks(run, "model")
@@ -373,7 +392,7 @@ def test_prepare_drops_the_suspect_columns_by_itself_and_passes_the_checks(tmp_p
     assert profile["suspect"] == ["repaid"]
     execute(run, "prepara.py", prepare_script())
     assert "repaid" not in pd.read_parquet(run.artifacts_dir / "clean.parquet").columns
-    prepare = run_checks(run, "prepare")
+    prepare = prepare_checks(run)
     assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
 
 
@@ -412,7 +431,7 @@ def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
         assert clean.loc[~test, column].max() <= clean.loc[test, column].min()
     if kind == "group":
         assert not set(clean.loc[test, column]) & set(clean.loc[~test, column])
-    prepare = run_checks(run, "prepare")
+    prepare = prepare_checks(run)
     assert all(r.ok for r in prepare), [r for r in prepare if not r.ok]
     execute(run, "modello.py", reference("binary"), timeout=240)
     model = run_checks(run, "model")
@@ -422,7 +441,7 @@ def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
 
     # Uno split casuale quando è dichiarato un altro: il codice lo ferma.
     execute(run, "prepara.py", prepare_script())
-    wrong = [r for r in run_checks(run, "prepare") if not r.ok]
+    wrong = [r for r in prepare_checks(run) if not r.ok]
     assert any(r.name == "split come dichiarato" and r.severity == "blocker" for r in wrong)
 
 

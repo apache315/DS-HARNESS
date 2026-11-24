@@ -20,6 +20,7 @@ from pathlib import Path
 import pandas as pd
 
 from benchmarks.make_real import best_reference
+from harness.importance import QUESTION
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data" / "public"
@@ -62,6 +63,7 @@ DATASETS = {
         # Note UCI: righe in ordine di data (maggio 2008 - novembre 2010); `duration` si conosce
         # solo a chiamata finita. Con la dichiarazione: split nel tempo e senza `duration`.
         "fix": {"time_order": True, "exclude": ["duration"]},
+        "warning": QUESTION,  # senza dichiarazione: `duration` regge da sola il risultato (AF.3)
     },
 }  # fmt: skip
 
@@ -103,6 +105,8 @@ def main() -> None:
             "cause": None, "fix": fix, "description": meta["description"],
             "goal": meta["goal"], "planted": meta["planted"], "reference": ref,
         }  # fmt: skip
+        if meta.get("warning"):
+            expected["warning"] = meta["warning"]
         if fix:
             kept = table.drop(columns=fix.get("exclude", [])).drop_duplicates()
             expected["fix_reference"] = best_reference(

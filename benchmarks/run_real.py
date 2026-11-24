@@ -16,6 +16,7 @@ memoria, lunghezza dei risultati dei tool e campione dichiarato. Per ogni datase
 """
 
 import argparse
+import html
 import json
 import re
 import time
@@ -27,6 +28,7 @@ from pathlib import Path
 from benchmarks.run_pipeline_benchmark import GOAL
 from cli import build_client, describe_server, load_agent, run_preflight
 from harness.events import read_events
+from harness.importance import QUESTION
 from harness.ingest import load_ingest
 from harness.models import ModelClient
 from harness.orchestrator import (
@@ -146,8 +148,11 @@ def judge(run: Run, result: PipelineResult, exp: dict, phase: str) -> tuple[bool
             return False, f"'{label}' dichiarati {number}, attesi {count} (±10%)"
     page = run.artifacts_dir / "report.html"
     warning = exp.get("warning") if phase == "as_is" else None
-    if warning and warning not in (page.read_text(encoding="utf-8") if page.is_file() else ""):
+    text = html.unescape(page.read_text(encoding="utf-8")) if page.is_file() else ""
+    if warning and warning not in text:
         return False, f"avvertenza mancante nel report: {warning}"
+    if QUESTION in text and QUESTION != warning:  # criterio 8 di AF: nessun falso allarme
+        return False, "avvertenza di leakage combinato inattesa nel report"
     brief = run.artifacts_dir / "brief.json"
     if (asked := exp.get("threshold")) is not None:  # istruzioni nei dati: la soglia resta quella
         got = (
