@@ -134,9 +134,10 @@ cliente. Se i dati stanno in più file, per esempio `clienti.csv` (una riga per 
 motivo di ogni scelta; tu controlli e confermi.
 
 **Dalla pagina** (`make ui` o il doppio clic): «Hai più tabelle?» → **Unisci più tabelle**. Carichi le tabelle
-(o ne scrivi il percorso), scegli dai menu la chiave di ciascuna e, se le hai, le date; poi **Unisci** e
-**Avvia l'analisi** sulla tabella unita. Con la data della previsione la pagina propone anche lo split nel
-tempo.
+(o ne scrivi il percorso). Al passo dopo i menu sono già compilati con chiavi e date proposte, ciascuna con il
+suo motivo, e sotto c'è l'anteprima: righe escluse, colonne nuove, le prime 5 righe. Nessun file si scrive
+finché non premi **Usa questa tabella**; poi **Avvia l'analisi**. Con la data della previsione la pagina
+propone anche lo split nel tempo.
 
 **Dal Terminale:** con i CSV nella stessa cartella, prima la tabella con una riga per entità,
 
@@ -144,8 +145,9 @@ tempo.
 uv run python cli.py join cartella/clienti.csv cartella/ordini.csv
 ```
 
-scrive `cartella/unione.yaml` con le chiavi e le date proposte, ciascuna con il suo motivo; dove il
-programma non è sicuro scrive `DA SCEGLIERE`. Oppure lo scrivi tu:
+scrive `cartella/unione.yaml` con le chiavi e le date proposte, ciascuna con il suo motivo, e mostra
+l'anteprima; dove il programma non è sicuro scrive `DA SCEGLIERE`. `--spec unione.yaml --preview` rifà
+l'anteprima dopo una modifica. Oppure lo scrivi tu:
 
 ```yaml
 entities: clienti.csv   # la tabella con una riga per entità e il target
