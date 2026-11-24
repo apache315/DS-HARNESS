@@ -1,7 +1,8 @@
 # kdd-agents
 
 Fonte di verità: [docs/PLAN.md](docs/PLAN.md), unico piano (architettura, contratti, sicurezza, valutazione,
-roadmap e prossimi passi), aggiornato il 2026-11-16. Il piano originale è nella storia git; cosa è cambiato è nel
+roadmap e prossimi passi), aggiornato il 2026-11-25. Per chi usa lo strumento: [README](README.md) e
+[docs/GUIDA.md](docs/GUIDA.md). Il piano originale è nella storia git; cosa è cambiato è nel
 [report](docs/REPORT.md). Le decisioni stanno in [docs/decisions.md](docs/decisions.md). Se il piano sembra sbagliato
 o ambiguo, segnalarlo e chiedere: non correggerlo in silenzio.
 
@@ -78,7 +79,7 @@ make bench-general                        # criterio di M7: diabetes (regression
 make bench-real                           # R5: CSV sporchi e ambigui (gestiti, rifiutati, poi dichiarati con --spec)
 make bench-public                         # R5: Adult e Bank Marketing di UCI dal file originale (scaricati una volta, sha256 verificato)
 uv run python cli.py join clienti.csv ordini.csv   # propone unione.yaml (chiavi e date, con i motivi)
-uv run python cli.py join --spec unione.yaml --out tabella.csv   # più CSV: chiavi dichiarate, una riga per entità (README "Più tabelle")
+uv run python cli.py join --spec unione.yaml --out tabella.csv   # più CSV: chiavi dichiarate, una riga per entità (docs/GUIDA.md, "Più tabelle")
 make bench-relational                     # R5.5: clienti e ordini uniti con join, e la stessa tabella unita a mano
 make bench-pii                            # R4: dati personali finti, mascherati e mai nei file del run
 make bench-large                          # R5.6: 150.000 righe, 1 milione (campione), 500 e 2.001 colonne (~15 min)
@@ -96,14 +97,14 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 `benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `make_large`, `make_hidden`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/`, `expected_relational/`, `expected_pii/`, `expected_large/` ed `expected_hidden/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·
 `notebooks/` · `tests/` (`replay.py` = modello finto, `fixtures/` = risposte registrate) ·
-`docs/PLAN.md` · `runs/<run_id>/` (ignorato da git, creato dai run).
+`docs/PLAN.md` · `docs/GUIDA.md` (la guida per chi usa lo strumento) · `runs/<run_id>/` (ignorato da git, creato dai run).
 La cartella radice del progetto è questa; il piano la chiama `kdd-agents/`.
 
 ## Stato
 
 **Roadmap completa (M0-M8, tag `m2.1`-`m8`).** R1 e R2 fatti (revisione su sicurezza, ottimizzazioni e semplicità:
 [docs/REVISIONE_R1.md](docs/REVISIONE_R1.md)); R3 fatto. R5 (dati reali difficili) in corso secondo
-[docs/PIANO_R5.md](docs/PIANO_R5.md): R5 fatto il 2026-11-17 (tag `r5.1`-`r5.7`; esiti nella sezione 7; criterio 14 aperto); R5.6 (tabelle grandi) fatta il 2026-11-22 (tag `r5.6`). **R4 (dati personali) fatta il 2026-11-20 secondo [docs/PIANO_R4.md](docs/PIANO_R4.md) (tag `r4.1`-`r4.4`). Da qui il lavoro si traccia su Linear (workspace KDD-agents, team KDD): Unione semplice, CLI dal vivo, Affidabilità, poi la riscrittura della documentazione.** Unione semplice in [docs/PIANO_UNIONE.md](docs/PIANO_UNIONE.md) (U.1-U.2 fatte; U.3, la prova con una persona nuova, da fare); CLI dal vivo in [docs/PIANO_CLI.md](docs/PIANO_CLI.md) (C.1-C.3 fatte, tag `c.1`-`c.3`; C.4: la pagina si rifà come ufficio con gli omini secondo [docs/PIANO_UFFICIO.md](docs/PIANO_UFFICIO.md), O.1-O.2 fatte, tag `o.1`-`o.2`; O.3 = `/web` nell'app, fatta con A.3; O.4 dopo); app nel terminale in [docs/PIANO_APP.md](docs/PIANO_APP.md) (A.1-A.3 fatte, tag `a.1`-`a.3`: il run si segue nell'app, la vista Rich e l'avvio guidato di C.2-C.3 sono andati); Affidabilità in [docs/PIANO_AFFIDABILITA.md](docs/PIANO_AFFIDABILITA.md) (AF.0-AF.3 fatte, tag `af.0`-`af.3`; AF.4, la regressione completa, da fare). Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
+[docs/PIANO_R5.md](docs/PIANO_R5.md): R5 fatto il 2026-11-17 (tag `r5.1`-`r5.7`; esiti nella sezione 7; criterio 14 aperto); R5.6 (tabelle grandi) fatta il 2026-11-22 (tag `r5.6`). **R4 (dati personali) fatta il 2026-11-20 secondo [docs/PIANO_R4.md](docs/PIANO_R4.md) (tag `r4.1`-`r4.4`). Da qui il lavoro si traccia su Linear (workspace KDD-agents, team KDD): Unione semplice, CLI dal vivo, Affidabilità, poi la riscrittura della documentazione.** Unione semplice in [docs/PIANO_UNIONE.md](docs/PIANO_UNIONE.md) (U.1-U.2 fatte; U.3, la prova con una persona nuova, da fare); CLI dal vivo in [docs/PIANO_CLI.md](docs/PIANO_CLI.md) (C.1-C.3 fatte, tag `c.1`-`c.3`; C.4: la pagina si rifà come ufficio con gli omini secondo [docs/PIANO_UFFICIO.md](docs/PIANO_UFFICIO.md), O.1-O.2 fatte, tag `o.1`-`o.2`; O.3 = `/web` nell'app, fatta con A.3; O.4 dopo); app nel terminale in [docs/PIANO_APP.md](docs/PIANO_APP.md) (A.1-A.3 fatte, tag `a.1`-`a.3`: il run si segue nell'app, la vista Rich e l'avvio guidato di C.2-C.3 sono andati); Affidabilità in [docs/PIANO_AFFIDABILITA.md](docs/PIANO_AFFIDABILITA.md) (AF.0-AF.3 fatte, tag `af.0`-`af.3`; AF.4, la regressione completa, da fare). KDD-20 (colonne note prima o dopo l'esito, dichiarate in Nuova analisi) e KDD-38 (README corto, guida in `docs/GUIDA.md`, PLAN aggiornato) fatti il 2026-11-25; resta la prova con persone nuove (criterio 14 di R5, U.3, O.4). Storia di M0-R3: [docs/REPORT.md](docs/REPORT.md), che non si aggiorna più.
 
 Da ricordare: Gemma locale (`unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192, ragionamento spento); a temperatura 0
 le ripetizioni non sono indipendenti; ogni modifica a un prompt va seguita da un benchmark; Evaluator spento di
