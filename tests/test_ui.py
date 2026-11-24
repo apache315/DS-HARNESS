@@ -311,8 +311,13 @@ def test_tables_are_joined_from_the_page_and_the_joined_table_is_analysed(page, 
     assert status == 303
     join_page = headers["Location"].split("?")[0]
     status, _, text = request(server, "GET", f"{join_page}?t={TOKEN}")
-    assert "<option value='id_cliente'>id_cliente</option>" in text and "data_ordine" in text
-    choice = {"entities_key": "id_cliente", "entities_time": "data_rif",
+    # U.1-U.2: menu già compilati dalla proposta, con i motivi, e l'anteprima senza file.
+    assert "<option value='id_cliente' selected>" in text
+    assert "<option value='data_ordine' selected>" in text and "stesso nome; 100%" in text
+    assert "Anteprima" in text and "Usa questa tabella" in text and "200 righe" in text
+    job_dir = app.jobs / join_page.rsplit("/", 1)[1]
+    assert not (job_dir / "tabella.csv").exists()  # nessun file di dati prima della conferma
+    choice = {"entities_key": "id_cliente", "entities_time": "data_rif", "action": "use",
               "child1_key": "id_cliente", "child1_time": "data_ordine"}  # fmt: skip
     status, _, _ = post_files(server, join_page, choice, {})
     assert status == 303
@@ -338,7 +343,12 @@ def test_join_page_explains_what_is_wrong(page, tmp_path):
     two = {**one, "child1_file": ("ordini.csv", b"id,x\n1,3\n")}
     _, headers, _ = post_files(server, "/join", {}, two)
     join_page = headers["Location"].split("?")[0]
-    status, _, text = post_files(server, join_page, {"entities_key": "id", "child1_key": "id"}, {})
+    status, _, text = request(server, "GET", f"{join_page}?t={TOKEN}")
+    # La proposta non trova il collegamento e lo dice; senza chiave non si può confermare.
+    assert "nessuna colonna con almeno il 90% dei valori" in text
+    assert "Usa questa tabella" not in text
+    use = {"entities_key": "id", "child1_key": "id", "action": "use"}
+    status, _, text = post_files(server, join_page, use, {})
     assert status == 400 and "non è unica" in text
     status, _, text = post_files(server, join_page, {"entities_key": "nessuna", "child1_key": "id"},
                                  {})  # fmt: skip

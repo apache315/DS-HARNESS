@@ -8,6 +8,7 @@ Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import webbrowser
@@ -22,8 +23,11 @@ from harness.join import (
     JOIN_FILE,
     Choice,
     JoinError,
+    JoinPlan,
     Suggestion,
+    count_it,
     load_join_spec,
+    plan_join,
     report_path,
     run_join,
     suggest,
@@ -251,6 +255,51 @@ def proposal_yaml(s: Suggestion) -> str:
     return "\n".join(lines) + "\n"
 
 
+PREVIEW_ROWS = 5
+PREVIEW_COLUMNS = 8  # nel terminale: le prime colonne, le altre si contano
+
+
+def preview_text(plan: JoinPlan) -> str:
+    """Cosa farebbe l'unione, prima di scrivere: righe, esclusioni, colonne nuove, 5 righe."""
+    r, n = plan.report, count_it
+    lines = [f"Anteprima (nessun file di dati scritto): {n(r.rows)} righe, una per entità di "
+             f"{r.entities}"]  # fmt: skip
+    for c in r.children:
+        how = "unione 1 a 1" if c.one_to_one else "aggregati"
+        late = (f", {n(c.after_time)} successive al momento della previsione, escluse"
+                if c.time_filtered else "")  # fmt: skip
+        new = ", ".join(c.columns[:6]) + (" …" if len(c.columns) > 6 else "")
+        lines.append(f"  {c.file}: {n(c.rows)} righe, {n(c.orphans)} senza entità{late}; {how}, "
+                     f"{len(c.columns)} colonne nuove: {new}")  # fmt: skip
+    lines += [f"  attenzione: {note}" for note in r.notes]
+    table = plan.rows(PREVIEW_ROWS)
+    shown = table.iloc[:, :PREVIEW_COLUMNS].map(
+        lambda v: clean_text(v) if isinstance(v, str) else v
+    )
+    shown.columns = [clean_text(str(c)) for c in shown.columns]
+    lines.append(clean_text(shown.to_string(index=False, max_colwidth=14)))
+    if table.shape[1] > PREVIEW_COLUMNS:
+        extra = table.shape[1] - PREVIEW_COLUMNS
+        lines.append("  … e un'altra colonna" if extra == 1 else f"  … e altre {extra} colonne")
+    return "\n".join(lines)
+
+
+def clean_text(text: str) -> str:
+    """Via i caratteri di controllo (sequenze del terminale) da testo che viene dai dati."""
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
+
+
+def preview_command(spec_path: Path) -> int:
+    try:
+        if not spec_path.is_file():
+            raise JoinError(f"file non trovato: {spec_path}")
+        print(preview_text(plan_join(load_join_spec(spec_path), spec_path.parent)))
+    except JoinError as e:
+        print(f"unione fermata: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def propose_command(files: list[Path]) -> int:
     """Unione semplice (U.1): propone chiavi e date e scrive solo `unione.yaml`, mai dati."""
     folder = files[0].parent
@@ -267,7 +316,12 @@ def propose_command(files: list[Path]) -> int:
     text = proposal_yaml(proposal)
     target.write_text(text, encoding="utf-8")
     print(text, end="")
-    if proposal.spec() is None:
+    if (spec := proposal.spec()) is not None:
+        try:
+            print("\n" + preview_text(plan_join(spec, folder)))
+        except JoinError as e:  # la proposta non passa le verifiche: lo si dice prima di unire
+            print(f"\nla proposta non passa le verifiche: {e}")
+    if spec is None:
         print(f"\nmanca una chiave: completa le righe DA SCEGLIERE in {target}, poi unisci con:")
     else:
         print(f"\nscritto {target}. Controllalo, poi unisci con:")
@@ -447,6 +501,8 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
                    "entità, poi le collegate; propone unione.yaml accanto")  # fmt: skip
     j.add_argument("--spec", type=Path, help="file YAML: entità, chiave, tabelle figlie (README)")
     j.add_argument("--out", type=Path, help="con --spec: il CSV da scrivere, poi da usare con run")
+    j.add_argument("--preview", action="store_true", help="con --spec: mostra cosa farebbe "
+                   "l'unione, senza scrivere niente")  # fmt: skip
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
     rs.add_argument("--confirm-pii", action="store_true", help=CONFIRM_HELP)
@@ -471,9 +527,9 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
             if len(args.files) < 2 or args.out:
                 parser.error("join: due o più CSV per la proposta, oppure --spec e --out")
             return propose_command(args.files)
-        if args.files or args.out is None:
-            parser.error("join --spec: serve anche --out, senza altri file")
-        return join_command(args.spec, args.out)
+        if args.files or (args.out is None) != args.preview:
+            parser.error("join --spec: serve --out per unire, oppure --preview per l'anteprima")
+        return preview_command(args.spec) if args.preview else join_command(args.spec, args.out)
 
     if args.command == "ui":
         from harness.ui import serve, subprocess_launcher

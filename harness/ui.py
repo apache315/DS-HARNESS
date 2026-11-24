@@ -28,13 +28,23 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
+import pandas as pd
 import yaml
 from pydantic import ValidationError
 
 from harness import ui_pages
 from harness.checks import load_artifact
 from harness.ingest import load_ingest
-from harness.join import JoinError, JoinSpec, columns, load_join_report, report_path, run_join
+from harness.join import (
+    JoinError,
+    JoinSpec,
+    columns,
+    load_join_report,
+    plan_join,
+    report_path,
+    run_join,
+    suggest,
+)
 from harness.orchestrator import AWAITING
 from harness.preflight import (
     DEFAULT_BASE_URL,
@@ -111,6 +121,17 @@ def subprocess_launcher(cli: Path) -> Launcher:
             )  # fmt: skip
 
     return launch
+
+
+def _cell(value: Any) -> str:
+    """Un valore dell'anteprima come nel CSV scritto: 52.23, non 52.230000000000004."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ""
+    if isinstance(value, float):
+        return f"{value:.10g}"
+    if isinstance(value, pd.Timestamp):
+        return value.date().isoformat() if value == value.normalize() else value.isoformat(" ")
+    return str(value)
 
 
 class FormError(ValueError):
@@ -643,19 +664,69 @@ class Handler(BaseHTTPRequestHandler):
         return [(slot, Path(tables[slot]).name, columns(Path(tables[slot])))
                 for slot in JOIN_SLOTS if slot in tables]  # fmt: skip
 
+    def _join_spec(self, job: Path, chosen: dict[str, str]) -> JoinSpec:
+        paths = _read_json(job / "tables.json")
+        children = [{"file": paths[s], "key": chosen[f"{s}_key"],
+                     "time": chosen.get(f"{s}_time") or None}
+                    for s in JOIN_SLOTS if s in paths and s != "entities"]  # fmt: skip
+        return JoinSpec(entities=paths["entities"], key=chosen["entities_key"],
+                        time=chosen.get("entities_time") or None, children=children)  # fmt: skip
+
+    def _join_suggestion(self, job: Path) -> None:
+        """Alla prima apertura del passo 2: la proposta del codice diventa le scelte dei menu.
+
+        Si salvano solo nomi di colonne e motivi, mai dati (U.1, PIANO_UNIONE).
+        """
+        paths = _read_json(job / "tables.json")
+        slots = [s for s in JOIN_SLOTS if s in paths]
+        found = suggest(Path(paths["entities"]), [Path(paths[s]) for s in slots[1:]])
+        picks = [("entities", found.key, found.time)] + [
+            (slot, c.key, c.time) for slot, c in zip(slots[1:], found.children, strict=True)
+        ]
+        chosen, reasons = {}, {}
+        for slot, key, time_ in picks:
+            for part, choice in (("key", key), ("time", time_)):
+                chosen[f"{slot}_{part}"] = choice.column or ""
+                reasons[f"{slot}_{part}"] = (choice.reason, choice.check)
+        if not found.time.column:  # senza il momento della previsione le date non filtrano
+            chosen.update({f"{s}_time": "" for s in slots[1:]})
+        (job / "choices.json").write_text(json.dumps(chosen), encoding="utf-8")
+        (job / "reasons.json").write_text(json.dumps(reasons, ensure_ascii=False), "utf-8")
+
+    def _join_preview(self, job: Path, chosen: dict[str, str]) -> ui_pages.JoinPreview | str:
+        """L'anteprima delle scelte, o il motivo per cui l'unione non passerebbe."""
+        try:
+            plan = plan_join(self._join_spec(job, chosen), job)
+        except (JoinError, KeyError, ValidationError) as e:
+            return str(e) if isinstance(e, JoinError) else "scegli la chiave di ogni tabella"
+        rows = plan.rows(5)
+        shown = rows.iloc[:, : ui_pages.PREVIEW_COLUMNS]
+        values = [[_cell(v) for v in r] for r in shown.itertuples(index=False)]
+        more = rows.shape[1] - shown.shape[1]
+        return ui_pages.JoinPreview(report=plan.report, columns=list(shown.columns),
+                                    rows=values, more_columns=more)  # fmt: skip
+
     def _join_page(self, job: Path, error: str | None = None,
                    status: int = HTTPStatus.OK) -> None:  # fmt: skip
         try:
+            if not (job / "choices.json").is_file():
+                self._join_suggestion(job)
             tables = self._join_tables(job)
         except (JoinError, KeyError) as e:
             return self._error(HTTPStatus.GONE, f"le tabelle non si leggono più: {e}")
         report = load_join_report(report_path(job / JOINED_CSV))
-        page = ui_pages.join_columns(self.app.token, job.name, tables,
-                                     _read_json(job / "choices.json"), report, error)  # fmt: skip
+        chosen = _read_json(job / "choices.json")
+        preview = None
+        if report is None:
+            outcome = self._join_preview(job, chosen)
+            preview, error = (outcome, error) if not isinstance(outcome, str) else (
+                None, error or outcome)  # fmt: skip
+        page = ui_pages.join_columns(self.app.token, job.name, tables, chosen, report, error,
+                                     _read_json(job / "reasons.json"), preview)  # fmt: skip
         self._send(status, page)
 
     def _join_columns(self, job: Path, boundary: str, length: int) -> None:
-        """Passo 2: le colonne scelte dai menu, poi l'unione verificata di `harness/join.py`."""
+        """Passo 2: le colonne scelte; "Aggiorna l'anteprima" o "Usa questa tabella" (U.2)."""
         folder = Path(tempfile.mkdtemp(dir=job, prefix=".modulo-"))
         try:
             fields, _ = self._receive(folder, boundary, length, ())
@@ -663,25 +734,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._join_page(job, str(e), HTTPStatus.BAD_REQUEST)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-        paths = _read_json(job / "tables.json")
         chosen: dict[str, str] = {}
         try:
-            tables = self._join_tables(job)
-            for slot, name, cols in tables:
+            for slot, name, cols in self._join_tables(job):
                 for part in ("key", "time"):
                     value = fields.get(f"{slot}_{part}", "")
                     if value and value not in cols:  # solo colonne che esistono davvero
                         raise FormError(f"{name}: colonna sconosciuta")
-                    if part == "key" and not value:
-                        raise FormError(f"{name}: scegli la colonna della chiave")
                     chosen[f"{slot}_{part}"] = value
             (job / "choices.json").write_text(json.dumps(chosen), encoding="utf-8")
-            children = [{"file": paths[s], "key": chosen[f"{s}_key"],
-                         "time": chosen[f"{s}_time"] or None}
-                        for s, _, _ in tables if s != "entities"]  # fmt: skip
-            spec = JoinSpec(entities=paths["entities"], key=chosen["entities_key"],
-                            time=chosen["entities_time"] or None, children=children)  # fmt: skip
-            run_join(spec, job, job / JOINED_CSV)
+            report_path(job / JOINED_CSV).unlink(missing_ok=True)  # scelte nuove: si riconferma
+            (job / JOINED_CSV).unlink(missing_ok=True)
+            if fields.get("action") == "use":
+                if not all(chosen[f"{s}_key"] for s in JOIN_SLOTS if f"{s}_key" in chosen):
+                    raise FormError("scegli la chiave di ogni tabella")
+                run_join(self._join_spec(job, chosen), job, job / JOINED_CSV)
         except ValidationError as e:
             return self._join_page(job, "; ".join(str(x["msg"]) for x in e.errors()),
                                    HTTPStatus.BAD_REQUEST)  # fmt: skip

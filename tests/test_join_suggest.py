@@ -155,3 +155,49 @@ def test_files_in_different_folders_are_refused(tmp_path, tables):
     assert (
         main(["join", str(tmp_path / "a" / "clienti.csv"), str(tmp_path / "b" / "ordini.csv")]) == 2
     )
+
+
+def test_the_preview_tells_the_truth_and_writes_nothing(tmp_path, tables):
+    """Criteri 3 e 4 di PIANO_UNIONE: numeri uguali al rapporto finale, nessun file prima."""
+    from harness.join import plan_join
+
+    customers, orders = tables
+    p = write(tmp_path, clienti=customers, ordini=orders)
+    spec = suggest(p["clienti"], [p["ordini"]]).spec()
+    before = sorted(f.name for f in tmp_path.iterdir())
+    plan = plan_join(spec, tmp_path)
+    head = plan.rows(5)
+    assert sorted(f.name for f in tmp_path.iterdir()) == before
+    report = run_join(spec, tmp_path, tmp_path / "t.csv")
+    assert plan.report == report
+    child = report.children[0]
+    assert child.after_time == child.rows - child.orphans - child.used > 0
+    full = pd.read_csv(tmp_path / "t.csv")
+    assert head["id_cliente"].tolist() == full["id_cliente"].head(5).tolist()
+
+
+def test_preview_command_shows_the_counts_without_joining(tmp_path, tables, capsys):
+    from cli import main
+
+    customers, orders = tables
+    write(tmp_path, clienti=customers, ordini=orders)
+    (tmp_path / "unione.yaml").write_text(SPEC, encoding="utf-8")
+    assert main(["join", "--spec", str(tmp_path / "unione.yaml"), "--preview"]) == 0
+    out = capsys.readouterr().out
+    assert "nessun file di dati scritto" in out and "successive al momento della previsione" in out
+    assert sorted(f.name for f in tmp_path.iterdir()) == [
+        "clienti.csv",
+        "ordini.csv",
+        "unione.yaml",
+    ]
+
+
+def test_control_characters_from_the_data_do_not_reach_the_terminal(tmp_path, tables, capsys):
+    from cli import main
+
+    customers, orders = tables
+    customers = customers.assign(regione="\x1b]0;titolo\x07nord")  # sequenza del terminale
+    p = write(tmp_path, clienti=customers, ordini=orders)
+    assert main(["join", str(p["clienti"]), str(p["ordini"])]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "titolonord" in out
