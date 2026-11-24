@@ -40,8 +40,8 @@ FIELDS = [  # le dichiarazioni del file --spec: chiave, etichetta, suggerimento
 ]  # fmt: skip
 
 CSS = """
-:root{color-scheme:light dark;--paper:#F2F5F4;--surface:#FFFFFF;--ink:#14272B;--muted:#5A6B6E;
---line:#D3DCDA;--accent:#0E6B70;--on-accent:#FFFFFF;--run:#A86A0C;--ok:#2B7A4B;--stop:#B3261E;
+:root{color-scheme:light dark;--paper:#F4F0E6;--surface:#FFFDF8;--ink:#14272B;--muted:#5E6762;
+--line:#DDD5C4;--accent:#0E6B70;--on-accent:#FFFFFF;--run:#A86A0C;--ok:#2B7A4B;--stop:#B3261E;
 --serif:ui-serif,"New York",Charter,Georgia,serif;
 --sans:-apple-system,BlinkMacSystemFont,ui-sans-serif,"Helvetica Neue",Arial,sans-serif}
 @media (prefers-color-scheme:dark){:root{--paper:#0E1A1C;--surface:#152529;--ink:#E4EDEB;
@@ -53,7 +53,8 @@ body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 var(--sans
 main{max-width:46rem;margin:0 auto;padding:24px 20px 72px}
 .top{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:44px;
 font-size:14px;color:var(--muted)}
-.brand{font-weight:650;color:var(--ink);letter-spacing:-.01em}
+.brand{font-weight:650;color:var(--ink);letter-spacing:-.01em;display:inline-flex;gap:10px;
+align-items:center}.team{display:block;margin:0;image-rendering:pixelated}
 h1{font:600 clamp(28px,4.6vw,40px)/1.15 var(--serif);letter-spacing:-.015em;margin:0 0 12px;
 text-wrap:balance}
 h2{font:600 22px/1.25 var(--serif);margin:44px 0 12px}
@@ -323,6 +324,24 @@ def join_columns(token: str, job: str, tables: list, chosen: dict, report: Any,
     return page("Collega le tabelle", body, token)
 
 
+TEAM = ("#7f77dd", "#1d9e75", "#d85a30", "#888780", "#d4537e")  # i colori degli omini dell'ufficio
+
+
+def team() -> str:
+    """I cinque agenti in pixel art accanto al nome: lo stesso disegno dell'ufficio."""
+    people = "".join(
+        f"<g transform='translate({i * 10} 0)'>"
+        "<rect x='2' y='0' width='4' height='2' fill='#3b2a1a'/>"
+        "<rect x='2' y='2' width='4' height='3' fill='#f1c27d'/>"
+        f"<rect x='1' y='5' width='6' height='5' fill='{color}'/>"
+        "<rect x='2' y='10' width='1' height='3' fill='#3a3a48'/>"
+        "<rect x='5' y='10' width='1' height='3' fill='#3a3a48'/></g>"
+        for i, color in enumerate(TEAM)
+    )
+    return (f"<svg class='team' viewBox='0 0 50 13' width='75' height='20' aria-hidden='true' "
+            f"shape-rendering='crispEdges'>{people}</svg>")  # fmt: skip
+
+
 def _e(text: Any) -> str:
     return html.escape(str(text), quote=True)
 
@@ -339,7 +358,7 @@ def page(title: str, body: str, token: str | None = None, refresh: bool = False)
         "<!doctype html><html lang='it'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width,initial-scale=1'>{meta}"
         f"<title>{_e(title)}</title><style>{CSS}</style></head><body><main>"
-        f"<div class='top'><span class='brand'>kdd-agents</span>{new}</div>{body}"
+        f"<div class='top'><span class='brand'>{team()}kdd-agents</span>{new}</div>{body}"
         "</main></body></html>"
     )
 
@@ -565,6 +584,9 @@ def progress(*, run_id: str, token: str, goal: str, state: dict, running: bool,
     if has_report:
         parts.append(f"<p><a class='btn' href='/run/{_e(run_id)}/report?t={_e(token)}'>"
                      "Apri il report</a></p>")  # fmt: skip
+    if raw not in ("not_started", "rejected"):
+        parts.append(f"<p><a href='/run/{_e(run_id)}/office?t={_e(token)}'>Guarda l’ufficio: "
+                     "gli agenti al lavoro</a></p>")  # fmt: skip
     if stop := state.get("rejected"):
         remedy = str(stop.get("remedy", "")).replace(" nel file --spec", " qui sotto")
         details = "".join(f"<li>{_e(d)}</li>" for d in stop.get("details", []))
@@ -597,6 +619,49 @@ def progress(*, run_id: str, token: str, goal: str, state: dict, running: bool,
         parts.append(f"<section class='panel'>{profile_html}</section>")
     parts.append(f"<p class='small foot'>Analisi {_e(run_id)}</p>")
     return page(goal or f"Analisi {run_id}", "".join(parts), token, refresh=refresh)
+
+
+OFFICE_CSS = """
+.office main{max-width:68rem}
+[hidden]{display:none!important}
+.office header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;
+flex-wrap:wrap;margin:0 0 10px}
+.office h1{font-size:clamp(22px,3vw,30px);margin:0}
+#meta{color:var(--muted);font-variant-numeric:tabular-nums;font-size:14px}
+#office{width:100%;height:auto;display:block;image-rendering:pixelated;border-radius:12px;
+border:1px solid var(--line);cursor:pointer;background:#e9e2d2}
+#status{font-size:16px;margin:12px 0 4px;min-height:1.6em;font-variant-numeric:tabular-nums}
+#detail{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+padding:4px 18px 14px;margin-top:14px}
+#detail h2{margin:12px 0 2px;font-size:18px}
+.tools{list-style:none;padding:0;margin:10px 0 0;font:13px/1.6 ui-monospace,Menlo,monospace}
+.tools .ok{color:var(--ok)}.tools .ko{color:var(--stop)}.tools small{color:var(--muted)}
+.files{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.files button{font:13px ui-monospace,Menlo,monospace;padding:6px 10px;margin:0}
+.preview{max-height:22rem;overflow:auto}
+"""
+
+
+def office(run_id: str, token: str) -> str:
+    """L'ufficio: il canvas e i pannelli; lo anima `static/office.js`, unico script ammesso."""
+    body = (
+        "<header><h1 id='title'>kdd-agents</h1><span id='meta'></span></header>"
+        "<canvas id='office' aria-label='L’ufficio: gli agenti al lavoro sul run' role='img'>"
+        "</canvas><p id='status' aria-live='polite'>in attesa del run…</p>"
+        f"<p><a class='btn' id='report' hidden href='/run/{_e(run_id)}/report?t={_e(token)}'>"
+        "Apri il report</a></p><section id='detail'></section>"
+        f"<p class='small foot'>Analisi {_e(run_id)} · <a href='/run/{_e(run_id)}?t={_e(token)}'>"
+        "pagina di avanzamento</a></p>"
+    )
+    return (
+        "<!doctype html><html lang='it' class='office'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>Ufficio · {_e(run_id)}</title><style>{CSS}{OFFICE_CSS}</style></head><body>"
+        f"<main data-run='{_e(run_id)}' data-token='{_e(token)}'>"
+        f"<div class='top'><span class='brand'>{team()}kdd-agents · ufficio</span>"
+        f"<a href='/?t={_e(token)}'>Nuova analisi</a></div>{body}</main>"
+        f"<script src='/office.js?t={_e(token)}'></script></body></html>"
+    )
 
 
 def error(message: str) -> str:
