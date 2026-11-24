@@ -1,6 +1,6 @@
 # Piano · CLI dal vivo (KDD-44)
 
-Scritto il 2026-11-24, da approvare. Progetto Linear "CLI dal vivo" (P-KDD-3): KDD-34 stato del run,
+Scritto il 2026-11-24, approvato lo stesso giorno. Progetto Linear "CLI dal vivo" (P-KDD-3): KDD-34 stato del run,
 KDD-35 vista dal vivo, KDD-36 avvio guidato, KDD-37 futuro della pagina locale. KDD-52 (ragionamento di
 Gemma acceso per errore) è già fatto.
 
@@ -196,3 +196,31 @@ Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
   dati sintetici, mai da IEEE, i cui `events.jsonl` contengono nomi di colonne e anteprime dei dati.
 - **Pagina locale congelata finché non si decide** (semplicità): due interfacce da far crescere insieme
   costano il doppio.
+
+## 9. Esiti
+
+### C.1 · fatta il 2026-11-24 (tag `c.1`)
+
+- **`harness/run_state.py`:** `RunReader(root).update() -> RunState`.
+  - Legge da `events.jsonl` solo le righe nuove, in byte. Così una riga a metà e un carattere accentato
+    spezzato tra due letture aspettano il giro dopo.
+  - **Stato:**
+    - fasi con stato, step, token, costo, tentativi e verifiche;
+    - fase e agente in corso, step e tetto;
+    - ultimi 5 tool;
+    - script in corso o appena finito;
+    - file di `artifacts/` e `scripts/` con le dimensioni;
+    - esito;
+    - risultato da `metrics.json`.
+  - Non usa `Run` e apre tutto in sola lettura.
+- **Evento nuovo `script_start`** (script e tempo massimo), scritto da `run_python` prima di lanciare lo
+  script. È l'unica modifica al run.
+- **Criterio 1:** sul run registrato della pipeline end-to-end, step, token, tentativi, stato e numero
+  di verifiche di ogni fase coincidono con `state.json`, e il risultato con `metrics.json` (test). Anche
+  sul run vero di credit-g del 2026-11-22: 2, 6, 2 e 1 step; 3.270, 29.932, 9.662 e 1.227 token.
+- **Criterio 2:** riga a metà e carattere spezzato (test). Ogni evento si legge una volta sola.
+- **Criterio 3:** hash di tutti i file del run uguali prima e dopo tre letture (test).
+- **Rilettura evento per evento:** tra `script_start` e `script_run` la vista vede `scripts/modello.py` in
+  corso nella fase MODEL (test).
+- **`make check`:** 647 test.
+- **Prossima fase, C.2:** la vista con Rich. Serve il sì dell'utente prima di scaricarla.

@@ -87,7 +87,7 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 
 ## Struttura
 
-`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `ingest`, `pii` (+ `pii_names`), `profile`, `join`, `orchestrator`,
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `decision` (punto di decisione), `run_state` (stato del run da `events.jsonl`, per la vista dal vivo), `ingest`, `pii` (+ `pii_names`), `profile`, `join`, `orchestrator`,
 `report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, e `verifica.py`, script fisso dell'harness; esclusi da ruff) · `cli.py` (`run`, `resume`, `join`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
 `benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `make_large`, `make_hidden`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/`, `expected_relational/`, `expected_pii/`, `expected_large/` ed `expected_hidden/` versionati; `expected/` versionato, `data/` e `results/`
