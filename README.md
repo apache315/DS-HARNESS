@@ -57,6 +57,18 @@ Devono risultare tutti `[ok]`. Se una riga è `[KO]`, subito sotto c'è scritto 
 
 ## Analizzare un tuo CSV
 
+Il modo più semplice è l'app nel terminale, a schermo intero:
+
+```bash
+uv run python cli.py
+```
+
+All'apertura controlla subito il modello e l'ambiente, e se qualcosa non va dice come risolverlo.
+Poi si scrive nella casella in basso: `/aiuto` per i comandi, `/runs` per i run passati (frecce e
+invio), `/file` per i file del run scelto con l'anteprima. La procedura guidata per una nuova analisi
+(`/nuova`) e il run dentro l'app arrivano nelle prossime versioni (docs/PIANO_APP.md); per ora il run
+si lancia così:
+
 ```bash
 uv run python cli.py run --data percorso/del/tuo.csv \
   --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."

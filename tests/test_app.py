@@ -3,7 +3,9 @@
 import asyncio
 import json
 import shutil
+import sys
 
+import cli
 from harness.app.app import KddApp
 from harness.app.commands import COMMANDS, HINT, complete, parse
 from harness.app.runs import label, list_runs
@@ -131,3 +133,15 @@ def test_markup_and_control_characters_in_names_stay_text(tmp_path):
     app, alive = run_app(lambda: OK, [*typed("/runs"), "enter"], runs)
     text = "\n".join(app.history)
     assert "[b]x" in text and "\x1b" not in text
+
+
+def test_cli_without_a_command(monkeypatch, capsys):
+    """Senza terminale l'aiuto di sempre; in un terminale l'app."""
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    assert cli.main([]) == 0 and "run" in capsys.readouterr().out
+    opened = []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(KddApp, "run", lambda self: opened.append(self))
+    assert cli.main([]) == 0 and len(opened) == 1
+    assert opened[0].runs_dir == cli.Path("runs")

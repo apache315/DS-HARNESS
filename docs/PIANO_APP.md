@@ -1,6 +1,6 @@
 # Piano · L'app nel terminale (CLI a schermo intero)
 
-Scritto il 2026-11-24, da approvare. Progetto Linear "CLI dal vivo" (P-KDD-3). Prende il posto
+Scritto il 2026-11-24, approvato lo stesso giorno. Progetto Linear "CLI dal vivo" (P-KDD-3). Prende il posto
 dell'avvio guidato di C.3 e della vista Rich di C.2, che si sono rivelati poco chiari alla prima prova.
 
 ## 1. Perché
@@ -228,3 +228,46 @@ Scritti prima di misurare.
 - **Lettura incrementale** (ottimizzazioni): solo le righe nuove del log, con `RunReader`.
 - **Controlli all'apertura in background** (ottimizzazioni e chiarezza): l'app si apre subito, e lo
   stato del modello arriva in un secondo.
+
+## 10. Esiti
+
+### A.1 · fatta il 2026-11-24 (tag `a.1`)
+
+Piano di implementazione: `docs/superpowers/plans/2026-11-24-app-a1.md`, eseguito qui task per task.
+
+- **Dipendenza:** Textual 8.2.8. Pacchetti nuovi: solo `mdit-py-plugins` 0.7.0 e `linkify-it-py`
+  2.2.0; Rich, markdown-it-py e gli altri c'erano già.
+- **`harness/app/commands.py`:** i 9 comandi con il loro aiuto, il completamento e la lettura di una
+  riga (comando e argomento), più `HINT`, la frase che dice cosa scrivere.
+- **`harness/app/runs.py`:** `list_runs(runs_dir, limit=30)` legge solo i più recenti e solo
+  `run.json`, `state.json` e `metrics.json`, mai il log. In `runs/` oggi ci sono 1.063 cartelle.
+  Salta `ui`, `join-*` e le cartelle senza `run.json`; un JSON rovinato vale come mancante.
+- **`harness/app/app.py`:** l'app `KddApp(runs_dir, checks)`.
+  - **Benvenuto:** "✻ kdd-agents" e i controlli di `run_preflight` fatti subito in un thread, con
+    `format_checks` (lo stesso testo di `doctor`, rimedi compresi).
+  - **Storico:** `RichLog` senza markup; tutto passa da `printable` e va a schermo come `Text`.
+  - **Casella:** completamento dei comandi mentre scrivi (`→` accetta).
+  - **Riga di stato.**
+  - **Comandi:**
+    - `/aiuto`, `/controlla`, `/esci`;
+    - `/runs` e `/file` con una lista da scegliere con le frecce; invio apre, esc chiude;
+    - `/nuova` dice perché non parte se il modello non è pronto;
+    - `/report`, `/web` e `/stop` rimandano ad A.3.
+  - **Tasti:** ctrl-c due volte entro 2 s esce; ctrl-d esce.
+  - Invio a vuoto, testo senza `/` o comando sconosciuto: la frase su cosa scrivere.
+- **`cli.py`:** senza sottocomando, in un terminale, apre l'app; senza terminale stampa l'aiuto. I
+  controlli stanno in `model_checks(registry)`, condivisa con la pagina locale.
+- **Test** (`tests/test_app.py`, 12, con il pilota di Textual dentro `asyncio.run`):
+  - criterio 1: server spento → `[KO] server` e "come risolvere" nel benvenuto, `/nuova` dice perché
+    non parte;
+  - criterio 2: nessun prompt muto;
+  - `/aiuto` elenca tutto;
+  - `/esci` e ctrl-c;
+  - `/runs` → scelta → `/file` → anteprima uguale a `file_preview`; esc chiude la lista senza
+    scegliere; `/file` prima di `/runs`;
+  - nomi con markup di Rich (`[b]`) e caratteri di controllo restano testo, ripuliti;
+  - `cli.py` senza argomenti.
+- **Prova in un terminale vero** (scheda del Terminale dell'app): l'app si apre a schermo intero, il
+  benvenuto mostra quattro controlli (`[KO] server` con il rimedio, perché Unsloth Studio era spento),
+  la casella e la riga di stato.
+- **`make check`:** 698 test.
