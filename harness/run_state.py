@@ -45,6 +45,7 @@ class ToolView:
     ok: bool
     duration_s: float
     preview: str
+    seq: int = 0  # numero d'ordine dell'evento: la pagina anima ogni tool una volta sola
 
 
 @dataclass
@@ -185,7 +186,7 @@ class RunReader:
         elif kind == "tool_call":
             tool = ToolView(tool=str(e.get("tool")), target=_target(e.get("args")),
                             ok=bool(e.get("ok")), duration_s=float(e.get("duration_s") or 0),
-                            preview=str(e.get("result_preview") or ""))  # fmt: skip
+                            preview=str(e.get("result_preview") or ""), seq=s.events)  # fmt: skip
             s.tools.append(tool)
             del s.tools[:-RECENT_TOOLS]
         elif kind == "script_start":
