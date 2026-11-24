@@ -264,3 +264,38 @@ Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
     mostrava "step 0" (lo step si conta a chiamata finita: ora 1); all'inizio di una fase restavano i
     tool della fase prima (ora la lista riparte vuota).
   - `make check`: 659 test.
+
+### C.3 · fatta il 2026-11-24 (tag `c.3`)
+
+- **`harness/guided.py`:** `ask_run(data, goal, ask_spec, check)` chiede solo quello che manca, una domanda
+  alla volta, finché la risposta è valida.
+  - **File:** il percorso si ripulisce (apici e `\ ` di un file trascinato dal Finder) e passa da
+    `check_csv`. Poi si mostrano il numero di colonne e i primi 12 nomi, letti dalla prima riga e
+    ripuliti con `printable`: aiutano a rispondere alle dichiarazioni.
+  - **Obiettivo:** l'esempio e i facoltativi di AF.1 (risultato minimo, soglia di decisione), come
+    nell'aiuto di `--goal`.
+  - **Dichiarazioni:** tempo, gruppo, colonne da escludere; Invio per saltarle. Passano da `DataSpec`, e
+    i nomi delle colonne li controlla l'ingresso: nessuna regola ripetuta.
+- **`cli.py run`:**
+  - `--data` e `--goal` non sono più obbligatori per argparse. Se mancano in un terminale parte l'avvio
+    guidato; senza terminale resta un errore.
+  - Le risposte diventano `--data`, `--goal` e `--spec` (YAML temporaneo, cancellato appena il run lo ha
+    letto; le dichiarazioni restano in `ingest.json`). Prima di partire si stampa il comando equivalente.
+  - **Modello remoto:** la pausa di R4 (`awaiting_confirmation`) mostra il mascheramento, poi "Confermi?
+    [s/N]". Con il sì si riprende con `resume --confirm-pii`, nella vista dal vivo.
+  - Ctrl-D o Ctrl-C durante le domande: "avvio annullato", nessun run creato.
+- **Differenze dal piano:**
+  - domande con `input()` della libreria standard invece di `Prompt` di Rich: basta, ed è più semplice da
+    testare;
+  - nessun controllo del modello prima delle domande: lo fa il run stesso, che costa una chiamata al
+    modello. Se il server non risponde lo si scopre dopo aver risposto, ma il comando equivalente è già
+    stampato, da rilanciare.
+- **Criterio 8:** risposte uguali agli argomenti di `run` (anche nella vista: stesso `argv` del processo
+  del run), errori uguali a quelli di `check_csv` e `DataSpec` (test).
+- **Prova in un terminale vero** (pseudo-terminale con `script`, server finto per non usare Gemma):
+  - file sbagliato rifiutato con il messaggio di `check_csv`, poi la domanda di nuovo;
+  - percorso tra virgolette ripulito, 21 colonne mostrate, obiettivo vuoto richiesto;
+  - tempo ed esclusione sulla stessa colonna rifiutati da `DataSpec`, poi le dichiarazioni di nuovo;
+  - comando equivalente stampato;
+  - controlli iniziali falliti senza cartella del run, file YAML temporaneo cancellato.
+- **`make check`:** 671 test.
