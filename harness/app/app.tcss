@@ -1,0 +1,25 @@
+Screen {
+    layout: vertical;
+}
+
+#welcome {
+    height: auto;
+    border: round $warning;
+    padding: 0 1;
+}
+
+#log {
+    height: 1fr;
+    padding: 0 1;
+    scrollbar-size-vertical: 1;
+}
+
+#prompt {
+    border: round $accent;
+}
+
+#status {
+    height: 1;
+    padding: 0 1;
+    color: $text-muted;
+}
