@@ -4,7 +4,8 @@ Nessuna logica della pipeline qui: il run è un sottoprocesso di `cli.py run` e 
 file del run. Difese, ognuna con un test in `tests/test_security.py`: solo 127.0.0.1 e porta
 casuale; token nell'indirizzo; intestazione `Host` controllata (DNS rebinding); limite di
 dimensione; un run alla volta; solo file sotto `runs/`; CSP senza script né risorse esterne.
-Nessun JavaScript: durante il run la pagina si ricarica da sola.
+Nessun JavaScript: durante il run la pagina si ricarica da sola. Per l'ufficio (C.4) la scena del
+run in JSON (`scene.json`) e l'anteprima dei soli file elencati dal run (`file.json`).
 """
 
 import email.message
@@ -21,7 +22,7 @@ import tempfile
 import threading
 import webbrowser
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,6 +46,8 @@ from harness.join import (
     run_join,
     suggest,
 )
+from harness.live import file_preview
+from harness.office import scene
 from harness.orchestrator import AWAITING
 from harness.preflight import (
     DEFAULT_BASE_URL,
@@ -56,6 +59,7 @@ from harness.preflight import (
 from harness.profile import load_profile
 from harness.report import privacy, threshold_verdict, understanding
 from harness.run import RUN_ID, Run
+from harness.run_state import RunReader
 from harness.schemas import Brief, DataSpec, Metrics
 
 MAX_UPLOAD = 200 * 1024 * 1024  # il CSV caricato
@@ -315,6 +319,15 @@ class App:
         self.token = token or secrets.token_urlsafe(24)
         self._lock = threading.Lock()
         self._current: tuple[str, Handle] | None = None
+        self._readers: dict[Path, RunReader] = {}
+        self._reading = threading.Lock()
+
+    def read_run(self, run_dir: Path) -> RunReader:
+        """Lo stato del run, aggiornato con le sole righe nuove del log: un lettore per run."""
+        with self._reading:
+            reader = self._readers.setdefault(run_dir, RunReader(run_dir))
+            reader.update()
+            return reader
 
     def running(self) -> str | None:
         with self._lock:
@@ -456,11 +469,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         sys.stderr.write(f"{self.command} {urlsplit(self.path).path}\n")  # mai il token
 
-    def _send(self, status: int, body: str, location: str | None = None) -> None:
+    def _send(self, status: int, body: str, location: str | None = None,
+              content_type: str = "text/html; charset=utf-8") -> None:  # fmt: skip
         data = body.encode("utf-8")
         self.send_response(status)
         for key, value in (
-            ("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(data))),
+            ("Content-Type", content_type), ("Content-Length", str(len(data))),
             ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"), ("Cache-Control", "no-store"),
             ("X-Frame-Options", "DENY"),
@@ -502,13 +516,29 @@ class Handler(BaseHTTPRequestHandler):
         if (joined := re.fullmatch(r"/join/([^/]+)", path)) and (job := self.app.join_dir(
                 joined.group(1))):  # fmt: skip
             return self._join_page(job)
-        found = re.fullmatch(r"/run/([^/]+)(/report)?", path)
+        found = re.fullmatch(r"/run/([^/]+)(/report|/scene\.json|/file\.json)?", path)
         run_dir = self.app.run_dir(found.group(1)) if found else None
         if run_dir is None:
             return self._error(HTTPStatus.NOT_FOUND, "pagina non trovata")
-        if found.group(2):
+        if found.group(2) == "/report":
             return self._report(run_dir)
+        if found.group(2) == "/scene.json":
+            return self._json(scene(self.app.read_run(run_dir).state, datetime.now(UTC)))
+        if found.group(2) == "/file.json":
+            return self._file(run_dir)
         return self._progress(run_dir)
+
+    def _json(self, data: dict) -> None:
+        self._send(HTTPStatus.OK, json.dumps(data, ensure_ascii=False),
+                   content_type="application/json; charset=utf-8")  # fmt: skip
+
+    def _file(self, run_dir: Path) -> None:
+        """Anteprima di un file del run: solo i nomi elencati da `artifacts/` e `scripts/`."""
+        rel = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+        listed = {name for name, _ in self.app.read_run(run_dir).state.files}
+        if rel not in listed:
+            return self._error(HTTPStatus.NOT_FOUND, "file non trovato tra quelli del run")
+        self._json({"path": rel, "preview": file_preview(run_dir, rel)})
 
     def do_POST(self) -> None:  # noqa: N802
         if not self._allowed():

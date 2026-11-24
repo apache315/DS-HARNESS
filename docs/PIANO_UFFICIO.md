@@ -1,6 +1,6 @@
 # Piano · L'ufficio (C.4, KDD-37)
 
-Scritto il 2026-11-24, da approvare. Progetto Linear "CLI dal vivo" (P-KDD-3).
+Scritto il 2026-11-24, approvato lo stesso giorno. Progetto Linear "CLI dal vivo" (P-KDD-3).
 
 ## 1. La decisione dell'utente (2026-11-24)
 
@@ -160,3 +160,43 @@ Scritti prima di misurare.
   né fermare il run.
 - **Una vista o l'altra** (semplicità): niente funzioni da duplicare. Ognuna mostra le stesse cose a modo
   suo, e le regole stanno in `run_state` e `office`.
+
+## 10. Esiti
+
+### O.1 · fatta il 2026-11-24 (tag `o.1`)
+
+- **`harness/office.py`:** `scene(state, now) -> dict`, in JSON per la pagina.
+  - **Omini:** per ognuno posto (`coffee`, `desk`, `sandbox`, `off`), azione (`idle`, `think`, `script`,
+    `done`, `failed`, `cheer`, `wait`), fumetto, step e tetto. Lavora (`think` o `script`) solo
+    l'agente della fase in corso.
+  - **Il resto della scena:**
+    - lavagna: fasi con i secondi, risultato, dove si è fermato;
+    - sandbox: script, secondi, tempo massimo, spia;
+    - responsabile: timbro, "N su M", fase verificata, rimando a un agente quando la fase è al secondo
+      tentativo;
+    - schedario: i file;
+    - ultimo tool, con il numero d'ordine dell'evento, perché la pagina lo animi una volta sola;
+    - tempo, token, costo, esito, report.
+  - Il testo da agenti e dati passa da `printable` ed è tagliato a 80 caratteri.
+- **`run_state.ToolView.seq`:** il numero d'ordine dell'evento del tool.
+- **Server della pagina:**
+  - `GET /run/<id>/scene.json`: la scena. Un `RunReader` per run, che legge solo le righe nuove.
+  - `GET /run/<id>/file.json?path=…`: l'anteprima di `live.file_preview`, solo per i nomi elencati da
+    `artifacts/` e `scripts/`. Qualunque altro percorso dà 404 (`../`, codificato, assoluto,
+    `input/`, `state.json`).
+  - Stesse difese delle altre pagine: token, `Host`, CSP, `nosniff`, `no-store`.
+- **Criterio 1:** il run registrato dei test, riletto evento per evento.
+  - A ogni `stage_start` l'agente va alla scrivania e pensa, e la lavagna cambia fase.
+  - A `script_start` va nella sandbox, con la spia accesa.
+  - A `script_run` la spia diventa verde o rossa, e l'agente torna alla scrivania.
+  - L'ultimo tool è sempre dell'agente in corso.
+  - Chi non è di turno sta al caffè, e mai più di un omino lavora (test).
+- **Criterio 3, lato server:** nessun carattere di controllo nella scena (test). La parte nel browser
+  (`textContent`) è di O.2.
+- **Criterio 4:** hash dei file del run uguali prima e dopo le richieste; anteprime uguali a quelle
+  della CLI (test).
+- **Criterio 2** (nessuna risorsa esterna, CSP con lo script della pagina): in O.2, quando c'è la
+  pagina.
+- **Sul run vero di credit-g** (`20261124-101451-5cbc`): quattro omini festeggiano, l'Evaluator è
+  spento, il responsabile timbra "5 su 5" di REPORT, lo schedario ha 12 file.
+- **`make check`:** 682 test.
