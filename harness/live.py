@@ -175,7 +175,8 @@ def render(state: RunState, now: datetime, selected: int | None = None) -> Rende
     middle = "Lavoro" if not state.finished else "Risultato"
     grid.add_row(*(Text(t, style="bold") for t in ("Fasi", middle, "File")))
     grid.add_row(_stages(state, now), _work(state, now), _files(state, selected))
-    keys = "r report · f file · q esci" + ("" if state.finished else " (il run continua)")
+    keys = "r apre il report · f mostra un file (di nuovo f: il successivo) · q esci"
+    keys += "" if state.finished else " (il run continua)"
     return Panel(Group(grid, Text(keys, style="dim")), title=title, subtitle=head,
                  subtitle_align="right", title_align="left")  # fmt: skip
 
