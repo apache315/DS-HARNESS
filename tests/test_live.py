@@ -131,6 +131,13 @@ def test_the_view_ends_by_itself_when_the_run_ends(recorded):  # noqa: F811
     assert follow(recorded, None, quiet(), keys()) == "finished"
 
 
+def test_watch_on_a_finished_run_stays_open_until_q(recorded):  # noqa: F811
+    """`cli.py watch` per rivedere un run: i tasti `f` e `r` servono anche a run finito."""
+    pressed = keys(None, "f", None, "q")
+    assert follow(recorded, None, quiet(), pressed, stay=True) == "finished"
+    assert pressed(0) is None  # letti tutti, fino a `q`
+
+
 def test_live_view_only_in_a_real_terminal(monkeypatch):
     """Criterio 6: benchmark, script e pipe restano come prima."""
     args = argparse.Namespace(command="run", no_live=False)

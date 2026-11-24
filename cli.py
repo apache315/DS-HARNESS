@@ -645,7 +645,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     if args.command == "watch":
         if not (args.run / "events.jsonl").is_file():
             parser.error(f"nessun run in {args.run}")
-        follow(args.run)
+        follow(args.run, stay=True)
         return 0
 
     given = sys.argv[1:] if argv is None else argv

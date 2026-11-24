@@ -264,6 +264,8 @@ Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
     mostrava "step 0" (lo step si conta a chiamata finita: ora 1); all'inizio di una fase restavano i
     tool della fase prima (ora la lista riparte vuota).
   - `make check`: 659 test.
+- **Correzione dopo C.3:** `watch` su un run finito usciva subito, e i tasti `r` e `f` scritti in basso
+  non servivano. Ora resta aperta fino a `q` (test).
 
 ### C.3 · fatta il 2026-11-24 (tag `c.3`)
 

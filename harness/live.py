@@ -215,10 +215,12 @@ def follow(
     getkey: Callable[[float], str | None] | None = None,
     ask: Callable[[str], str] = input,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    stay: bool = False,
 ) -> str:
     """Segue il run fino alla fine, a `q` o a Ctrl-C. Restituisce come è finita la vista.
 
     `finished` (run concluso), `left` (vista chiusa, il run continua), `stopped` (run fermato).
+    Con `stay` (`cli.py watch`) a run finito resta aperta fino a `q`, per usare `r` e `f`.
     """
     from rich.live import Live
 
@@ -231,12 +233,12 @@ def follow(
                     state = reader.update()
                     done = state.finished or (proc is not None and proc.poll() is not None)
                     live.update(render(state, clock(), selected))
-                    if done:
+                    if done and not stay:
                         live.update(render(reader.update(), clock(), selected))
                         return "finished"
                     key = read(REFRESH_S)
                     if key == "q":
-                        return "left"
+                        return "finished" if done else "left"
                     if key == "f":
                         selected = 0 if selected is None else selected + 1
                     if key == "r" and (report := root / "artifacts" / "report.html").is_file():

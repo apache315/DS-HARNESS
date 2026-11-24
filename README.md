@@ -76,7 +76,7 @@ personali chiede "Confermi?" prima di inviare qualcosa.
 In un terminale il run si segue **dal vivo**: fasi, agente al lavoro, script in esecuzione, file creati,
 tempo e token. `f` mostra le prime righe del file selezionato (dei dati solo nome e dimensione), `r` apre il
 report, `q` chiude la vista e il run continua; Ctrl-C chiede se fermare anche il run. Per riaprire la vista,
-o rivedere un run finito: `uv run python cli.py watch runs/<id>`. Con `--no-live`, o quando l'uscita va in un
+o rivedere un run finito: `uv run python cli.py watch runs/<id>` (resta aperta fino a `q`). Con `--no-live`, o quando l'uscita va in un
 file, resta il solo riepilogo finale.
 
 Oppure dalla pagina locale, senza riga di comando: fai doppio clic su **`Avvia kdd-agents.command`**
