@@ -13,6 +13,7 @@ dependencies = [
     "anthropic>=2.9.0",
     "python-stdnum>=2.2",
     "rich>=15.0.0",
+    "textual>=8.2.8",
 ]
 
 # Dev-only: pytest e ruff come da piano; ipykernel/nbformat/nbconvert servono solo a eseguire
