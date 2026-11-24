@@ -126,6 +126,7 @@ class RunReader:
 
     def __init__(self, root: Path) -> None:
         self.state = RunState(root=root)
+        self.last_events: list[dict[str, Any]] = []  # gli eventi letti nell'ultima update()
         self._offset = 0
         self._partial = b""
 
@@ -140,6 +141,7 @@ class RunReader:
         self._offset += len(chunk)
         lines = (self._partial + chunk).split(b"\n")
         self._partial = lines.pop()  # vuoto se il blocco finiva con un a capo
+        self.last_events = []
         for line in lines:
             if not line.strip():
                 continue
@@ -149,6 +151,7 @@ class RunReader:
                 continue  # riga rovinata: la si salta, il run non dipende dalla vista
             if isinstance(event, dict):
                 self._apply(event)
+                self.last_events.append(event)
         self._refresh_files()
         self._refresh_state()
         return self.state
