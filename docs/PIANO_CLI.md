@@ -224,3 +224,35 @@ Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
   corso nella fase MODEL (test).
 - **`make check`:** 647 test.
 - **Prossima fase, C.2:** la vista con Rich. Serve il sì dell'utente prima di scaricarla.
+
+### C.2 · codice fatto il 2026-11-24 (in main; il tag `c.2` dopo la prova vera)
+
+- **Dipendenza:** Rich 15.0.0, con markdown-it-py 4.3.0 e mdurl 0.1.2, scaricati con `uv add rich` dopo il
+  sì dell'utente.
+- **`harness/live.py`:**
+  - `render(state, now, selected)` disegna fasi, lavoro in corso (agente, step, ultimi tool, script in
+    esecuzione o "il modello pensa da N s", verifiche dell'ultima fase), poi risultato a run finito, e
+    file raggruppati per cartella;
+  - `follow(root, proc)` segue il run con i tasti `r`, `f` e `q` (termios della libreria standard);
+    Ctrl-C chiede se fermare anche il run;
+  - `printable` toglie i caratteri di controllo da tutto il testo che viene da agenti e dati.
+- **`cli.py`:**
+  - `run` e `resume` in un terminale (stdin e stdout) lanciano il run in un processo a sé
+    (`start_new_session`) e aprono la vista. Alla fine stampano il riepilogo del run, come oggi.
+  - `--no-live`, una pipe o un client passato dai test: niente vista.
+  - `watch runs/<id>` riapre la vista.
+  - Anche l'anteprima dell'unione usa `printable`.
+- **`Run.new_id()`:** l'identificativo del run, condiviso tra la vista e il processo del run.
+- **Criterio 4:** `q` e Ctrl-C con "no" lasciano il processo vivo; Ctrl-C con "sì" lo ferma (test con un
+  processo vero).
+- **Criterio 5:** sequenze di controllo in nome del file, argomenti dei tool e contenuto dei file mai
+  sullo schermo (test).
+- **Criterio 6:** vista solo con un terminale vero; `--no-live`, pipe e test ne restano fuori (test).
+- **Criterio 7:** un giro a vuoto su un log di 20.000 righe sotto i 10 ms (test).
+- **Altre prove:**
+  - il comando vero con un processo figlio che riscrive gli eventi di un run registrato: la vista lo
+    segue e alla fine stampa il suo riepilogo (test);
+  - `watch` dentro uno pseudo-terminale (`script`) su un run finito: esce da solo, terminale ripristinato;
+  - `make check`: 657 test.
+- **Da fare:** un run vero su credit-g con la vista, quando Gemma è libero e il `.env` non ha più
+  `KDD_EXTRA_BODY={}`, che ora ferma i run (KDD-52).

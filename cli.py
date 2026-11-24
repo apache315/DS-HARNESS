@@ -8,9 +8,11 @@ Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."
 import argparse
 import json
 import os
-import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import time
 import webbrowser
 from pathlib import Path
 
@@ -32,6 +34,7 @@ from harness.join import (
     run_join,
     suggest,
 )
+from harness.live import follow, printable
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import (
@@ -68,6 +71,7 @@ DEFAULT_TASK = "Analizza il dataset in input e scrivi il rapporto richiesto."
 # Gemma con ragionamento spento: con un contesto di 8192 token il ragionamento lo satura.
 ANTHROPIC_URL = "https://api.anthropic.com"
 DEFAULT_SEED = 42
+NO_LIVE_HELP = "senza la vista dal vivo: solo il riepilogo finale, come in uno script"
 CONFIRM_HELP = ("con un modello remoto: conferma il mascheramento dei dati personali senza "
                 "fermarsi dopo l'ingresso")  # fmt: skip
 WAITING_EXIT = 3  # in attesa di conferma: né approvato né fallito
@@ -284,9 +288,7 @@ def preview_text(plan: JoinPlan) -> str:
     return "\n".join(lines)
 
 
-def clean_text(text: str) -> str:
-    """Via i caratteri di controllo (sequenze del terminale) da testo che viene dai dati."""
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
+clean_text = printable  # testo che viene dai dati: via le sequenze del terminale
 
 
 def preview_command(spec_path: Path) -> int:
@@ -453,6 +455,46 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     return 0 if result.status == "approved" else 1
 
 
+def live_mode(args: argparse.Namespace, client: ModelClient | None) -> bool:
+    """La vista dal vivo solo in un terminale vero: benchmark, script e pipe restano come prima."""
+    return (
+        args.command in ("run", "resume")
+        and not args.no_live
+        and client is None
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+    )
+
+
+def live_command(args: argparse.Namespace, argv: list[str]) -> int:
+    """Il run in un processo a sé (chiudere la vista non lo ferma) e la vista che lo segue."""
+    child = [*argv, "--no-live"]
+    if args.command == "run":
+        run_id = args.run_id or Run.new_id()
+        root = args.runs_dir / run_id
+        child += [] if args.run_id else ["--run-id", run_id]
+    else:
+        root = args.run
+    with tempfile.NamedTemporaryFile(prefix="kdd-run-", suffix=".log", delete=False) as log:
+        proc = subprocess.Popen(  # noqa: S603  il nostro cli.py, senza shell
+            [sys.executable, str(ROOT / "cli.py"), *child], stdout=log, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+        )  # fmt: skip
+    output = Path(log.name)
+    events = root / "events.jsonl"
+    while proc.poll() is None and not events.is_file():  # controlli preliminari, creazione
+        time.sleep(0.2)
+    how = follow(root, proc) if events.is_file() else "finished"
+    if how == "left":
+        print(f"\nVista chiusa: il run continua (processo {proc.pid}). Per riaprirla:\n"
+              f"  uv run python cli.py watch {root}\nUscita del run: {output}")  # fmt: skip
+        return 0
+    code = proc.wait()
+    print(printable(output.read_text(encoding="utf-8", errors="replace")), end="")
+    output.unlink(missing_ok=True)
+    return code if how == "finished" else 130
+
+
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:
     load_env(ROOT / ".env")
     parser = argparse.ArgumentParser(prog="kdd")
@@ -490,6 +532,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         "--run-id", type=_run_id, help="nome della cartella del run (di solito automatico)"
     )
     r.add_argument("--open", action="store_true", help="apre il report nel browser a fine run")
+    r.add_argument("--no-live", action="store_true", help=NO_LIVE_HELP)
     r.add_argument("--confirm-pii", action="store_true", help=CONFIRM_HELP)
     r.add_argument(
         "--with-evaluator",
@@ -506,6 +549,9 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
     rs.add_argument("--confirm-pii", action="store_true", help=CONFIRM_HELP)
+    rs.add_argument("--no-live", action="store_true", help=NO_LIVE_HELP)
+    w = sub.add_parser("watch", help="segue dal vivo un run in corso, o rivede uno finito")
+    w.add_argument("run", type=Path, help="cartella del run, es. runs/<id>")
     u = sub.add_parser("ui", help="pagina locale per lanciare e seguire un run (solo 127.0.0.1)")
     u.add_argument("--runs-dir", type=Path, default=Path("runs"))
     u.add_argument("--no-browser", action="store_true", help="stampa l'indirizzo senza aprirlo")
@@ -544,6 +590,15 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         serve(args.runs_dir, subprocess_launcher(ROOT / "cli.py"), check_csv, not args.no_browser,
               env_file=ROOT / ".env", default_model=default_model, doctor=doctor)  # fmt: skip
         return 0
+
+    if args.command == "watch":
+        if not (args.run / "events.jsonl").is_file():
+            parser.error(f"nessun run in {args.run}")
+        follow(args.run)
+        return 0
+
+    if live_mode(args, client):
+        return live_command(args, sys.argv[1:] if argv is None else argv)
 
     if args.command in ("run", "resume"):
         return _pipeline_command(args, parser, registry, client)
