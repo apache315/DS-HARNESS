@@ -7,19 +7,26 @@ una colonna si mostrano solo quelli di una classe (al massimo 20 diversi), con i
 nomi e codici non compaiono mai. Piano: docs/PIANO_APP.md, sezione 5.
 """
 
+import math
 import os
 import tempfile
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
 import yaml
 
 from harness.guided import columns_line
+from harness.pii import NAMES, normalize_name
 from harness.schemas import DataSpec
 
 MAX_CLASSES = 20
 TOP = 5
+EXACT_BATCH = 200  # colonne per query nel conteggio esatto
+# Colonne personali (R4) riconosciute dal nome: se ne dice quanti valori hanno, mai quali. Età e
+# sesso sono quasi-identificatori e dicono cosa contiene la colonna: i loro valori restano visibili.
+PERSONAL = frozenset().union(*(v for k, v in NAMES.items() if k not in ("eta", "sesso")))
 NUMBER_TYPES = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT",
                 "UINTEGER", "UBIGINT", "FLOAT", "DOUBLE", "DECIMAL")  # fmt: skip
 WORDS = {2: "due", 3: "tre", 4: "quattro", 5: "cinque", 6: "sei", 7: "sette", 8: "otto", 9: "nove",
@@ -43,6 +50,8 @@ class Column:
     top: list[tuple[str, int]] = field(default_factory=list)  # solo se distinct <= MAX_CLASSES
     low: float | None = None
     high: float | None = None
+    exact: bool = True  # False per i file grandi: valori da chiedere a parte con `summarize`
+    counted: bool = True  # False se `distinct` è la stima di SUMMARIZE (colonne con molti valori)
 
 
 def csv_files(dirs: list[Path], limit: int = 20) -> list[CsvFile]:
@@ -74,6 +83,59 @@ def _kind(type_name: str) -> str:
     return "number" if type_name.upper().startswith(NUMBER_TYPES) else "text"
 
 
+def _personal(name: str) -> bool:
+    return normalize_name(name) in PERSONAL
+
+
+def _number(value: object) -> float | None:
+    try:
+        x = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def summarize_all(path: Path, big: bool = False) -> list[Column] | None:
+    """Tutte le colonne in una passata: tipi e min/max con SUMMARIZE, valori come testo.
+
+    I valori si leggono come testo (`all_varchar`): DuckDB riconoscerebbe yes/no come vero/falso, e
+    l'obiettivo direbbe "True" al posto di "yes". Sotto i 50 MB il file sta in memoria e i conteggi
+    sono esatti; sopra, solo il riassunto stimato, e i valori della colonna scelta con `summarize`.
+    """
+    try:
+        con = duckdb.connect()
+        typed = con.read_csv(str(path))
+        typed.create_view("t") if big else typed.to_table("t")
+        stats = con.sql("SUMMARIZE t").fetchall()
+        cols = [Column(name=str(name), kind=_kind(str(kind)), distinct=int(approx or 0),
+                       low=_number(low) if _kind(str(kind)) == "number" else None,
+                       high=_number(high) if _kind(str(kind)) == "number" else None, exact=not big,
+                       counted=False)
+                for name, kind, low, high, approx, *_ in stats]  # fmt: skip
+        if big:
+            return cols
+        con.read_csv(str(path), all_varchar=True).to_table("v")
+        # Conteggio esatto solo dove la stima dice "forse una classe", a blocchi: con 2.001 colonne
+        # una query unica esaurisce la memoria (misurato su too_wide.csv).
+        maybe = [c for c in cols if c.distinct <= 2 * MAX_CLASSES]
+        for c in cols:
+            c.counted = c.distinct <= 2 * MAX_CLASSES
+        for i in range(0, len(maybe), EXACT_BATCH):
+            batch = maybe[i : i + EXACT_BATCH]
+            sql = ", ".join(f"count(DISTINCT {_quote(c.name)})" for c in batch)
+            for c, n in zip(batch, con.sql(f"SELECT {sql} FROM v").fetchall()[0], strict=True):
+                c.distinct = int(n)
+        for c in maybe:
+            if 0 < c.distinct <= MAX_CLASSES and not _personal(c.name):
+                q = _quote(c.name)
+                sql = (f"SELECT {q}, count(*) AS n FROM v WHERE {q} IS NOT NULL "
+                       f"GROUP BY {q} ORDER BY n DESC, {q} LIMIT {TOP}")  # fmt: skip
+                c.top = [(str(v), int(k)) for v, k in con.sql(sql).fetchall()]
+        return cols
+    except (duckdb.Error, OSError, ValueError):
+        return None
+
+
 def columns(path: Path) -> list[Column] | None:
     """Nomi e tipi delle colonne; None se DuckDB non legge il file (l'ingresso dirà cosa serve)."""
     try:
@@ -91,13 +153,14 @@ def summarize(path: Path, name: str) -> Column:
     kind = _kind(str(dict(zip(rel.columns, rel.types, strict=True))[name]))
     col = Column(name=name, kind=kind)
     q = _quote(name)
-    col.distinct = int(rel.aggregate(f"count(DISTINCT {q})").fetchall()[0][0])
-    if col.distinct <= MAX_CLASSES:
-        rows = rel.aggregate(f"{q} AS v, count(*) AS n", group_expr=q).order("n DESC, v").limit(TOP)
-        col.top = [(str(v), int(n)) for v, n in rows.fetchall() if v is not None]
+    text = con.read_csv(str(path), all_varchar=True)  # yes/no restano parole, non True/False
+    col.distinct = int(text.aggregate(f"count(DISTINCT {q})").fetchall()[0][0])
+    if col.distinct <= MAX_CLASSES and not _personal(name):
+        rows = text.filter(f"{q} IS NOT NULL").aggregate(f"{q} AS v, count(*) AS n", group_expr=q)
+        col.top = [(str(v), int(n)) for v, n in rows.order("n DESC, v").limit(TOP).fetchall()]
     if kind == "number":
         low, high = rel.aggregate(f"min({q}), max({q})").fetchall()[0]
-        col.low, col.high = low, high
+        col.low, col.high = _number(low), _number(high)
     return col
 
 
@@ -112,8 +175,10 @@ def problem_of(col: Column) -> str:
     return "unsupported"
 
 
-def _num(x: float) -> str:
-    return f"{x:g}"
+def number_text(x: float) -> str:
+    """Per intero, senza esponente: AF.1 non riconosce 1.5e+06 come 1500000."""
+    text = format(Decimal(repr(float(x))).normalize(), "f")
+    return text.removesuffix(".0") if "." in text else text
 
 
 def compose_goal(
@@ -132,17 +197,20 @@ def compose_goal(
         goal = f"Prevedi {target} ({WORDS.get(classes or 0, 'più')} classi). Metrica F1 macro"
     else:
         goal = f"Prevedi {target} (un numero). Metrica R²"
-    goal += (f", soglia {_num(threshold)}" if threshold is not None else "") + "."
+    goal += (f", soglia {number_text(threshold)}" if threshold is not None else "") + "."
+    if kind != "binary":  # a chi dare l'allarme ha senso solo con due classi
+        return goal
     if decision == "f1":
         goal += " Per scegliere a chi dare l'allarme usa il massimo F1."
     elif decision == "costs" and costs:
-        goal += f" Un falso allarme costa {_num(costs[0])}, un caso mancato {_num(costs[1])}."
+        goal += (f" Un falso allarme costa {number_text(costs[0])}, un caso mancato "
+                 f"{number_text(costs[1])}.")  # fmt: skip
     return goal
 
 
 def run_args(data: Path, goal: str, spec: DataSpec | None) -> tuple[list[str], Path | None]:
     """Gli argomenti di `cli.py run`; con dichiarazioni anche il file --spec temporaneo."""
-    argv = ["run", "--data", str(data), "--goal", goal]
+    argv = ["run", "--data", str(data), f"--goal={goal}"]  # anche un obiettivo che inizia con "-"
     if spec is None:
         return argv, None
     fd, name = tempfile.mkstemp(prefix="kdd-spec-", suffix=".yaml")

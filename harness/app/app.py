@@ -9,6 +9,7 @@ Controlli e richieste al server girano in thread a sé (daemon): uscire non li a
 ha un numero, così un risultato vecchio non sovrascrive quello nuovo.
 """
 
+import math
 import os
 import threading
 import time
@@ -31,12 +32,13 @@ from harness.app.commands import COMMANDS, HINT, parse
 from harness.app.runs import RunSummary, count_bench, label, list_runs
 from harness.app.wizard import (
     Column,
-    columns,
     compose_goal,
     csv_files,
+    number_text,
     problem_of,
     run_args,
     summarize,
+    summarize_all,
 )
 from harness.guided import clean_path
 from harness.live import OUTCOME, file_preview, printable
@@ -58,7 +60,8 @@ PROMPT = "/ per un comando · /aiuto li elenca"
 BIG_FILE = 50 * 1024 * 1024  # sopra, delle colonne solo nomi e tipi: il riassunto costerebbe troppo
 METRIC_NAME = {"binary": "ROC-AUC", "multiclass": "F1 macro", "regression": "R²"}
 BACK = {"w_file": "home", "w_target": "w_file", "w_positive": "w_target",
-        "w_decision": "w_threshold", "w_pick": "w_spec", "w_summary": "w_spec"}  # fmt: skip
+        "w_decision": "w_threshold", "w_costs": "w_decision", "w_pick": "w_spec",
+        "w_summary": "w_spec", "w_edit": "w_summary", "w_goal": "w_file"}  # fmt: skip
 HINTS = {
     "home": "↑↓ scegli · invio conferma · / scrivi un comando · ctrl-d esce",
     "list": "↑↓ scegli · invio apre · esc torna indietro",
@@ -99,6 +102,7 @@ class KddApp(App):
         self.wizard: dict[str, Any] = {}  # le scelte di "Nuova analisi"
         self.spec_file: Path | None = None  # lo YAML temporaneo delle dichiarazioni, per cli.py
         self._cols: list[Column] = []
+        self._file_round = 0  # numero dell'ultimo file aperto: i riassunti vecchi non contano
         self.history: list[str] = []
         self.welcome = ""
         self.problem = ""
@@ -329,7 +333,7 @@ class KddApp(App):
             why = failed(self.last_checks)[0].detail
             self.say(f"Il modello non è pronto: {why}. Sistema e scegli Riprova.", "red")
         else:
-            self.wizard = {}
+            self.wizard, self._cols = {}, []
             if value:
                 self.w_path(str(value))
             else:
@@ -502,11 +506,16 @@ class KddApp(App):
             target = "w_positive" if kind == "binary" else "w_target"
         elif view == "w_spec":
             target = "w_decision" if kind == "binary" else "w_threshold"
+        elif (
+            view == "w_summary" and kind is None
+        ):  # obiettivo scritto a mano: niente passi intermedi
+            target = "w_file"
         else:
             target = BACK.get(view, "home")
         {"home": self.home, "w_file": self.w_file, "w_target": self.w_target_menu,
          "w_positive": self.w_positive, "w_threshold": self.w_threshold,
-         "w_decision": self.w_decision, "w_spec": self.w_spec}[target]()  # fmt: skip
+         "w_decision": self.w_decision, "w_spec": self.w_spec,
+         "w_summary": self.w_summary}[target]()  # fmt: skip
 
     def w_file(self) -> None:
         files = csv_files(self.data_dirs)
@@ -532,55 +541,96 @@ class KddApp(App):
                 self.ask("path", "Percorso del file CSV (puoi trascinarlo qui dal Finder)")
             return
         self.end_asking()
-        self.wizard = {"data": path.resolve()}
+        resolved = path.resolve()
+        self.wizard, self._cols = {"data": resolved}, []
         self.say(f"File: {path}", "bold")
         self.status("leggo le colonne…")
         big = path.stat().st_size > BIG_FILE
-
-        def work() -> list[Column] | None:
-            cols = columns(path)
-            if cols is None or big:
-                return cols
-            return [summarize(path, c.name) for c in cols]
+        self._file_round += 1
+        number = self._file_round
 
         def done(result: Any) -> None:
+            # Un file scelto dopo, o una procedura lasciata, rendono vecchio questo risultato.
+            if number != self._file_round or self.wizard.get("data") != resolved:
+                return
+            if not self._view.startswith("w_"):
+                return
             if isinstance(result, Exception) or result is None:
-                self.say("Non riesco a leggere le colonne di questo file (codifica, separatore o "
-                         "decimali): scrivi l'obiettivo a mano, e l'ingresso del run ti dirà cosa "
-                         "dichiarare.", "yellow")  # fmt: skip
-                self.ask("goal", "Obiettivo: cosa prevedere e con quale colonna")
+                self.free_goal("Non riesco a leggere le colonne di questo file (codifica, "
+                               "separatore o decimali).")  # fmt: skip
                 return
             self._cols = result
             self.w_target_menu()
 
-        self.background(work, done)
+        self.background(lambda: summarize_all(path, big), done)
+
+    def free_goal(self, why: str) -> None:
+        """Colonne illeggibili: l'obiettivo si scrive a mano, e l'ingresso dirà il resto."""
+        self.wizard["kind"] = None
+        self._cols = []
+        self.say(f"{why} Scrivi l'obiettivo a mano: l'ingresso del run ti dirà cosa dichiarare.",
+                 "yellow")  # fmt: skip
+        self._view = "w_goal"
+        self.ask("goal", "Obiettivo: cosa prevedere e con quale colonna")
 
     def w_target_menu(self) -> None:
         items = []
         for c in self._cols:
             if c.kind == "number" and c.low is not None:
-                desc = f"numeri · da {c.low:g} a {c.high:g}"
+                desc = (
+                    f"numeri · da {number_text(round(c.low, 4))} a {number_text(round(c.high, 4))}"
+                )
             elif c.top:
                 desc = "testo · " + " · ".join(f"{v} {n}" for v, n in c.top[:3])
             elif c.distinct:
-                desc = (
-                    f"{'numeri' if c.kind == 'number' else 'testo'} · {c.distinct} valori diversi"
-                )
+                about = "" if c.counted else "circa "
+                desc = (f"{'numeri' if c.kind == 'number' else 'testo'} · {about}{c.distinct} "
+                        "valori diversi")  # fmt: skip
             else:
                 desc = "numeri" if c.kind == "number" else "testo"
             items.append(("w_target", c.name, desc, c))
+        items.append(("w_free", "Scrivi l'obiettivo a mano…", "se nessuna colonna va bene", None))
         self.menu("w_target", "Cosa vuoi prevedere? (2 di 6)", items)
+        chosen = self.wizard.get("target")
+        names = [c.name for c in self._cols]
+        if chosen in names:
+            self.query_one("#menu", OptionList).highlighted = names.index(chosen)
+
+    def do_w_free(self, value: Any) -> None:
+        self.wizard["kind"] = None
+        self._view = "w_goal"
+        self.ask("goal", "Obiettivo: cosa prevedere e con quale colonna")
 
     def do_w_target(self, col: Column) -> None:
-        if not col.distinct:  # file grande: il riassunto solo di questa colonna
-            col = summarize(self.wizard["data"], col.name)
+        if col.exact:
+            self.choose_target(col)
+            return
+        data, number = self.wizard["data"], self._file_round  # file grande: questa colonna a parte
+        self.status(f"conto i valori di {col.name}…")
+
+        def done(result: Any) -> None:
+            if number != self._file_round or self._view != "w_target":
+                return
+            if isinstance(result, Exception):
+                self.free_goal(f"Non riesco a contare i valori di {col.name}.")
+                return
+            self.choose_target(result)
+
+        self.background(lambda: summarize(data, col.name), done)
+
+    def choose_target(self, col: Column) -> None:
         kind = problem_of(col)
+        if col.distinct == 0:
+            self.say(f"{col.name}: la colonna è vuota. Scegline un'altra.", "red")
+            return
         if kind == "unsupported":
             self.say(f"{col.name}: troppi valori diversi ({col.distinct}) per essere una classe, e "
                      f"non è un numero. Scegli un'altra colonna.", "red")  # fmt: skip
             return
+        if self.wizard.get("target") != col.name:  # scelte legate alla colonna di prima: via
+            for key in ("positive", "threshold", "decision", "fp", "fn", "edited"):
+                self.wizard.pop(key, None)
         self.wizard.update(target=col.name, kind=kind, column=col)
-        self.wizard.pop("positive", None)
         if kind == "binary":
             self.w_positive()
         else:
@@ -600,10 +650,12 @@ class KddApp(App):
 
     def w_threshold(self) -> None:
         kind = self.wizard["kind"]
-        span = "tra 0 e 1" if kind != "regression" else "per esempio 0.5"
+        span = "tra 0 e 1" if kind != "regression" else "R² tra 0 e 1, per esempio 0.5"
         self._view = "w_threshold"
+        before = self.wizard.get("threshold")
         self.ask("threshold", f"Risultato minimo di {METRIC_NAME[kind]} ({span}). Invio per "
-                              "nessuno: il modello si giudica sulla baseline")  # fmt: skip
+                              "nessuno: il modello si giudica sulla baseline",
+                 value=number_text(before) if before is not None else "")  # fmt: skip
 
     def w_threshold_answer(self, text: str) -> None:
         kind = self.wizard["kind"]
@@ -615,8 +667,8 @@ class KddApp(App):
             except ValueError:
                 self.say("Serve un numero, per esempio 0.75, oppure Invio per nessuno.")
                 return
-            if kind != "regression" and not 0 < value <= 1:
-                self.say(f"{METRIC_NAME[kind]} va da 0 a 1: per esempio 0.75.")
+            if not (math.isfinite(value) and 0 < value <= 1):  # AF.1 non legge i segni meno
+                self.say(f"{METRIC_NAME[kind]}: serve un numero tra 0 e 1, per esempio 0.75.")
                 return
             self.wizard["threshold"] = value
         self.end_asking()
@@ -635,8 +687,10 @@ class KddApp(App):
     def do_w_decision(self, value: str | None) -> None:
         self.wizard["decision"] = value
         if value == "costs":
-            self._view = "w_decision"
-            self.ask("cost_fp", "Quanto costa un falso allarme? (un numero, es. 5)")
+            self._view = "w_costs"
+            before = self.wizard.get("fp")
+            self.ask("cost_fp", "Quanto costa un falso allarme? (un numero, es. 5)",
+                     value=number_text(before) if before else "")  # fmt: skip
         else:
             self.w_spec()
 
@@ -645,13 +699,15 @@ class KddApp(App):
             value = float(text.replace(",", "."))
         except ValueError:
             value = 0
-        if value <= 0:
-            self.say("Serve un numero maggiore di zero.")
+        if not (math.isfinite(value) and value > 0):
+            self.say("Serve un numero maggiore di zero, per esempio 5.")
             return
         self.end_asking()
         if what == "cost_fp":
             self.wizard["fp"] = value
-            self.ask("cost_fn", "E quanto costa un caso mancato? (es. 50)")
+            before = self.wizard.get("fn")
+            self.ask("cost_fn", "E quanto costa un caso mancato? (es. 50)",
+                     value=number_text(before) if before else "")  # fmt: skip
         else:
             self.wizard["fn"] = value
             self.w_spec()
@@ -709,6 +765,9 @@ class KddApp(App):
                 self.say(f"✗ {err['msg'].removeprefix('Value error, ')}", "red")
             return
         w["spec"] = spec if spec != DataSpec() else None
+        if w.get("edited"):  # l'obiettivo modificato a mano vince sulle scelte
+            self.w_summary()
+            return
         w["goal"] = compose_goal(w["target"], w["kind"], positive=w.get("positive"),
                                  threshold=w.get("threshold"), decision=w.get("decision"),
                                  costs=(w["fp"], w["fn"]) if w.get("decision") == "costs" else None,
@@ -734,6 +793,7 @@ class KddApp(App):
         self.menu("w_summary", "Tutto pronto (6 di 6)", items)
 
     def do_w_edit(self, value: Any) -> None:
+        self._view = "w_edit"
         self.ask("goal", "Obiettivo: modificalo e premi invio", value=self.wizard["goal"])
 
     def do_w_again(self, value: Any) -> None:
@@ -829,6 +889,8 @@ class KddApp(App):
                 self.say("Serve l'obiettivo: cosa prevedere e con quale colonna.")
                 return
             self.end_asking()
+            if self._view == "w_edit":
+                self.wizard["edited"] = True
             self.wizard["goal"] = text
             self.w_summary()
 

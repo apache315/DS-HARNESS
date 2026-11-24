@@ -627,7 +627,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
 
         default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
         app = KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
-                     default_model=default_model)  # fmt: skip
+                     default_model=default_model, check=check_csv)  # fmt: skip
         chosen = app.run()  # gli argomenti di `run` scelti con "Nuova analisi", o None
         if not chosen:
             return 0

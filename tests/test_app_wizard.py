@@ -11,6 +11,7 @@ from harness.app.wizard import (
     problem_of,
     run_args,
     summarize,
+    summarize_all,
 )
 from harness.schemas import _F1, DataSpec, goal_numbers
 
@@ -65,11 +66,64 @@ def test_columns_and_summaries_never_show_many_values(tmp_path):
     assert summarize(data, 'a"b').distinct == 2
 
 
+def test_semicolons_and_decimal_commas_are_read(tmp_path):
+    data = write_csv(tmp_path / "it.csv", ["peso;esito", *[f"{i},5;{'sì' if i % 2 else 'no'}"
+                                                        for i in range(30)]])  # fmt: skip
+    assert [c.name for c in columns(data)] == ["peso", "esito"]
+    assert dict(summarize(data, "esito").top) == {"sì": 15, "no": 15}
+
+
 def test_a_csv_duckdb_cannot_read_gives_none_not_an_error(tmp_path):
-    bad = tmp_path / "rotto.csv"
-    bad.write_bytes(b"a,b\n\xff\xfe\x00,1\n" + b'"non chiuso,2\n' * 3)
-    assert columns(bad) is None or isinstance(columns(bad), list)
     assert columns(tmp_path / "manca.csv") is None
+    assert summarize_all(tmp_path / "manca.csv") is None
+
+
+def test_yes_no_columns_keep_their_words(tmp_path):
+    """Revisione, punto 1: DuckDB legge yes/no come vero/falso; l'obiettivo deve dire "yes"."""
+    data = write_csv(tmp_path / "bank.csv", ["eta,y", *[f"{20 + i},{'yes' if i % 4 == 0 else 'no'}"
+                                                      for i in range(40)]])  # fmt: skip
+    y = summarize(data, "y")
+    assert dict(y.top) == {"no": 30, "yes": 10} and problem_of(y) == "binary"
+    assert {c.name: dict(c.top) for c in summarize_all(data)}["y"] == {"no": 30, "yes": 10}
+    assert compose_goal("y", "binary", positive="yes").startswith("Prevedi y = yes.")
+
+
+def test_all_columns_in_one_pass_even_when_wide(tmp_path):
+    """Revisione, punto 5: 500 colonne in pochi secondi, non minuti."""
+    header = ",".join(f"c{i}" for i in range(500))
+    rows = [",".join(str((r * i) % 7) for i in range(500)) for r in range(300)]
+    data = write_csv(tmp_path / "largo.csv", [header, *rows])
+    started = time.monotonic()
+    cols = summarize_all(data)
+    assert len(cols) == 500 and time.monotonic() - started < 10
+    assert all(c.distinct <= 7 for c in cols)
+    big = summarize_all(data, big=True)  # file grandi: nomi, tipi e minimo/massimo, niente valori
+    assert len(big) == 500 and not big[0].exact and big[0].top == []
+
+
+def test_personal_columns_never_show_their_values(tmp_path):
+    """Revisione, punto 8: nomi e cognomi hanno pochi valori ma sono dati personali (R4)."""
+    names = ["Paolo", "Giorgio", "Anna", "Maria"]
+    rows = [f"{names[i % 4]},{'MF'[i % 2]},{i % 2}" for i in range(40)]
+    data = write_csv(tmp_path / "p.csv", ["nome,sesso,esito", *rows])
+    cols = {c.name: c for c in summarize_all(data)}
+    assert cols["nome"].top == [] and cols["nome"].distinct == 4
+    assert dict(cols["sesso"].top) == {"M": 20, "F": 20}
+    assert summarize(data, "nome").top == []
+
+
+def test_big_numbers_stay_plain_so_af1_keeps_them():
+    """Revisione, punto 7: 1500000 non diventa 1.5e+06, che AF.1 non riconosce."""
+    goal = compose_goal("esito", "binary", positive="bad", decision="costs",
+                        costs=(1500000, 25000000.0))  # fmt: skip
+    assert "1500000" in goal and "25000000" in goal and "e+" not in goal
+    assert {1500000, 25000000} <= goal_numbers(goal)
+
+
+def test_decision_only_for_two_classes():
+    """Revisione, punto 3: una regola di decisione non finisce nell'obiettivo di una regressione."""
+    goal = compose_goal("eta", "regression", decision="f1", costs=(5, 50))
+    assert goal == "Prevedi eta (un numero). Metrica R²."
 
 
 def test_csv_files_newest_first_with_column_counts(tmp_path):
@@ -86,7 +140,8 @@ def test_run_args_match_cli_run(tmp_path):
     """Criterio 3: gli stessi argomenti di `cli.py run`; le dichiarazioni nel file --spec."""
     data = tmp_path / "dati.csv"
     argv, spec_file = run_args(data, "Prevedi esito = bad. Metrica ROC-AUC.", None)
-    assert argv == ["run", "--data", str(data), "--goal", "Prevedi esito = bad. Metrica ROC-AUC."]
+    assert argv == ["run", "--data", str(data), "--goal=Prevedi esito = bad. Metrica ROC-AUC."]
+    assert run_args(data, "-x", None)[0][-1] == "--goal=-x"  # un obiettivo con "-" davanti
     assert spec_file is None
     spec = DataSpec(time_column="data", exclude=["id"])
     argv, spec_file = run_args(data, "g", spec)
