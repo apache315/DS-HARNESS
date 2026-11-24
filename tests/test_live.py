@@ -46,6 +46,14 @@ def test_a_running_script_is_shown_with_its_time(recorded, tmp_path):  # noqa: F
     assert "scripts/modello.py in esecuzione da" in out and "(il run continua)" in out
 
 
+def test_the_first_model_call_is_step_1_not_0(tmp_path):
+    plan = StageView(name="plan", status="running", started=NOW)
+    state = RunState(root=tmp_path, agent="planner", max_steps=10, started=NOW, last_event=NOW,
+                     stages={"plan": plan})  # fmt: skip
+    out = text_of(render(state, NOW))
+    assert "planner · step 1 di 10" in out and "step 0" not in out
+
+
 def test_control_characters_never_reach_the_screen(tmp_path):
     """Criterio 5: testo da agenti e dati ripulito (titolo della finestra, testo nascosto)."""
     evil = "\x1b]0;titolo\x07\x1b[8mnascosto"

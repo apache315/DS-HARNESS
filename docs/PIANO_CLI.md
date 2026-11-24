@@ -225,7 +225,7 @@ Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
 - **`make check`:** 647 test.
 - **Prossima fase, C.2:** la vista con Rich. Serve il sì dell'utente prima di scaricarla.
 
-### C.2 · codice fatto il 2026-11-24 (in main; il tag `c.2` dopo la prova vera)
+### C.2 · fatta il 2026-11-24 (tag `c.2`)
 
 - **Dipendenza:** Rich 15.0.0, con markdown-it-py 4.3.0 e mdurl 0.1.2, scaricati con `uv add rich` dopo il
   sì dell'utente.
@@ -254,5 +254,13 @@ Cosa cambia rispetto alla bozza del progetto (Textual, pannelli, tasti):
     segue e alla fine stampa il suo riepilogo (test);
   - `watch` dentro uno pseudo-terminale (`script`) su un run finito: esce da solo, terminale ripristinato;
   - `make check`: 657 test.
-- **Da fare:** un run vero su credit-g con la vista, quando Gemma è libero e il `.env` non ha più
-  `KDD_EXTRA_BODY={}`, che ora ferma i run (KDD-52).
+- **Prova vera:** credit-g con Gemma in un terminale del pannello (run `20261124-101451-5cbc`).
+  - Il primo tentativo si è fermato al preflight: il `.env` ha ancora `KDD_EXTRA_BODY={}` (KDD-52, come
+    voluto). Il secondo ha passato il ragionamento spento nell'ambiente, senza toccare il `.env`.
+  - La vista ha seguito PLAN, PREPARE, MODEL e REPORT; a run finito: approvato, random_forest, ROC-AUC
+    0,790 [0,738-0,842], 01:14, 38.727 token (2, 5, 2 e 1 step). Poi si è chiusa da sola, è comparso il
+    riepilogo e il terminale è tornato al prompt.
+  - Due difetti visti a occhio e corretti, con un test ciascuno: durante la prima chiamata la vista
+    mostrava "step 0" (lo step si conta a chiamata finita: ora 1); all'inizio di una fase restavano i
+    tool della fase prima (ora la lista riparte vuota).
+  - `make check`: 659 test.

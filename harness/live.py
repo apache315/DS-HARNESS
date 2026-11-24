@@ -118,7 +118,8 @@ def _work(state: RunState, now: datetime) -> Text:
         return out
     if state.agent:
         cap = f" di {state.max_steps}" if state.max_steps else ""
-        out.append(f"{state.agent} · step {state.step}{cap}\n", style="bold")
+        # Lo step si conta a chiamata finita: durante la prima si mostra 1, non 0.
+        out.append(f"{state.agent} · step {max(state.step, 1)}{cap}\n", style="bold")
     for t in state.tools[-3:]:
         out.append("✓ " if t.ok else "✗ ", style="green" if t.ok else "red")
         out.append(printable(f"{t.tool} {t.target}") + f"  {t.duration_s:.1f} s\n")

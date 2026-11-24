@@ -169,7 +169,7 @@ class RunReader:
             st = self._stage(e["stage"])
             st.status, st.agent, st.started, st.ended = "running", e.get("agent"), ts, None
             st.attempts += 1
-            s.stage, s.agent, s.step, s.script = st.name, st.agent, 0, None
+            s.stage, s.agent, s.step, s.script, s.tools = st.name, st.agent, 0, None, []
         elif kind == "stage_skipped":
             self._stage(e["stage"]).status = "skipped"
         elif kind == "agent_start":

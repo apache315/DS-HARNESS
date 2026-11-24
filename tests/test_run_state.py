@@ -62,6 +62,16 @@ def test_a_script_is_seen_while_it_runs(recorded, tmp_path):
     assert state.script is None or state.script.finished
 
 
+def test_a_new_stage_starts_without_the_tools_of_the_previous_one(recorded, tmp_path):
+    copy = tmp_path / "run"
+    copy.mkdir()
+    data = b"".join(lines_of(recorded))
+    cut = data.index(b'"kind": "stage_start"', data.index(b'"kind": "stage_end"'))
+    (copy / "events.jsonl").write_bytes(data[: data.index(b"\n", cut) + 1])
+    state = RunReader(copy).update()
+    assert state.stage == "prepare" and state.tools == []
+
+
 def test_a_half_written_line_waits_for_the_next_round(recorded, tmp_path):
     copy = tmp_path / "run"
     copy.mkdir()
