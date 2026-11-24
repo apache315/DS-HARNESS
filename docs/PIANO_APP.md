@@ -36,8 +36,6 @@ Dopo una simulazione cliccabile (2026-11-24), l'utente ha scelto:
 
 **Non obiettivi (per ora)**
 - Domande libere al modello sui risultati: fase A.5, dopo che l'app è piaciuta.
-- Cambiare il modello dall'app: per ora mostra quello configurato e rimanda a `.env` o alla pagina
-  locale.
 - Più run insieme nella stessa app.
 
 **Da evitare** (fallimento anche se "funziona")
@@ -228,6 +226,60 @@ Scritti prima di misurare.
 - **Lettura incrementale** (ottimizzazioni): solo le righe nuove del log, con `RunReader`.
 - **Controlli all'apertura in background** (ottimizzazioni e chiarezza): l'app si apre subito, e lo
   stato del modello arriva in un secondo.
+
+## 9bis. Aggiunte dopo la prima prova (2026-11-24, richieste dell'utente)
+
+Alla prima apertura l'utente ha trovato il benvenuto confuso: un elenco di righe `[ok] …`. Ha
+chiesto il nome in grande, come fa Claude Code, e la scelta del modello. Entrambe entrano in A.1.
+
+- **Benvenuto:**
+  - "KDD-AGENTS" a blocchi, disegnato da noi, color ambra, con i cinque omini colorati
+    dell'ufficio accanto;
+  - una riga sul modello: nome, fornitore, se è sul computer, e "✓ pronto" o "✗ …";
+  - i controlli compaiono solo se qualcosa non va, con il rimedio; l'elenco completo resta in
+    `/controlla`.
+- **`/modello`** (prima tra i non obiettivi, ora dentro):
+  1. fornitore dalla lista della pagina locale (`ui.PROVIDERS`), con quello in uso segnato;
+  2. per i fornitori remoti la chiave, scritta nella casella in modalità nascosta. Invio tiene quella
+     attuale, solo se fornitore e indirizzo non cambiano; la chiave non va mai nello storico;
+  3. il modello dall'elenco del server (`GET /models`), o scritto a mano se il server non risponde;
+  4. il salvataggio: stesse regole e stesso codice della pagina locale (`ui.settings_from`,
+     `ui.write_env` con `.env` in 0600), poi i controlli ripartono.
+
+  Un fornitore remoto è segnalato: i dati escono dal computer, e prima di ogni run c'è la conferma
+  del mascheramento (R4).
+
+### Ridisegno della home (2026-11-24, approvato dall'utente su una bozza)
+
+Seconda critica dell'utente: "/nuova per un'analisi" non si capisce, troppi ok, "un po' di design".
+La home diventa un menu, come Ollama o la configurazione di Claude Code:
+
+```
+ █ ▄▀ █▀▀▄ █▀▀▄     ▄▀▀▄ ▄▀▀▀ …                    █ █ █ █ █   (gli omini)
+ analisi di dati tabellari, fatta da agenti e verificata dal codice
+ ● Modello  gemma-4-26B… · Unsloth Studio · su questo computer   pronto
+
+   Cosa vuoi fare?
+ ❯ Nuova analisi        scegli un file CSV e cosa vuoi prevedere
+   Analisi passate      rivedi risultati, file e report
+   Modello              cambia modello o fornitore (sul computer o in cloud)
+   Aiuto                come funziona, comandi e tasti
+ ↑↓ scegli · invio conferma · esc indietro · q esce          scorciatoie: /nuova /runs /modello
+```
+
+- **Modello non pronto:** la riga diventa rossa; un riquadro dice cosa non va e cosa fare (il
+  rimedio di `FIX`). Il menu diventa Riprova · Scegli un altro modello · Analisi passate · Aiuto.
+- **Scelta del modello, model agnostic:** "Su questo computer" (Unsloth Studio, Ollama, LM Studio),
+  "In cloud · solo dati pubblici · serve una chiave" (Anthropic, OpenAI, Google, DeepSeek, Qwen,
+  Kimi, GLM, NVIDIA), "Altro" (qualsiasi server compatibile OpenAI, di cui si scrive l'indirizzo).
+- **Analisi passate:** prima le proprie (id senza prefisso o `ui-`), dalla più recente secondo data e
+  ora nel nome; i benchmark dietro "Mostra anche i benchmark". Scelto un run: File del run · Apri il
+  report · Torna alla home.
+- **Comandi `/`:** restano come scorciatoie. Scrivendo `/` il cursore va nella casella, e Tab completa.
+- **Correzioni dalla revisione:**
+  - controlli in un thread a sé (uscire non aspetta un controllo lento);
+  - un numero per ogni giro di controlli (un risultato vecchio non sovrascrive quello nuovo);
+  - Tab non porta più via il cursore.
 
 ## 10. Esiti
 

@@ -625,7 +625,9 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
             return 0
         from harness.app.app import KddApp  # solo qui: i comandi di sempre non caricano Textual
 
-        KddApp(Path("runs"), lambda: model_checks(registry)).run()
+        default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
+        KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
+               default_model=default_model).run()  # fmt: skip
         return 0
 
     if args.command == "doctor":

@@ -14,8 +14,9 @@ class Command:
 
 
 COMMANDS = [
-    Command("/nuova", "[file]", "la procedura guidata, poi il run"),
-    Command("/runs", "", "i run in runs/, con esito e metrica; invio per riaprirne uno"),
+    Command("/nuova", "[file]", "una nuova analisi: scegli un CSV e cosa prevedere"),
+    Command("/runs", "", "le analisi passate: risultati, file e report"),
+    Command("/modello", "", "cambia modello o fornitore (sul computer o in cloud)"),
     Command(
         "/file", "", "i file del run; invio per l'anteprima (delle tabelle solo nome e dimensione)"
     ),  # fmt: skip
@@ -26,7 +27,7 @@ COMMANDS = [
     Command("/aiuto", "", "comandi e tasti"),
     Command("/esci", "", "chiude l'app; il run, se c'è, continua"),
 ]
-HINT = "Scrivi un comando: /nuova per un'analisi, /runs per quelle passate, /aiuto per tutti."
+HINT = "Usa il menu con ↑↓ e invio, oppure scrivi un comando: /aiuto li elenca tutti."
 _BY_NAME = {c.name: c for c in COMMANDS}
 
 
