@@ -13,11 +13,14 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.suggester import SuggestFromList
-from textual.widgets import Input, RichLog, Static
+from textual.widgets import Input, OptionList, RichLog, Static
 
 from harness.app.commands import COMMANDS, HINT, parse
-from harness.live import printable
+from harness.app.runs import RunSummary, label, list_runs
+from harness.live import OUTCOME, file_preview, printable
+from harness.live import _size as size_text
 from harness.preflight import Check, failed, format_checks
+from harness.run_state import RunReader
 
 TIPS = "/nuova per un'analisi · /runs per quelle passate · /aiuto per i comandi"
 KEYS = "Tasti: ↑↓ e invio nelle liste · esc chiude una lista · ctrl-c due volte esce · ctrl-d esce"
@@ -31,6 +34,7 @@ class KddApp(App):
     BINDINGS = [
         Binding("ctrl+d", "quit", "esci", priority=True),
         Binding("ctrl+c", "interrupt", "esci", priority=True),
+        Binding("escape", "close_picker", "chiudi", show=False),
     ]
 
     def __init__(self, runs_dir: Path, checks: Callable[[], list[Check]]) -> None:
@@ -40,11 +44,16 @@ class KddApp(App):
         self.welcome = ""
         self.ready: bool | None = None
         self.last_checks: list[Check] = []
+        self.current: RunSummary | None = None
+        self.shown_files: list[str] = []
+        self._picking: str | None = None  # "runs" o "files" mentre la lista è aperta
+        self._runs: list[RunSummary] = []
         self._ctrl_c_at = 0.0
 
     def compose(self) -> ComposeResult:
         yield Static(id="welcome")
         yield RichLog(id="log", markup=False, highlight=False, wrap=True)
+        yield OptionList(id="picker", markup=False)
         yield Input(
             placeholder="/nuova per un'analisi · /aiuto per i comandi", id="prompt",
             suggester=SuggestFromList([c.name for c in COMMANDS], case_sensitive=True),
@@ -125,10 +134,57 @@ class KddApp(App):
             self.say("La procedura guidata arriva nella prossima versione (A.2).")
 
     def cmd_runs(self, arg: str) -> None:
-        self.say(LATER)
+        self._runs = list_runs(self.runs_dir)
+        if not self._runs:
+            self.say(f"Nessun run in {self.runs_dir}: /nuova per il primo.")
+            return
+        self.open_picker("runs", [label(s) for s in self._runs])
 
     def cmd_file(self, arg: str) -> None:
-        self.say(LATER)
+        if self.current is None:
+            self.say("Prima scegli un run con /runs.")
+            return
+        files = RunReader(self.current.root).update().files
+        if not files:
+            self.say("Il run non ha ancora file.")
+            return
+        self.shown_files = [rel for rel, _ in files]
+        self.open_picker("files", [f"{rel} · {size_text(n)}" for rel, n in files])
+
+    # ---------- liste da scegliere ----------
+    def open_picker(self, kind: str, labels: list[str]) -> None:
+        picker = self.query_one("#picker", OptionList)
+        picker.clear_options()
+        picker.add_options([printable(x) for x in labels])
+        picker.highlighted = 0
+        picker.display = True
+        picker.focus()
+        self._picking = kind
+        self.say("↑↓ scegli · invio apre · esc chiude", "dim")
+
+    def action_close_picker(self) -> None:
+        picker = self.query_one("#picker", OptionList)
+        picker.display = False
+        self._picking = None
+        self.query_one("#prompt", Input).focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        kind, index = self._picking, event.option_index
+        self.action_close_picker()
+        if kind == "runs":
+            self.choose_run(self._runs[index])
+        elif kind == "files":
+            rel = self.shown_files[index]
+            self.say(rel, "bold")
+            self.say(file_preview(self.current.root, rel))
+
+    def choose_run(self, s: RunSummary) -> None:
+        self.current = s
+        self.say(f"Run {s.run_id}: {s.goal or 'obiettivo non registrato'}", "bold")
+        self.say(label(s))
+        self.say("/file per i suoi file", "dim")
+        outcome = OUTCOME.get(s.status, (s.status, ""))[0]
+        self.status(f"run {s.run_id} · {outcome} · /file per i file · ctrl-d esce")
 
     def cmd_report(self, arg: str) -> None:
         self.say(LATER)

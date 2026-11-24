@@ -1,11 +1,13 @@
 """L'app nel terminale (docs/PIANO_APP.md, fase A.1): comandi, elenco dei run, schermate."""
 
 import asyncio
+import json
 import shutil
 
 from harness.app.app import KddApp
 from harness.app.commands import COMMANDS, HINT, complete, parse
 from harness.app.runs import label, list_runs
+from harness.live import file_preview
 from harness.preflight import Check
 from tests.test_run_state import recorded  # noqa: F401  fixture del run registrato
 
@@ -95,3 +97,37 @@ def test_esci_closes_the_app(tmp_path):
 def test_ctrl_c_once_asks_before_leaving(tmp_path):
     app, alive = run_app(lambda: OK, ["ctrl+c"], tmp_path)
     assert alive and "ctrl-c di nuovo per uscire" in app.history
+
+
+def test_runs_then_file_shows_the_preview(recorded, tmp_path):  # noqa: F811
+    runs = tmp_path / "runs"
+    shutil.copytree(recorded, runs / "20261124-101451-5cbc")
+    keys = [*typed("/runs"), "enter", *typed("/file"), "enter"]
+    app, alive = run_app(lambda: OK, keys, runs)
+    assert app.current.run_id == "20261124-101451-5cbc"
+    assert any("approvato" in line for line in app.history)
+    first = app.shown_files[0]
+    assert file_preview(app.current.root, first).splitlines()[0] in app.history
+
+
+def test_file_before_runs_and_no_runs_at_all(tmp_path):
+    app, alive = run_app(lambda: OK, [*typed("/file"), *typed("/runs")], tmp_path / "vuota")
+    assert "Prima scegli un run con /runs." in app.history
+    assert any(line.startswith("Nessun run in") for line in app.history)
+
+
+def test_escape_closes_the_list_without_choosing(recorded, tmp_path):  # noqa: F811
+    runs = tmp_path / "runs"
+    shutil.copytree(recorded, runs / "20261124-101451-5cbc")
+    app, alive = run_app(lambda: OK, [*typed("/runs"), "escape"], runs)
+    assert app.current is None and alive
+
+
+def test_markup_and_control_characters_in_names_stay_text(tmp_path):
+    runs = tmp_path / "r"
+    root = runs / "20261124-000000-evil"
+    (root / "artifacts").mkdir(parents=True)
+    (root / "run.json").write_text(json.dumps({"input": {"file": "[b]x\x1b[8m.csv"}}))
+    app, alive = run_app(lambda: OK, [*typed("/runs"), "enter"], runs)
+    text = "\n".join(app.history)
+    assert "[b]x" in text and "\x1b" not in text
