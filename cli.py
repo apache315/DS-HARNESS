@@ -626,9 +626,16 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         from harness.app.app import KddApp  # solo qui: i comandi di sempre non caricano Textual
 
         default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
-        KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
-               default_model=default_model).run()  # fmt: skip
-        return 0
+        app = KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
+                     default_model=default_model)  # fmt: skip
+        chosen = app.run()  # gli argomenti di `run` scelti con "Nuova analisi", o None
+        if not chosen:
+            return 0
+        try:
+            return main(chosen)  # lo stesso percorso di `cli.py run …` scritto a mano
+        finally:
+            if (spec := getattr(app, "spec_file", None)) is not None:
+                spec.unlink(missing_ok=True)  # il run l'ha letto prima di partire
 
     if args.command == "doctor":
         try:
