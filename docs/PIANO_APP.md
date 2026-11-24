@@ -323,3 +323,41 @@ Piano di implementazione: `docs/superpowers/plans/2026-11-24-app-a1.md`, eseguit
   benvenuto mostra quattro controlli (`[KO] server` con il rimedio, perché Unsloth Studio era spento),
   la casella e la riga di stato.
 - **`make check`:** 698 test.
+
+**Ridisegno della home e correzioni della revisione** (stesso giorno, prima del tag):
+- **Revisione indipendente** (Opus, su tutto il ramo): "With fixes", con quattro problemi.
+  1. *Critico:* `/runs` ordinava per nome, e i 1.059 benchmark con prefisso nascondevano i run
+     dell'utente. Ora l'ordine viene da data e ora nel nome, con prima i propri (id senza prefisso o
+     `ui-`) e i benchmark dietro "Mostra anche i benchmark".
+  2. Uscire aspettava un controllo lento (fino a 300 s per la risposta del modello). Ora i controlli
+     girano in un thread daemon, e l'uscita con un controllo di 3 s in corso dura meno di 2 s (test).
+  3. Un controllo vecchio sovrascriveva quello nuovo. Ora ogni giro ha un numero (test).
+  4. Tab portava via il cursore e l'input si perdeva. Ora Tab completa il comando e lo storico non
+     prende il cursore (test).
+  - Corretti anche due punti minori: lo stato `awaiting_confirmation` ora è in italiano; un file o
+    una cartella spariti lo dicono.
+- **Ridisegno chiesto dall'utente:**
+  - **Home:** il nome "KDD-AGENTS" a blocchi (`banner.py`, lettere 5×5 nostre) con gli omini, e una
+    riga sul modello con nome, fornitore, "in cloud" se serve, e lo stato.
+  - **Menu:** Nuova analisi · Analisi passate · Modello · Aiuto. Con il modello non pronto diventa
+    Riprova · Scegli un altro modello, sotto un riquadro rosso con cosa non va e il rimedio.
+  - **Modello, model agnostic:** i fornitori sul computer, in cloud e qualsiasi server compatibile
+    OpenAI.
+    - La chiave si scrive nascosta e non entra mai nello storico.
+    - L'elenco dei modelli viene dal server (`preflight.list_models`), o il nome si scrive a mano.
+    - Il salvataggio usa `ui.settings_from` e `ui.write_env` (`.env` in 0600), poi i controlli
+      ripartono.
+  - **Analisi passate:** il run, poi File del run (con l'anteprima) · Apri il report · Torna alla
+    home; Esc torna indietro.
+  - **Casella:** `/` dal menu porta nella casella (senza selezionare il testo, così la barra resta).
+- **Test dell'app:** 20, con il pilota di Textual.
+  - Coprono la home, il modello non pronto, le scorciatoie, Tab, le analisi passate con i file, i
+    nomi con markup e caratteri di controllo, l'uscita veloce e il controllo vecchio.
+  - Coprono il modello locale, in cloud (la chiave mai nello storico, `.env` in 0600) e senza elenco
+    dei modelli, oltre a `cli.py`.
+  - La pulizia dell'ambiente nei test rimette le `KDD_*` com'erano anche dopo un salvataggio
+    (all'inizio due test di `test_cli.py` si rompevano per questo).
+- **Nel terminale vero:** il nome in grande, gli omini, "● Modello
+  unsloth/gemma-4-26B-A4B-it-qat-GGUF · Unsloth Studio, su questo computer   pronto" e il menu.
+
+- **`make check`:** 706 test.

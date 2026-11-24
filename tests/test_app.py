@@ -89,8 +89,11 @@ def test_a_run_waiting_for_the_masking_confirmation_is_in_italian(recorded, tmp_
 
 # ---------- l'app nel pilota di Textual ----------
 def clean_env(monkeypatch):
+    """Toglie le KDD_*; setenv prima di delenv, così pytest le rimette com'erano anche se l'app
+    (salvando un modello) ne scrive di nuove."""
     for key in ENV_KEYS:
-        monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
 
 
 async def settle(app, pilot, timeout=5.0):
