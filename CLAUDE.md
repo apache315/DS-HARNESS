@@ -40,7 +40,7 @@ Regole che ne derivano: nessuna funzione oltre la milestone corrente; ogni ottim
   dell'agente e registrata nel log.
 - Test con risposte registrate (replay): nessuna chiamata API reale nei test.
 - Niente `[build-system]`: non è un pacchetto pubblicato; pytest importa dalla root (`pythonpath = ["."]`).
-- Dipendenze extra rispetto al piano: `anthropic` (SDK ufficiale, solo per `KDD_PROVIDER=anthropic`), `python-stdnum` (checksum dei dati personali, R4), `pyyaml` (frontmatter delle spec, richiesto dal piano ma non elencato) e,
+- Dipendenze extra rispetto al piano: `anthropic` (SDK ufficiale, solo per `KDD_PROVIDER=anthropic`), `python-stdnum` (checksum dei dati personali, R4), `pyyaml` (frontmatter delle spec, richiesto dal piano ma non elencato), `rich` (vista dal vivo nel terminale, C.2, con markdown-it-py e mdurl) e,
   solo dev, `ipykernel`, `nbformat`, `nbconvert` per eseguire il notebook M0 da riga di comando.
 - **Model agnostic:** il loop dipende solo dal Protocol `ModelClient` (`harness/models.py`, tipi neutri). Due client:
   `OpenAICompatClient` per qualunque server `/v1/chat/completions` (Unsloth Studio, Ollama, LM Studio, vLLM, e OpenAI,
@@ -66,6 +66,7 @@ uv run python -m benchmarks.make_benchmarks && uv run python -m benchmarks.run_b
 make pipeline                             # pipeline completa su credit-g (~3 min): PLAN, PREPARE, MODEL, EVALUATE, REPORT
 uv run python cli.py run --data X.csv --goal "Prevedi ... Metrica ROC-AUC, soglia 0.75."
 uv run python cli.py resume --run runs/<id>   # riprende dall'ultima fase valida
+uv run python cli.py watch runs/<id>    # vista dal vivo di un run in corso o finito (run e resume la aprono da soli in un terminale; --no-live per toglierla)
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
 make bench-pipeline                       # criterio di M4 sui dataset con difetti piantati (~11 min, 8 run)
 uv run python -m benchmarks.compare_batches prima.json dopo.json   # criterio di M5: token e iterazioni giù, tassi non peggiori
@@ -87,8 +88,8 @@ uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
 
 ## Struttura
 
-`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `decision` (punto di decisione), `run_state` (stato del run da `events.jsonl`, per la vista dal vivo), `ingest`, `pii` (+ `pii_names`), `profile`, `join`, `orchestrator`,
-`report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, e `verifica.py`, script fisso dell'harness; esclusi da ruff) · `cli.py` (`run`, `resume`, `join`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
+`harness/` (`models`, `schemas`, `events`, `run`, `tools`, `loop`, `sandbox`, `preflight`, `checks`, `decision` (punto di decisione), `run_state` (stato del run da `events.jsonl`), `live` (la vista dal vivo con Rich), `ingest`, `pii` (+ `pii_names`), `profile`, `join`, `orchestrator`,
+`report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) · `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script del Modeler per tipo di problema, messi nel task, e `verifica.py`, script fisso dell'harness; esclusi da ruff) · `cli.py` (`run`, `resume`, `watch`, `join`, `run-agent`, `ui`, `doctor`) · `Avvia kdd-agents.command` (doppio clic: `cli.py ui`) · `Makefile` ·
 `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
 `benchmarks/` (`make_benchmarks`, `make_general`, `make_real`, `make_public`, `make_relational`, `make_pii`, `make_large`, `make_hidden`, `run_real`, `scoring`, `run_benchmark`, `run_pipeline_benchmark`, `run_evaluator_benchmark`, `run_general`, `compare_m0`, `compare_batches`; `expected_general/`, `expected_real/`, `expected_public/`, `expected_relational/`, `expected_pii/`, `expected_large/` ed `expected_hidden/` versionati; `expected/` versionato, `data/` e `results/`
 ignorati) ·

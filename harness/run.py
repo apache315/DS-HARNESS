@@ -80,9 +80,13 @@ class Run:
     def id(self) -> str:
         return self.root.name
 
+    @staticmethod
+    def new_id() -> str:
+        return f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+
     @classmethod
     def create(cls, data: Path, base: Path = Path("runs"), run_id: str | None = None) -> "Run":
-        run_id = run_id or f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+        run_id = run_id or cls.new_id()
         run = cls(base / run_id)
         run.root.mkdir(parents=True)  # niente exist_ok: un run non ne sovrascrive un altro
         for d in (run.input_dir, run.artifacts_dir, run.scripts_dir):
