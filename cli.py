@@ -9,12 +9,8 @@ terminale, li chiede uno alla volta (avvio guidato).
 import argparse
 import json
 import os
-import shlex
 import shutil
-import subprocess
 import sys
-import tempfile
-import time
 import webbrowser
 from pathlib import Path
 
@@ -22,7 +18,6 @@ from pydantic import ValidationError
 
 from harness.checks import load_artifact
 from harness.events import load_prices, summarize
-from harness.guided import ask_run
 from harness.ingest import load_ingest
 from harness.join import (
     JOIN_FILE,
@@ -37,7 +32,6 @@ from harness.join import (
     run_join,
     suggest,
 )
-from harness.live import follow, printable
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import (
@@ -66,6 +60,7 @@ from harness.preflight import (
 from harness.report import privacy_lines, threshold_verdict
 from harness.run import RUN_ID, Run
 from harness.schemas import AgentSpec, Brief, DataSpec, Metrics, Rejection, load_spec
+from harness.text import printable
 from harness.tools import ToolRegistry, default_registry
 
 ROOT = Path(__file__).parent
@@ -74,7 +69,7 @@ DEFAULT_TASK = "Analizza il dataset in input e scrivi il rapporto richiesto."
 # Gemma con ragionamento spento: con un contesto di 8192 token il ragionamento lo satura.
 ANTHROPIC_URL = "https://api.anthropic.com"
 DEFAULT_SEED = 42
-NO_LIVE_HELP = "senza la vista dal vivo: solo il riepilogo finale, come in uno script"
+NO_LIVE_HELP = "senza l'app nel terminale: solo il riepilogo finale, come in uno script"
 CONFIRM_HELP = ("con un modello remoto: conferma il mascheramento dei dati personali senza "
                 "fermarsi dopo l'ingresso")  # fmt: skip
 WAITING_EXIT = 3  # in attesa di conferma: né approvato né fallito
@@ -466,94 +461,23 @@ def _pipeline_command(args, parser, registry: ToolRegistry, client: ModelClient 
     return 0 if result.status == "approved" else 1
 
 
-def live_mode(args: argparse.Namespace, client: ModelClient | None) -> bool:
-    """La vista dal vivo solo in un terminale vero: benchmark, script e pipe restano come prima."""
-    return (
-        args.command in ("run", "resume")
-        and not args.no_live
-        and client is None
-        and sys.stdin.isatty()
-        and sys.stdout.isatty()
-    )
+def in_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def live_command(args: argparse.Namespace, argv: list[str]) -> int:
-    """Il run in un processo a sé (chiudere la vista non lo ferma) e la vista che lo segue."""
-    child = [*argv, "--no-live"]
-    if args.command == "run":
-        run_id = args.run_id or Run.new_id()
-        root = args.runs_dir / run_id
-        child += [] if args.run_id else ["--run-id", run_id]
-        args.run_id = run_id
-    else:
-        root = args.run
-    with tempfile.NamedTemporaryFile(prefix="kdd-run-", suffix=".log", delete=False) as log:
-        proc = subprocess.Popen(  # noqa: S603  il nostro cli.py, senza shell
-            [sys.executable, str(ROOT / "cli.py"), *child], stdout=log, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, start_new_session=True,
-        )  # fmt: skip
-    output = Path(log.name)
-    events = root / "events.jsonl"
-    while proc.poll() is None and not events.is_file():  # controlli preliminari, creazione
-        time.sleep(0.2)
-    how = follow(root, proc) if events.is_file() else "finished"
-    if how == "left":
-        print(f"\nVista chiusa: il run continua (processo {proc.pid}). Per riaprirla:\n"
-              f"  uv run python cli.py watch {root}\nUscita del run: {output}")  # fmt: skip
-        return 0
-    code = proc.wait()
-    print(printable(output.read_text(encoding="utf-8", errors="replace")), end="")
-    output.unlink(missing_ok=True)
-    return code if how == "finished" else 130
+def open_app(registry: ToolRegistry, **kw) -> int:
+    """L'app nel terminale; con un run lasciato in corso, come riaprirlo."""
+    from harness.app.app import KddApp  # solo qui: i comandi senza terminale non caricano Textual
 
-
-def guided_command(
-    args: argparse.Namespace,
-    argv: list[str],
-    parser,
-    registry: ToolRegistry,
-    client: ModelClient | None,
-) -> int:
-    """`run` senza --data o --goal: li chiede, poi è lo stesso `run` con quegli argomenti."""
-    try:
-        got = ask_run(args.data, args.goal, args.spec is None, check_csv)
-    except (EOFError, KeyboardInterrupt):
-        print("\navvio annullato: nessun run creato")
-        return 130
-    argv = list(argv)
-    argv += [] if args.data else ["--data", str(got.data)]
-    argv += [] if args.goal else ["--goal", got.goal]
-    args.data, args.goal = got.data, got.goal
-    command = "uv run python cli.py " + shlex.join(argv)
-    if args.run_id is None:  # serve a riprendere dopo la conferma del mascheramento
-        args.run_id = Run.new_id()
-        argv += ["--run-id", args.run_id]
-    spec_file = None
-    if got.spec is not None:
-        import yaml
-
-        fd, name = tempfile.mkstemp(prefix="kdd-spec-", suffix=".yaml")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            yaml.safe_dump(got.spec.model_dump(exclude_defaults=True), f, allow_unicode=True)
-        spec_file = args.spec = Path(name)
-        argv += ["--spec", name]
-    print(f"\nLo stesso run da riga di comando:\n  {command}")
-    if spec_file:
-        print("  (le dichiarazioni restano nel run, in ingest.json; per ripeterle: --spec, README)")
-    try:
-        live = live_mode(args, client)
-        code = (live_command(args, argv) if live
-                else _pipeline_command(args, parser, registry, client))  # fmt: skip
-    finally:
-        if spec_file:
-            spec_file.unlink(missing_ok=True)  # letto dal run prima di crearlo
-    if code != WAITING_EXIT:
-        return code
-    answer = input("\nConfermi il mascheramento e prosegui con il modello remoto? [s/N] ")
-    if answer.strip().lower() not in ("s", "si", "sì"):
-        return code
-    again = ["resume", "--run", str(args.runs_dir / args.run_id), "--confirm-pii"]
-    return main(again + ([] if live else ["--no-live"]), client)
+    default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
+    app = KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
+                 default_model=default_model, check=check_csv, **kw)  # fmt: skip
+    app.run()
+    if app.left_running is not None:
+        print(
+            f"Il run continua: per seguirlo di nuovo, uv run python cli.py watch {app.left_running}"
+        )
+    return 0
 
 
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:
@@ -620,22 +544,10 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
 
     registry = default_registry()
     if args.command is None:
-        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        if not in_terminal():
             parser.print_help()
             return 0
-        from harness.app.app import KddApp  # solo qui: i comandi di sempre non caricano Textual
-
-        default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
-        app = KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
-                     default_model=default_model, check=check_csv)  # fmt: skip
-        chosen = app.run()  # gli argomenti di `run` scelti con "Nuova analisi", o None
-        if not chosen:
-            return 0
-        try:
-            return main(chosen)  # lo stesso percorso di `cli.py run …` scritto a mano
-        finally:
-            if (spec := getattr(app, "spec_file", None)) is not None:
-                spec.unlink(missing_ok=True)  # il run l'ha letto prima di partire
+        return open_app(registry)
 
     if args.command == "doctor":
         try:
@@ -666,17 +578,18 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     if args.command == "watch":
         if not (args.run / "events.jsonl").is_file():
             parser.error(f"nessun run in {args.run}")
-        follow(args.run, stay=True)
-        return 0
+        return open_app(registry, watch=args.run)
 
     given = sys.argv[1:] if argv is None else argv
     if args.command == "run" and (args.data is None or args.goal is None):
-        if not sys.stdin.isatty():
-            parser.error("servono --data e --goal; in un terminale `run` senza argomenti li chiede")
-        return guided_command(args, given, parser, registry, client)
-
-    if live_mode(args, client):
-        return live_command(args, given)
+        if not in_terminal():
+            parser.error(
+                "servono --data e --goal; in un terminale `run` senza argomenti apre l'app"
+            )
+        return open_app(registry, start="new")
+    live = args.command in ("run", "resume") and not args.no_live and client is None
+    if live and in_terminal():
+        return open_app(registry, follow=given)
 
     if args.command in ("run", "resume"):
         return _pipeline_command(args, parser, registry, client)

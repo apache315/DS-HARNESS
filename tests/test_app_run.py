@@ -209,3 +209,65 @@ def test_leaving_the_app_leaves_the_run_running(recorded, tmp_path, monkeypatch)
     finally:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
+
+
+# ---------- /web: l'ufficio con gli omini (O.3) ----------
+import io  # noqa: E402
+
+import harness.app.app as app_module  # noqa: E402
+
+
+class FakeWeb:
+    """La pagina locale finta: stampa il suo indirizzo come `cli.py ui`."""
+
+    def __init__(self):
+        self.stdout = io.StringIO("pagina: http://127.0.0.1:5555/?t=tok-1\n(Ctrl+C per fermarla)\n")
+        self.pid, self.terminated = 0, False
+
+    def poll(self):
+        return 1 if self.terminated else None
+
+    def terminate(self):
+        self.terminated = True
+
+
+def test_web_opens_the_office_of_the_run(recorded, tmp_path, monkeypatch):  # noqa: F811
+    clean_env(monkeypatch)
+    opened, web = [], FakeWeb()
+    monkeypatch.setattr(app_module.webbrowser, "open", lambda url: opened.append(url))
+    launcher = Launcher(recorded, tmp_path / "runs")
+
+    async def go():
+        app = KddApp(tmp_path / "runs", lambda: OK, env_file=tmp_path / ".env", launcher=launcher,
+                     follow=ARGV, web_launcher=lambda argv: web)  # fmt: skip
+        async with app.run_test(size=(110, 40)) as pilot:
+            await until(pilot, lambda: app._view == "result")
+            await pilot.press("down", "down", "enter")  # Guarda l'ufficio
+            await until(pilot, lambda: bool(opened))
+            return app
+
+    app = asyncio.run(go())
+    run_id = app.run_root.name
+    assert opened == [f"http://127.0.0.1:5555/run/{run_id}/office?t=tok-1"]
+    assert web.terminated  # la pagina si chiude con l'app
+
+
+def test_web_without_a_run_says_what_to_do(tmp_path, monkeypatch):
+    clean_env(monkeypatch)
+
+    async def go():
+        app = KddApp(tmp_path / "runs", lambda: OK, env_file=tmp_path / ".env")
+        async with app.run_test(size=(110, 40)) as pilot:
+            await pilot.pause()
+            for key in [*"/web", "enter"]:
+                await pilot.press(key)
+            await pilot.pause()
+            return app.history
+
+    assert any("Prima scegli un'analisi" in line for line in asyncio.run(go()))
+
+
+def test_watch_on_a_finished_run_shows_the_card_without_a_process(recorded, tmp_path, monkeypatch):  # noqa: F811
+    clean_env(monkeypatch)
+    app, menu, _ = run_in_app(tmp_path, Launcher(None, tmp_path), watch=recorded)
+    assert any("Approvato" in line for line in app.history) and app.proc is None

@@ -4,9 +4,9 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from harness.live import file_preview
 from harness.office import AGENTS, WORKING, scene
 from harness.run_state import RunReader, RunState, ScriptView, StageView, ToolView
+from harness.text import file_preview
 from tests.test_run_state import digest, lines_of, recorded  # noqa: F401  run registrato
 from tests.test_ui import TOKEN, Launcher, page, request  # noqa: F401  la pagina locale
 

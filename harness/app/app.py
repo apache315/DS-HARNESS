@@ -11,6 +11,7 @@ ha un numero, così un risultato vecchio non sovrascrive quello nuovo.
 
 import math
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -78,12 +79,21 @@ HINTS = {
 
 
 CLI = Path(__file__).resolve().parents[2] / "cli.py"
+ADDRESS = re.compile(r"(http://127\.0\.0\.1:\d+)/\?t=([\w-]+)")  # la prima riga di `cli.py ui`
 POLL_S = 0.25  # quante volte al secondo si legge il run
 LOG_TAIL = 30  # righe dell'uscita del comando mostrate se il run non parte
 
 
 def _models(url: str, key: str | None) -> list[str] | None:
     return list_models(url, key)
+
+
+def _launch_web(argv: list[str]) -> subprocess.Popen:
+    """La pagina locale (`cli.py ui`) in un processo a sé; la prima riga dice indirizzo e token."""
+    return subprocess.Popen(  # noqa: S603  il nostro cli.py
+        [sys.executable, str(CLI), *argv], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL, text=True, start_new_session=True,
+    )  # fmt: skip
 
 
 def _launch(argv: list[str], log: Path) -> subprocess.Popen:
@@ -116,6 +126,8 @@ class KddApp(App):
         launcher: Callable[[list[str], Path], subprocess.Popen] = _launch,
         follow: list[str] | None = None,
         watch: Path | None = None,
+        start: str | None = None,
+        web_launcher: Callable[[list[str]], Any] | None = None,
     ) -> None:
         super().__init__()
         self.runs_dir, self.checks, self.env_file = runs_dir, checks, env_file
@@ -126,7 +138,10 @@ class KddApp(App):
         self.check = check
         self.wizard: dict[str, Any] = {}  # le scelte di "Nuova analisi"
         self.spec_file: Path | None = None  # lo YAML temporaneo delle dichiarazioni
-        self.launcher, self._follow, self._watch = launcher, follow, watch
+        self.launcher, self._follow, self._watch, self._start = launcher, follow, watch, start
+        self.web_launcher = web_launcher or _launch_web
+        self._web: Any = None  # la pagina locale aperta da /web
+        self._web_address: tuple[str, str] | None = None  # indirizzo e token
         self.proc: subprocess.Popen | None = None  # il run lanciato da qui
         self.reader: RunReader | None = None
         self.run_root: Path | None = None
@@ -295,6 +310,9 @@ class KddApp(App):
             self.show_problem()
             if self._view == "home":
                 self.home()
+                if self._start == "new" and self.ready:  # `cli.py run` senza argomenti
+                    self._start = None
+                    self.do_new(None)
 
         self.background(self.checks, done)
 
@@ -1001,6 +1019,8 @@ class KddApp(App):
     def on_unmount(self) -> None:
         if self.running():
             self.left_running = self.run_root
+        if self._web is not None and self._web.poll() is None:
+            self._web.terminate()  # la pagina vive con l'app; il run no
 
     # ---------- la casella ----------
     def ask(self, what: str, placeholder: str, password: bool = False, value: str = "") -> None:
@@ -1118,8 +1138,38 @@ class KddApp(App):
             self.say("Prima scegli un'analisi con il report in Analisi passate.")
 
     def cmd_web(self, arg: str) -> None:
-        self.say("L'ufficio con gli omini si apre dall'app con il run dentro (A.3); per ora dalla "
-                 "pagina locale: uv run python cli.py ui")  # fmt: skip
+        """L'ufficio con gli omini nel browser (O.3), per il run in corso o quello scelto."""
+        root = self.run_root or (self.current.root if self.current else None)
+        if root is None:
+            self.say("Prima scegli un'analisi in Analisi passate, oppure avviane una nuova.")
+            return
+        if self._web_address:
+            self.open_office(root)
+            return
+        self.say("Apro la pagina locale…", "dim")
+        self._web = self.web_launcher(["ui", "--no-browser", "--runs-dir",
+                                       str(self.runs_dir.resolve())])  # fmt: skip
+        web = self._web
+
+        def first_line() -> str:
+            return web.stdout.readline() if web.stdout else ""
+
+        def done(result: Any) -> None:
+            found = ADDRESS.search(result) if isinstance(result, str) else None
+            if not found:
+                self.say("La pagina locale non è partita: prova uv run python cli.py ui", "red")
+                return
+            self._web_address = (found.group(1), found.group(2))
+            self.open_office(root)
+
+        self.background(first_line, done)
+
+    def open_office(self, root: Path) -> None:
+        assert self._web_address is not None
+        base, token = self._web_address
+        url = f"{base}/run/{root.name}/office?t={token}"
+        webbrowser.open(url)
+        self.say(f"Ufficio aperto nel browser: {base}/run/{root.name}/office", "dim")
 
     def cmd_stop(self, arg: str) -> None:
         if self.running():
