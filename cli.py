@@ -153,6 +153,14 @@ def run_preflight(model: str, client: ModelClient | None = None) -> list[Check]:
     return check_environment(base_url, model, api_key=api_key, client=client, extra_body=extra)
 
 
+def model_checks(registry: ToolRegistry) -> list[Check]:
+    """I controlli per app e pagina: leggono l'ambiente al momento (server appena salvato)."""
+    try:
+        return run_preflight(load_agent("data_engineer", registry).model, build_client())
+    except ValueError as e:  # anche JSON non valido in KDD_EXTRA_BODY
+        return [Check("server", False, f"impostazioni KDD_* non valide: {e}")]
+
+
 def describe_server(model: str) -> dict | None:
     """Voce del modello nell'elenco del server (quantizzazione, contesto), per il manifest."""
     if anthropic_provider():
@@ -551,7 +559,7 @@ def guided_command(
 def main(argv: list[str] | None = None, client: ModelClient | None = None) -> int:
     load_env(ROOT / ".env")
     parser = argparse.ArgumentParser(prog="kdd")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")  # senza: l'app nel terminale
     p = sub.add_parser("run-agent", help="(sviluppo) esegue un singolo agente su un CSV")
     p.add_argument("--agent", default="data_engineer")
     p.add_argument("--data", type=Path, required=True)
@@ -611,6 +619,17 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     args = parser.parse_args(argv)
 
     registry = default_registry()
+    if args.command is None:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            parser.print_help()
+            return 0
+        from harness.app.app import KddApp  # solo qui: i comandi di sempre non caricano Textual
+
+        default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
+        KddApp(Path("runs"), lambda: model_checks(registry), env_file=ROOT / ".env",
+               default_model=default_model).run()  # fmt: skip
+        return 0
+
     if args.command == "doctor":
         try:
             checks = run_preflight(load_agent(args.agent, registry).model, build_client())
@@ -631,15 +650,10 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     if args.command == "ui":
         from harness.ui import serve, subprocess_launcher
 
-        def doctor() -> list[Check]:  # legge l'ambiente al momento: vale il server appena salvato
-            try:
-                return run_preflight(load_agent("data_engineer", registry).model, build_client())
-            except ValueError as e:
-                return [Check("server", False, f"impostazioni KDD_* non valide: {e}")]
-
         default_model = load_spec(ROOT / "agents" / "data_engineer.md", registry.names()).model
         serve(args.runs_dir, subprocess_launcher(ROOT / "cli.py"), check_csv, not args.no_browser,
-              env_file=ROOT / ".env", default_model=default_model, doctor=doctor)  # fmt: skip
+              env_file=ROOT / ".env", default_model=default_model,
+              doctor=lambda: model_checks(registry))  # fmt: skip
         return 0
 
     if args.command == "watch":

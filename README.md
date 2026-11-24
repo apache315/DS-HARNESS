@@ -57,6 +57,25 @@ Devono risultare tutti `[ok]`. Se una riga è `[KO]`, subito sotto c'è scritto 
 
 ## Analizzare un tuo CSV
 
+Il modo più semplice è l'app nel terminale, a schermo intero:
+
+```bash
+uv run python cli.py
+```
+
+Si apre con il nome in grande, una riga sul modello (pronto, oppure cosa non va e come
+risolverlo) e un menu da usare con le frecce e Invio:
+- **Analisi passate:** le tue analisi dalla più recente (i benchmark su richiesta), i loro file con
+  l'anteprima e il report.
+- **Modello:** il modello e il fornitore, sul computer (Unsloth Studio, Ollama, LM Studio), in cloud
+  (Anthropic, OpenAI, Google, DeepSeek, Qwen, Kimi, GLM, NVIDIA) o qualsiasi server compatibile
+  OpenAI. Salva in `.env` con le stesse regole della pagina locale.
+- **Aiuto.**
+
+Chi preferisce scrive i comandi: `/` porta nella casella in basso, e Tab completa. La procedura
+guidata per una nuova analisi e il run dentro l'app arrivano nelle prossime versioni
+(docs/PIANO_APP.md); per ora il run si lancia così:
+
 ```bash
 uv run python cli.py run --data percorso/del/tuo.csv \
   --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."

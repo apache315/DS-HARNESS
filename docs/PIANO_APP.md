@@ -1,6 +1,6 @@
 # Piano · L'app nel terminale (CLI a schermo intero)
 
-Scritto il 2026-11-24, da approvare. Progetto Linear "CLI dal vivo" (P-KDD-3). Prende il posto
+Scritto il 2026-11-24, approvato lo stesso giorno. Progetto Linear "CLI dal vivo" (P-KDD-3). Prende il posto
 dell'avvio guidato di C.3 e della vista Rich di C.2, che si sono rivelati poco chiari alla prima prova.
 
 ## 1. Perché
@@ -36,8 +36,6 @@ Dopo una simulazione cliccabile (2026-11-24), l'utente ha scelto:
 
 **Non obiettivi (per ora)**
 - Domande libere al modello sui risultati: fase A.5, dopo che l'app è piaciuta.
-- Cambiare il modello dall'app: per ora mostra quello configurato e rimanda a `.env` o alla pagina
-  locale.
 - Più run insieme nella stessa app.
 
 **Da evitare** (fallimento anche se "funziona")
@@ -228,3 +226,138 @@ Scritti prima di misurare.
 - **Lettura incrementale** (ottimizzazioni): solo le righe nuove del log, con `RunReader`.
 - **Controlli all'apertura in background** (ottimizzazioni e chiarezza): l'app si apre subito, e lo
   stato del modello arriva in un secondo.
+
+## 9bis. Aggiunte dopo la prima prova (2026-11-24, richieste dell'utente)
+
+Alla prima apertura l'utente ha trovato il benvenuto confuso: un elenco di righe `[ok] …`. Ha
+chiesto il nome in grande, come fa Claude Code, e la scelta del modello. Entrambe entrano in A.1.
+
+- **Benvenuto:**
+  - "KDD-AGENTS" a blocchi, disegnato da noi, color ambra, con i cinque omini colorati
+    dell'ufficio accanto;
+  - una riga sul modello: nome, fornitore, se è sul computer, e "✓ pronto" o "✗ …";
+  - i controlli compaiono solo se qualcosa non va, con il rimedio; l'elenco completo resta in
+    `/controlla`.
+- **`/modello`** (prima tra i non obiettivi, ora dentro):
+  1. fornitore dalla lista della pagina locale (`ui.PROVIDERS`), con quello in uso segnato;
+  2. per i fornitori remoti la chiave, scritta nella casella in modalità nascosta. Invio tiene quella
+     attuale, solo se fornitore e indirizzo non cambiano; la chiave non va mai nello storico;
+  3. il modello dall'elenco del server (`GET /models`), o scritto a mano se il server non risponde;
+  4. il salvataggio: stesse regole e stesso codice della pagina locale (`ui.settings_from`,
+     `ui.write_env` con `.env` in 0600), poi i controlli ripartono.
+
+  Un fornitore remoto è segnalato: i dati escono dal computer, e prima di ogni run c'è la conferma
+  del mascheramento (R4).
+
+### Ridisegno della home (2026-11-24, approvato dall'utente su una bozza)
+
+Seconda critica dell'utente: "/nuova per un'analisi" non si capisce, troppi ok, "un po' di design".
+La home diventa un menu, come Ollama o la configurazione di Claude Code:
+
+```
+ █ ▄▀ █▀▀▄ █▀▀▄     ▄▀▀▄ ▄▀▀▀ …                    █ █ █ █ █   (gli omini)
+ analisi di dati tabellari, fatta da agenti e verificata dal codice
+ ● Modello  gemma-4-26B… · Unsloth Studio · su questo computer   pronto
+
+   Cosa vuoi fare?
+ ❯ Nuova analisi        scegli un file CSV e cosa vuoi prevedere
+   Analisi passate      rivedi risultati, file e report
+   Modello              cambia modello o fornitore (sul computer o in cloud)
+   Aiuto                come funziona, comandi e tasti
+ ↑↓ scegli · invio conferma · esc indietro · q esce          scorciatoie: /nuova /runs /modello
+```
+
+- **Modello non pronto:** la riga diventa rossa; un riquadro dice cosa non va e cosa fare (il
+  rimedio di `FIX`). Il menu diventa Riprova · Scegli un altro modello · Analisi passate · Aiuto.
+- **Scelta del modello, model agnostic:** "Su questo computer" (Unsloth Studio, Ollama, LM Studio),
+  "In cloud · solo dati pubblici · serve una chiave" (Anthropic, OpenAI, Google, DeepSeek, Qwen,
+  Kimi, GLM, NVIDIA), "Altro" (qualsiasi server compatibile OpenAI, di cui si scrive l'indirizzo).
+- **Analisi passate:** prima le proprie (id senza prefisso o `ui-`), dalla più recente secondo data e
+  ora nel nome; i benchmark dietro "Mostra anche i benchmark". Scelto un run: File del run · Apri il
+  report · Torna alla home.
+- **Comandi `/`:** restano come scorciatoie. Scrivendo `/` il cursore va nella casella, e Tab completa.
+- **Correzioni dalla revisione:**
+  - controlli in un thread a sé (uscire non aspetta un controllo lento);
+  - un numero per ogni giro di controlli (un risultato vecchio non sovrascrive quello nuovo);
+  - Tab non porta più via il cursore.
+
+## 10. Esiti
+
+### A.1 · fatta il 2026-11-24 (tag `a.1`)
+
+Piano di implementazione: `docs/superpowers/plans/2026-11-24-app-a1.md`, eseguito qui task per task.
+
+- **Dipendenza:** Textual 8.2.8. Pacchetti nuovi: solo `mdit-py-plugins` 0.7.0 e `linkify-it-py`
+  2.2.0; Rich, markdown-it-py e gli altri c'erano già.
+- **`harness/app/commands.py`:** i 9 comandi con il loro aiuto, il completamento e la lettura di una
+  riga (comando e argomento), più `HINT`, la frase che dice cosa scrivere.
+- **`harness/app/runs.py`:** `list_runs(runs_dir, limit=30)` legge solo i più recenti e solo
+  `run.json`, `state.json` e `metrics.json`, mai il log. In `runs/` oggi ci sono 1.063 cartelle.
+  Salta `ui`, `join-*` e le cartelle senza `run.json`; un JSON rovinato vale come mancante.
+- **`harness/app/app.py`:** l'app `KddApp(runs_dir, checks)`.
+  - **Benvenuto:** "✻ kdd-agents" e i controlli di `run_preflight` fatti subito in un thread, con
+    `format_checks` (lo stesso testo di `doctor`, rimedi compresi).
+  - **Storico:** `RichLog` senza markup; tutto passa da `printable` e va a schermo come `Text`.
+  - **Casella:** completamento dei comandi mentre scrivi (`→` accetta).
+  - **Riga di stato.**
+  - **Comandi:**
+    - `/aiuto`, `/controlla`, `/esci`;
+    - `/runs` e `/file` con una lista da scegliere con le frecce; invio apre, esc chiude;
+    - `/nuova` dice perché non parte se il modello non è pronto;
+    - `/report`, `/web` e `/stop` rimandano ad A.3.
+  - **Tasti:** ctrl-c due volte entro 2 s esce; ctrl-d esce.
+  - Invio a vuoto, testo senza `/` o comando sconosciuto: la frase su cosa scrivere.
+- **`cli.py`:** senza sottocomando, in un terminale, apre l'app; senza terminale stampa l'aiuto. I
+  controlli stanno in `model_checks(registry)`, condivisa con la pagina locale.
+- **Test** (`tests/test_app.py`, 12, con il pilota di Textual dentro `asyncio.run`):
+  - criterio 1: server spento → `[KO] server` e "come risolvere" nel benvenuto, `/nuova` dice perché
+    non parte;
+  - criterio 2: nessun prompt muto;
+  - `/aiuto` elenca tutto;
+  - `/esci` e ctrl-c;
+  - `/runs` → scelta → `/file` → anteprima uguale a `file_preview`; esc chiude la lista senza
+    scegliere; `/file` prima di `/runs`;
+  - nomi con markup di Rich (`[b]`) e caratteri di controllo restano testo, ripuliti;
+  - `cli.py` senza argomenti.
+- **Prova in un terminale vero** (scheda del Terminale dell'app): l'app si apre a schermo intero, il
+  benvenuto mostra quattro controlli (`[KO] server` con il rimedio, perché Unsloth Studio era spento),
+  la casella e la riga di stato.
+- **`make check`:** 698 test.
+
+**Ridisegno della home e correzioni della revisione** (stesso giorno, prima del tag):
+- **Revisione indipendente** (Opus, su tutto il ramo): "With fixes", con quattro problemi.
+  1. *Critico:* `/runs` ordinava per nome, e i 1.059 benchmark con prefisso nascondevano i run
+     dell'utente. Ora l'ordine viene da data e ora nel nome, con prima i propri (id senza prefisso o
+     `ui-`) e i benchmark dietro "Mostra anche i benchmark".
+  2. Uscire aspettava un controllo lento (fino a 300 s per la risposta del modello). Ora i controlli
+     girano in un thread daemon, e l'uscita con un controllo di 3 s in corso dura meno di 2 s (test).
+  3. Un controllo vecchio sovrascriveva quello nuovo. Ora ogni giro ha un numero (test).
+  4. Tab portava via il cursore e l'input si perdeva. Ora Tab completa il comando e lo storico non
+     prende il cursore (test).
+  - Corretti anche due punti minori: lo stato `awaiting_confirmation` ora è in italiano; un file o
+    una cartella spariti lo dicono.
+- **Ridisegno chiesto dall'utente:**
+  - **Home:** il nome "KDD-AGENTS" a blocchi (`banner.py`, lettere 5×5 nostre) con gli omini, e una
+    riga sul modello con nome, fornitore, "in cloud" se serve, e lo stato.
+  - **Menu:** Nuova analisi · Analisi passate · Modello · Aiuto. Con il modello non pronto diventa
+    Riprova · Scegli un altro modello, sotto un riquadro rosso con cosa non va e il rimedio.
+  - **Modello, model agnostic:** i fornitori sul computer, in cloud e qualsiasi server compatibile
+    OpenAI.
+    - La chiave si scrive nascosta e non entra mai nello storico.
+    - L'elenco dei modelli viene dal server (`preflight.list_models`), o il nome si scrive a mano.
+    - Il salvataggio usa `ui.settings_from` e `ui.write_env` (`.env` in 0600), poi i controlli
+      ripartono.
+  - **Analisi passate:** il run, poi File del run (con l'anteprima) · Apri il report · Torna alla
+    home; Esc torna indietro.
+  - **Casella:** `/` dal menu porta nella casella (senza selezionare il testo, così la barra resta).
+- **Test dell'app:** 20, con il pilota di Textual.
+  - Coprono la home, il modello non pronto, le scorciatoie, Tab, le analisi passate con i file, i
+    nomi con markup e caratteri di controllo, l'uscita veloce e il controllo vecchio.
+  - Coprono il modello locale, in cloud (la chiave mai nello storico, `.env` in 0600) e senza elenco
+    dei modelli, oltre a `cli.py`.
+  - La pulizia dell'ambiente nei test rimette le `KDD_*` com'erano anche dopo un salvataggio
+    (all'inizio due test di `test_cli.py` si rompevano per questo).
+- **Nel terminale vero:** il nome in grande, gli omini, "● Modello
+  unsloth/gemma-4-26B-A4B-it-qat-GGUF · Unsloth Studio, su questo computer   pronto" e il menu.
+
+- **`make check`:** 706 test.

@@ -63,6 +63,19 @@ def format_checks(checks: list[Check]) -> str:
     return "\n".join(lines)
 
 
+def list_models(
+    base_url: str, api_key: str | None = None, *, fetch: Fetch = _fetch_json, timeout: float = 10.0
+) -> list[str] | None:
+    """I modelli che il server elenca (`GET /models`), in ordine; None se non risponde."""
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        data = fetch(base_url.rstrip("/") + "/models", headers, timeout)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    entries = data.get("data", []) if isinstance(data, dict) else []
+    return sorted(str(m["id"]) for m in entries if isinstance(m, dict) and m.get("id"))
+
+
 def server_entry(
     base_url: str,
     model: str,
