@@ -18,7 +18,16 @@ from pydantic import ValidationError
 from harness.checks import load_artifact
 from harness.events import load_prices, summarize
 from harness.ingest import load_ingest
-from harness.join import JOIN_FILE, JoinError, load_join_spec, report_path, run_join
+from harness.join import (
+    JOIN_FILE,
+    Choice,
+    JoinError,
+    Suggestion,
+    load_join_spec,
+    report_path,
+    run_join,
+    suggest,
+)
 from harness.loop import run_agent
 from harness.models import ModelClient, OpenAICompatClient
 from harness.orchestrator import (
@@ -218,6 +227,54 @@ def join_command(spec_path: Path, out: Path) -> int:
     return 0
 
 
+def _yaml_value(choice: Choice) -> str:
+    """Valore e motivo per `unione.yaml`; senza proposta il campo resta da scegliere."""
+    if choice.column is None:
+        return f"   # DA SCEGLIERE: {choice.reason}"
+    return f"{json.dumps(choice.column, ensure_ascii=False)}   # {choice.reason}"
+
+
+def proposal_yaml(s: Suggestion) -> str:
+    lines = ["# Proposta di `cli.py join`: controlla i motivi e cambia quello che serve.",
+             f"entities: {json.dumps(s.entities, ensure_ascii=False)}",
+             f"key: {_yaml_value(s.key)}"]  # fmt: skip
+    lines += [f"time: {_yaml_value(s.time)}"] if s.time.column else [f"# time:   # {s.time.reason}"]
+    lines.append("children:")
+    for c in s.children:
+        lines += [f"  - file: {json.dumps(c.file, ensure_ascii=False)}",
+                  f"    key: {_yaml_value(c.key)}"]  # fmt: skip
+        if c.time.column and s.time.column:
+            lines.append(f"    time: {_yaml_value(c.time)}")
+        else:
+            lines.append(f"    # time:   # {c.time.reason if not c.time.column else s.time.reason}")
+    lines += [f"# attenzione: {n}" for n in s.notes]
+    return "\n".join(lines) + "\n"
+
+
+def propose_command(files: list[Path]) -> int:
+    """Unione semplice (U.1): propone chiavi e date e scrive solo `unione.yaml`, mai dati."""
+    folder = files[0].parent
+    target = folder / "unione.yaml"
+    try:
+        if any(f.parent.resolve() != folder.resolve() for f in files):
+            raise JoinError("metti i CSV nella stessa cartella: unione.yaml li cita per nome")
+        if target.exists():
+            raise JoinError(f"{target} esiste già: rinominalo o usalo con --spec")
+        proposal = suggest(files[0], files[1:])
+    except JoinError as e:
+        print(f"proposta fermata: {e}", file=sys.stderr)
+        return 2
+    text = proposal_yaml(proposal)
+    target.write_text(text, encoding="utf-8")
+    print(text, end="")
+    if proposal.spec() is None:
+        print(f"\nmanca una chiave: completa le righe DA SCEGLIERE in {target}, poi unisci con:")
+    else:
+        print(f"\nscritto {target}. Controllalo, poi unisci con:")
+    print(f"  uv run python cli.py join --spec {target} --out {folder / 'tabella.csv'}")
+    return 0
+
+
 def confirmation_text(run: Run) -> str:
     """Prima del modello remoto: cosa esce dal computer, e come proseguire."""
     ingest = load_ingest(run)
@@ -386,11 +443,10 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         help="aggiunge la revisione dell'Evaluator (spenta di default: vedi docs/decisions.md)",
     )
     j = sub.add_parser("join", help="unisce più CSV con chiavi dichiarate (una riga per entità)")
-    j.add_argument("--spec", type=Path, required=True, help="file YAML: entità, chiave, tabelle "
-                   "figlie (vedi README)")  # fmt: skip
-    j.add_argument(
-        "--out", type=Path, required=True, help="il CSV da scrivere, poi da usare con run"
-    )
+    j.add_argument("files", type=Path, nargs="*", help="senza --spec: la tabella con una riga per "
+                   "entità, poi le collegate; propone unione.yaml accanto")  # fmt: skip
+    j.add_argument("--spec", type=Path, help="file YAML: entità, chiave, tabelle figlie (README)")
+    j.add_argument("--out", type=Path, help="con --spec: il CSV da scrivere, poi da usare con run")
     rs = sub.add_parser("resume", help="riprende un run interrotto dall'ultima fase completata")
     rs.add_argument("--run", type=Path, required=True, help="cartella del run, es. runs/<id>")
     rs.add_argument("--confirm-pii", action="store_true", help=CONFIRM_HELP)
@@ -411,6 +467,12 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         return 1 if failed(checks) else 0
 
     if args.command == "join":
+        if args.spec is None:
+            if len(args.files) < 2 or args.out:
+                parser.error("join: due o più CSV per la proposta, oppure --spec e --out")
+            return propose_command(args.files)
+        if args.files or args.out is None:
+            parser.error("join --spec: serve anche --out, senza altri file")
         return join_command(args.spec, args.out)
 
     if args.command == "ui":

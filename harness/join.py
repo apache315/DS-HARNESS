@@ -227,3 +227,173 @@ def load_join_report(path: Path) -> JoinReport | None:
         return JoinReport.model_validate(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
+
+
+# --- Proposta dell'unione (Unione semplice, U.1) -------------------------------------------------
+# Il codice propone, una persona conferma: la proposta è una JoinSpec normale e run_join la verifica
+# come sempre. Regola e motivi: docs/PIANO_UNIONE.md, sezione 3.
+MIN_COVERAGE = 0.9  # quota dei valori della figlia presenti nella chiave delle entità
+MAX_CANDIDATES = 20  # colonne della figlia provate per ogni chiave, nell'ordine dei nomi
+INTEGERS = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT",
+            "UINTEGER", "UBIGINT")  # fmt: skip
+NAME_TIER = {1: "stesso nome", 2: "nome simile", 3: "solo i valori coincidono: da controllare"}
+
+
+class Choice(BaseModel):
+    """Una colonna proposta (o nessuna) e il perché, da mostrare accanto al menu."""
+
+    column: str | None
+    reason: str
+    check: bool = False  # proposta debole: l'utente deve guardarla
+
+
+class ChildSuggestion(BaseModel):
+    file: str
+    key: Choice
+    time: Choice
+
+
+class Suggestion(BaseModel):
+    entities: str
+    key: Choice
+    time: Choice
+    children: list[ChildSuggestion]
+    notes: list[str] = []
+
+    def spec(self) -> JoinSpec | None:
+        """La JoinSpec proposta, o None se manca una chiave: allora si sceglie a mano."""
+        if self.key.column is None or any(c.key.column is None for c in self.children):
+            return None
+        timed = self.time.column is not None  # senza il momento della previsione, niente filtro
+        return JoinSpec(
+            entities=self.entities, key=self.key.column, time=self.time.column,
+            children=[ChildSpec(file=c.file, key=c.key.column, time=c.time.column if timed
+                                else None) for c in self.children],
+        )  # fmt: skip
+
+
+def _n(x: int) -> str:
+    return f"{x:,}".replace(",", ".")
+
+
+def _key_kind(typ: str) -> str | None:
+    """Intera o testo: le sole possibili chiavi (decimali e date sono unici per caso)."""
+    base = typ.upper().split("(")[0]
+    return "number" if base in INTEGERS else "text" if base == "VARCHAR" else None
+
+
+def _bare(name: str) -> str:
+    return re.sub(r"[\W_]+|id", "", name.lower())
+
+
+def _tier(child_col: str, key: str) -> int:
+    if child_col.lower() == key.lower():
+        return 1
+    a, b = _bare(child_col), _bare(key)
+    if len(a) >= 3 and len(b) >= 3 and (a in b or b in a):
+        return 2
+    return 3
+
+
+def _date_choice(cols: dict[str, str], role: str) -> Choice:
+    dates = [c for c, t in cols.items() if _kind(t) == "date"]
+    if len(dates) == 1:
+        return Choice(column=dates[0], reason=f"l'unica colonna di date: {role}")
+    if not dates:
+        return Choice(column=None, reason="nessuna colonna di date")
+    return Choice(column=None, reason=f"più colonne di date ({', '.join(dates)}): scegli tu "
+                                      f"{role}")  # fmt: skip
+
+
+def _unique_columns(con, view: str, cols: dict[str, str]) -> tuple[int, list[str]]:
+    """Righe della tabella e colonne intere o di testo con valori tutti diversi e mai vuoti."""
+    names = [c for c, t in cols.items() if _key_kind(t)]
+    if not names:
+        return con.execute(f"SELECT count(*) FROM {view}").fetchall()[0][0], []
+    parts = ", ".join(f"count({_q(c)}), count(DISTINCT {_q(c)})" for c in names)
+    row = con.execute(f"SELECT count(*), {parts} FROM {view}").fetchall()[0]
+    rows = row[0]
+    return rows, [
+        c for i, c in enumerate(names) if rows and row[1 + 2 * i] == row[2 + 2 * i] == rows
+    ]
+
+
+class Link(BaseModel):
+    """La colonna di una figlia che punta alla chiave; `column` None: due a pari merito."""
+
+    tier: int
+    column: str | None
+    share: float = 0.0
+
+
+def _link(con, view: str, cols: dict[str, str], key: str, key_kind: str) -> Link | None:
+    """Il collegamento migliore della figlia verso la chiave, o None se nessuna colonna copre."""
+    candidates = sorted((c for c, t in cols.items() if _key_kind(t) == key_kind),
+                        key=lambda c: (_tier(c, key), c))[:MAX_CANDIDATES]  # fmt: skip
+    found: list[Link] = []
+    for col in candidates:
+        present, inside = con.execute(
+            f"SELECT count({_q(col)}), count({_q(col)}) FILTER (WHERE {_q(col)} IN "
+            f"(SELECT {_q(key)} FROM e)) FROM {view}").fetchall()[0]  # fmt: skip
+        if present and inside / present >= MIN_COVERAGE:
+            found.append(Link(tier=_tier(col, key), column=col, share=inside / present))
+    if not found:
+        return None
+    top = [x for x in found if x.tier == min(x.tier for x in found)]
+    # Meglio un menu vuoto di una chiave sbagliata.
+    return top[0] if len(top) == 1 else Link(tier=top[0].tier, column=None)
+
+
+def _child_choice(link: Link | None, key: Choice, table: str) -> Choice:
+    if key.column is None:
+        return Choice(column=None, reason="prima serve la chiave della tabella principale")
+    if link is None:
+        return Choice(column=None, reason=f"nessuna colonna con almeno il {MIN_COVERAGE:.0%} "
+                                          f"dei valori in {table}.{key.column}")  # fmt: skip
+    if link.column is None:
+        return Choice(column=None, reason=f"più colonne puntano a {key.column} allo stesso "
+                                          "modo: scegli tu")  # fmt: skip
+    return Choice(column=link.column, check=link.tier == 3,
+                  reason=f"{NAME_TIER[link.tier]}; {link.share:.0%} dei valori in "
+                         f"{table}.{key.column}")  # fmt: skip
+
+
+def suggest(entities: Path, children: list[Path]) -> Suggestion:
+    """Propone chiavi e date dai dati, senza modello; la tabella principale la sceglie l'utente."""
+    con = duckdb.connect()
+    ent_cols = _load(con, "e", entities)
+    rows, keys = _unique_columns(con, "e", ent_cols)
+    child_cols = [_load(con, f"c{i}", path) for i, path in enumerate(children)]
+    links = {k: [_link(con, f"c{i}", cols, k, _key_kind(ent_cols[k]) or "")
+                 for i, cols in enumerate(child_cols)] for k in keys}  # fmt: skip
+
+    def score(k: str) -> tuple[int, int]:  # figlie collegate, poi nomi migliori
+        found = [x for x in links[k] if x is not None and x.column]
+        return len(found), -sum(x.tier for x in found)
+
+    ranked = sorted(keys, key=score, reverse=True)
+    notes: list[str] = []
+    if not keys:
+        key = Choice(column=None, reason=f"nessuna colonna intera o di testo con valori tutti "
+                                         f"diversi e mai vuoti in {_n(rows)} righe")  # fmt: skip
+        notes += [f"forse la tabella principale è {path.name}: ha una colonna con valori tutti "
+                  "diversi" for i, (path, cols) in enumerate(zip(children, child_cols, strict=True))
+                  if _unique_columns(con, f"c{i}", cols)[1]]  # fmt: skip
+    elif len(ranked) > 1 and score(ranked[0]) == score(ranked[1]):
+        key = Choice(column=None, reason=f"più colonne possibili ({', '.join(ranked[:4])}): "
+                                         "scegli tu la chiave")  # fmt: skip
+    else:
+        key = Choice(column=ranked[0], reason=f"valori tutti diversi in {_n(rows)} righe")
+    out = [
+        ChildSuggestion(
+            file=path.name,
+            key=_child_choice(links[key.column][i] if key.column else None, key, entities.name),
+            time=_date_choice(cols, "quando è avvenuta la riga"),
+        )
+        for i, (path, cols) in enumerate(zip(children, child_cols, strict=True))
+    ]
+    ent_time = _date_choice(ent_cols, "il momento della previsione")
+    if ent_time.column is None and any(c.time.column for c in out):
+        notes.append("senza il momento della previsione le date delle tabelle collegate non "
+                     "filtrano niente")  # fmt: skip
+    return Suggestion(entities=entities.name, key=key, time=ent_time, children=out, notes=notes)

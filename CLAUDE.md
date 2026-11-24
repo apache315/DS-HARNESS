@@ -74,6 +74,7 @@ make bench-evaluator                      # esperimento con difetti nel Modeler,
 make bench-general                        # criterio di M7: diabetes (regressione) e wine (3 classi) contro riferimenti a mano (~6 min)
 make bench-real                           # R5: CSV sporchi e ambigui (gestiti, rifiutati, poi dichiarati con --spec)
 make bench-public                         # R5: Adult e Bank Marketing di UCI dal file originale (scaricati una volta, sha256 verificato)
+uv run python cli.py join clienti.csv ordini.csv   # propone unione.yaml (chiavi e date, con i motivi)
 uv run python cli.py join --spec unione.yaml --out tabella.csv   # più CSV: chiavi dichiarate, una riga per entità (README "Più tabelle")
 make bench-relational                     # R5.5: clienti e ordini uniti con join, e la stessa tabella unita a mano
 make bench-pii                            # R4: dati personali finti, mascherati e mai nei file del run

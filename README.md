@@ -130,15 +130,22 @@ uv run python cli.py run --data benchmarks/data/general/diabetes.csv \
 
 L'analisi vuole **una riga per ciò che vuoi prevedere**: se prevedi l'abbandono dei clienti, una riga per
 cliente. Se i dati stanno in più file, per esempio `clienti.csv` (una riga per cliente, con il target) e
-`ordini.csv` (tante righe per cliente), prima li unisci, dichiarando tu come si collegano. Il programma non
-indovina le chiavi.
+`ordini.csv` (tante righe per cliente), prima li unisci. Il programma propone come si collegano, con il
+motivo di ogni scelta; tu controlli e confermi.
 
 **Dalla pagina** (`make ui` o il doppio clic): «Hai più tabelle?» → **Unisci più tabelle**. Carichi le tabelle
 (o ne scrivi il percorso), scegli dai menu la chiave di ciascuna e, se le hai, le date; poi **Unisci** e
 **Avvia l'analisi** sulla tabella unita. Con la data della previsione la pagina propone anche lo split nel
 tempo.
 
-**Dal Terminale:** scrivi un file `unione.yaml` nella stessa cartella dei CSV:
+**Dal Terminale:** con i CSV nella stessa cartella, prima la tabella con una riga per entità,
+
+```bash
+uv run python cli.py join cartella/clienti.csv cartella/ordini.csv
+```
+
+scrive `cartella/unione.yaml` con le chiavi e le date proposte, ciascuna con il suo motivo; dove il
+programma non è sicuro scrive `DA SCEGLIERE`. Oppure lo scrivi tu:
 
 ```yaml
 entities: clienti.csv   # la tabella con una riga per entità e il target
