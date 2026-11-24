@@ -212,7 +212,7 @@ Cosa cambia rispetto alle bozze su Linear (KDD-29, KDD-30, progetto P-KDD-2):
 
 ## 9. Esiti
 
-### U.1 · codice fatto il 2026-11-24 (ramo `u1`, in attesa dell'approvazione del piano)
+### U.1 · fatta il 2026-11-24 (piano approvato lo stesso giorno, tag `u.1`)
 
 - **`join.suggest(entities, children) -> Suggestion`** con la regola della sezione 3. `Suggestion.spec()`
   dà la `JoinSpec`, oppure None se manca una chiave.
@@ -229,3 +229,29 @@ Cosa cambia rispetto alle bozze su Linear (KDD-29, KDD-30, progetto P-KDD-2):
   entrambe, in 1,3 s. Le date mancano: `TransactionDT` è un numero di secondi, non una data.
 - **Criterio 5:** `make check` 638 test, quelli di `run_join` invariati.
 - **Da fare in U.2:** anteprima nella CLI e nella pagina, e menu della pagina già compilati con i motivi.
+
+### U.2 · fatta il 2026-11-24 (tag `u.2`)
+
+- **`plan_join(spec, base) -> JoinPlan`** fa verifiche, viste e conti senza scrivere niente. `run_join`
+  è `plan_join` più la scrittura del CSV e del rapporto. `JoinPlan.rows(5)` materializza solo le righe
+  dell'anteprima. `ChildReport.after_time` conta le righe successive al momento della previsione.
+- **CLI:**
+  - `cli.py join A.csv B.csv` mostra l'anteprima subito dopo la proposta;
+  - `cli.py join --spec unione.yaml --preview` la mostra per un file già scritto;
+  - i valori che vengono dai dati sono ripuliti dai caratteri di controllo prima di essere impaginati.
+- **Pagina:**
+  - il passo 2 si apre con i menu già compilati dalla proposta e il motivo sotto ogni menu (in colore se
+    "da controllare");
+  - sotto c'è l'anteprima (righe per tabella, senza entità, escluse per il tempo, colonne nuove, 5 righe
+    con i valori come nel CSV), con i pulsanti "Aggiorna l'anteprima" e "Usa questa tabella";
+  - se una verifica non passa l'anteprima lo dice e non si può confermare;
+  - cambiare le scelte toglie la tabella unita precedente.
+- **Criterio 3:** il rapporto dell'anteprima è uguale a quello dell'unione, e le prime righe coincidono
+  (test). Nel browser, su `relational_synth`: 6.763 ordini, 0 senza entità, 471 esclusi per il tempo,
+  6.292 usati, prima e dopo la conferma.
+- **Criterio 4:** prima della conferma nella cartella del lavoro ci sono solo `tables.json`,
+  `choices.json` e `reasons.json` (nomi di colonne e motivi), mai dati (test della CLI, della pagina e
+  prova nel browser).
+- **Criterio 5:** `make check` 641 test; quelli di `run_join` invariati.
+- **Resta U.3:** la prova d'uso con una persona che non conosce lo strumento (KDD-31), poi
+  bench-relational.

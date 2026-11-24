@@ -10,9 +10,11 @@ livello: le catene (pagamenti -> ordini -> clienti) si fanno in due passaggi. So
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
+import pandas as pd
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -61,6 +63,11 @@ class ChildReport(BaseModel):
     columns: list[str]
     time_filtered: bool
     one_to_one: bool = False  # al più una riga per entità: colonne portate così come sono
+
+    @property
+    def after_time(self) -> int:
+        """Righe con la loro entità ma successive al momento della previsione: lasciate fuori."""
+        return self.rows - self.orphans - self.used
 
 
 class JoinReport(BaseModel):
@@ -128,8 +135,21 @@ def columns(path: Path) -> list[str]:
     return list(_load(duckdb.connect(), "t", path))
 
 
-def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
-    """Verifica l'unione, scrive `out` (CSV, una riga per entità) e il suo rapporto accanto."""
+@dataclass
+class JoinPlan:
+    """L'unione verificata e contata, non ancora scritta: le viste DuckDB e la query finale."""
+
+    con: duckdb.DuckDBPyConnection
+    report: JoinReport
+    query: str  # SELECT della tabella unita, ordinata per chiave
+
+    def rows(self, limit: int) -> pd.DataFrame:
+        """Le prime righe della tabella unita, per l'anteprima: si materializzano solo quelle."""
+        return self.con.execute(f"{self.query} LIMIT {int(limit)}").df()
+
+
+def plan_join(spec: JoinSpec, base: Path) -> JoinPlan:
+    """Le verifiche e i conti dell'unione, senza scrivere niente (anteprima, U.2)."""
     con = duckdb.connect()
     ent_cols = _load(con, "e", base / spec.entities)
     _need(ent_cols, spec.key, spec.entities)
@@ -210,16 +230,23 @@ def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
                                    time_filtered=bool(child.time),
                                    one_to_one=single))  # fmt: skip
 
-    table = con.execute(f"SELECT e.*, {', '.join(selects)} FROM e {' '.join(joins)} "
-                        f"ORDER BY e.{key}").df()  # fmt: skip
-    if len(table) != rows:  # le chiavi uniche lo garantiscono: è la verifica del piano
-        raise JoinError(f"l'unione ha {len(table)} righe invece di {rows}: righe moltiplicate")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    table.to_csv(out, index=False, float_format="%.10g")  # niente 52.230000000000004
+    query = f"SELECT e.*, {', '.join(selects)} FROM e {' '.join(joins)} ORDER BY e.{key}"
     report = JoinReport(entities=Path(spec.entities).name, rows=rows, key=spec.key,
                         children=reports, notes=notes)  # fmt: skip
-    report_path(out).write_text(report.model_dump_json(indent=1), encoding="utf-8")
-    return report
+    return JoinPlan(con=con, report=report, query=query)
+
+
+def run_join(spec: JoinSpec, base: Path, out: Path) -> JoinReport:
+    """Verifica l'unione, scrive `out` (CSV, una riga per entità) e il suo rapporto accanto."""
+    plan = plan_join(spec, base)
+    table = plan.con.execute(plan.query).df()
+    if len(table) != plan.report.rows:  # le chiavi uniche lo garantiscono: verifica del piano
+        raise JoinError(f"l'unione ha {len(table)} righe invece di {plan.report.rows}: righe "
+                        "moltiplicate")  # fmt: skip
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(out, index=False, float_format="%.10g")  # niente 52.230000000000004
+    report_path(out).write_text(plan.report.model_dump_json(indent=1), encoding="utf-8")
+    return plan.report
 
 
 def load_join_report(path: Path) -> JoinReport | None:
@@ -272,7 +299,8 @@ class Suggestion(BaseModel):
         )  # fmt: skip
 
 
-def _n(x: int) -> str:
+def count_it(x: int) -> str:
+    """1500 → 1.500, come nel resto delle pagine."""
     return f"{x:,}".replace(",", ".")
 
 
@@ -374,8 +402,11 @@ def suggest(entities: Path, children: list[Path]) -> Suggestion:
     ranked = sorted(keys, key=score, reverse=True)
     notes: list[str] = []
     if not keys:
-        key = Choice(column=None, reason=f"nessuna colonna intera o di testo con valori tutti "
-                                         f"diversi e mai vuoti in {_n(rows)} righe")  # fmt: skip
+        reason = (
+            f"nessuna colonna intera o di testo con valori tutti diversi e mai vuoti in "
+            f"{count_it(rows)} righe"
+        )
+        key = Choice(column=None, reason=reason)
         notes += [f"forse la tabella principale è {path.name}: ha una colonna con valori tutti "
                   "diversi" for i, (path, cols) in enumerate(zip(children, child_cols, strict=True))
                   if _unique_columns(con, f"c{i}", cols)[1]]  # fmt: skip
@@ -383,7 +414,7 @@ def suggest(entities: Path, children: list[Path]) -> Suggestion:
         key = Choice(column=None, reason=f"più colonne possibili ({', '.join(ranked[:4])}): "
                                          "scegli tu la chiave")  # fmt: skip
     else:
-        key = Choice(column=ranked[0], reason=f"valori tutti diversi in {_n(rows)} righe")
+        key = Choice(column=ranked[0], reason=f"valori tutti diversi in {count_it(rows)} righe")
     out = [
         ChildSuggestion(
             file=path.name,

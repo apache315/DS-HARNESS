@@ -6,6 +6,7 @@ fasi: è l'unica cosa che si muove, e solo per la fase in corso.
 
 import html
 import re
+from dataclasses import dataclass
 from typing import Any
 
 REFRESH_S = 2
@@ -91,6 +92,8 @@ summary .hint{display:inline;margin-left:8px}
 button,.btn{display:inline-block;font:600 16px var(--sans);text-decoration:none;
 background:var(--accent);color:var(--on-accent);border:0;border-radius:10px;padding:13px 22px;
 cursor:pointer}
+button.secondary{background:var(--surface);color:var(--ink);border:1px solid var(--line);
+margin:0 12px 12px 0}
 .err{border-left:4px solid var(--stop);background:color-mix(in srgb,var(--stop) 9%,var(--surface));
 padding:12px 16px;border-radius:6px}
 .err ul{margin:8px 0 0;padding-left:20px}.err p:last-child{margin:0}
@@ -131,6 +134,7 @@ svg text{font:12px var(--sans);fill:var(--ink)}
 color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:10px 14px;
 background:var(--surface);margin:0 0 28px}
 .model b{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}.scroll td,.scroll th{white-space:nowrap}.warn-text{color:var(--run)}
 .warn{border-left:4px solid var(--run);background:color-mix(in srgb,var(--run) 10%,var(--surface));
 padding:12px 16px;border-radius:6px}
 .checks{list-style:none;padding:0;margin:16px 0}
@@ -205,9 +209,56 @@ def _select(name: str, cols: list[str], chosen: str, optional: bool) -> str:
     return f"<select name='{name}'{'' if optional else ' required'}>{empty}{options}</select>"
 
 
+@dataclass
+class JoinPreview:
+    """L'anteprima del passo 2: conti dell'unione e prime righe, nessun file scritto (U.2)."""
+
+    report: Any  # JoinReport
+    columns: list[str]
+    rows: list[list[Any]]
+    more_columns: int
+
+
+PREVIEW_COLUMNS = 10
+
+
+def _reason(reasons: dict, field: str) -> str:
+    text, check = reasons.get(field, ("", False))
+    if not text:
+        return ""
+    return f"<span class='hint{' warn-text' if check else ''}'>{_e(text)}</span>"
+
+
+def _it(x: int) -> str:
+    return f"{x:,}".replace(",", ".")
+
+
+def _preview(p: JoinPreview, entity: str) -> str:
+    n = _it
+    items = [f"<li><b>{_e(entity)}</b><span>{n(p.report.rows)} righe, una per entità</span></li>"]
+    for c in p.report.children:
+        late = (f", {n(c.after_time)} successive al momento della previsione, escluse"
+                if c.time_filtered else "")  # fmt: skip
+        how = "unione 1 a 1" if c.one_to_one else "aggregati"
+        items.append(f"<li><b>{_e(c.file.split('/')[-1])}</b><span>{n(c.rows)} righe, "
+                     f"{n(c.orphans)} senza entità{late}; {how}, {len(c.columns)} colonne "
+                     f"nuove: {_e(', '.join(c.columns))}</span></li>")  # fmt: skip
+    notes = "".join(f"<p class='warn'>{_e(x.split('/')[-1])}</p>" for x in p.report.notes)
+    head = "".join(f"<th>{_e(c)}</th>" for c in p.columns)
+    body = "".join("<tr>" + "".join(f"<td>{_e('' if v is None else v)}</td>" for v in row)
+                   + "</tr>" for row in p.rows)  # fmt: skip
+    word = "un'altra colonna" if p.more_columns == 1 else f"altre {p.more_columns} colonne"
+    more = f"<p class='small'>… e {word}</p>" if p.more_columns else ""
+    return (f"<h2>Anteprima</h2><p class='small'>Nessun file scritto finché non confermi.</p>"
+            f"<ul class='checks'>{''.join(items)}</ul>{notes}"
+            f"<div class='scroll'><table><tr>{head}</tr>{body}</table></div>{more}")  # fmt: skip
+
+
 def join_columns(token: str, job: str, tables: list, chosen: dict, report: Any,
-                 error: str | None = None) -> str:  # fmt: skip
-    """Unione, passo 2: chiavi e tempi dai menu; poi il risultato e l'avvio dell'analisi."""
+                 error: str | None = None, reasons: dict | None = None,
+                 preview: JoinPreview | None = None) -> str:  # fmt: skip
+    """Unione, passo 2: chiavi e date proposte dal codice, anteprima, poi la tabella unita."""
+    reasons = reasons or {}
     entity = tables[0][1]
     blocks = []
     for slot, name, cols in tables:
@@ -217,16 +268,12 @@ def join_columns(token: str, job: str, tables: list, chosen: dict, report: Any,
         )
         time_label = ("Il momento della previsione" if first
                       else "Quando è avvenuta la riga")  # fmt: skip
-        time_hint = (
-            "facoltativa; con le date delle tabelle collegate contano solo le righe precedenti"
-            if first else "facoltativa; serve anche quella delle entità"
-        )  # fmt: skip
         blocks.append(
             f"<fieldset class='slot'><legend>{_e(SLOT_LABEL[slot])}: {_e(name)}</legend>"
-            f"<label class='field'><span>{key_label}</span>"
+            f"<label class='field'><span>{key_label}{_reason(reasons, f'{slot}_key')}</span>"
             + _select(f"{slot}_key", cols, chosen.get(f"{slot}_key", ""), False)
-            + f"</label><label class='field'><span>{time_label}<span class='hint'>{time_hint}"
-            "</span></span>"
+            + f"</label><label class='field'><span>{time_label}"
+            f"{_reason(reasons, f'{slot}_time')}</span>"
             + _select(f"{slot}_time", cols, chosen.get(f"{slot}_time", ""), True)
             + "</label></fieldset>"
         )
@@ -235,25 +282,31 @@ def join_columns(token: str, job: str, tables: list, chosen: dict, report: Any,
     proposed = {"time_column": chosen["entities_time"]} if chosen.get("entities_time") else None
     if report is not None:
         rows = "".join(
-            f"<li><b>{_e(c.file.split('/')[-1])}</b><span>{c.rows} righe, {c.used} negli "
-            "aggregati" + (" (solo le precedenti al momento della previsione)" if c.time_filtered
-                           else "") + f", {c.orphans} senza entità, {len(c.columns)} colonne "
+            f"<li><b>{_e(c.file.split('/')[-1])}</b><span>{_it(c.rows)} righe, {_it(c.used)} "
+            "usate" + (" (solo le precedenti al momento della previsione)" if c.time_filtered
+                       else "") + f", {_it(c.orphans)} senza entità, {len(c.columns)} colonne "
             "aggiunte</span></li>"
             for c in report.children
         )  # fmt: skip
         notes = "".join(f"<p class='warn'>{_e(n.split('/')[-1])}</p>" for n in report.notes)
         result = (
             "<h2>Tabella unita</h2><p class='state'><span class='pill ok'>Pronta</span>"
-            f"{report.rows} righe, una per entità di {_e(entity)}</p>"
+            f"{_it(report.rows)} righe, una per entità di {_e(entity)}</p>"
             f"<ul class='checks'>{rows}</ul>{notes}"
             "<h2>Analizza la tabella unita</h2>"
             + form(token, joined=job, joined_rows=report.rows, spec=proposed)
         )
+    use = ("<button type='submit' name='action' value='use'>Usa questa tabella</button>"
+           if preview is not None else "")  # fmt: skip
     columns_form = (
         f"<form method='post' action='/join/{_e(job)}?t={_e(token)}' "
         "enctype='multipart/form-data'>"
         + "".join(blocks)
-        + f"<button type='submit'>{'Unisci di nuovo' if report else 'Unisci'}</button></form>"
+        + "<button type='submit' name='action' value='preview' class='secondary'>Aggiorna "
+        "l'anteprima</button>"
+        + (_preview(preview, entity) if preview is not None else "")
+        + use
+        + "</form>"
     )
     alert = f"<p class='err' role='alert'>{_e(error)}</p>" if error else ""
     if report is not None:  # il risultato in alto; le colonne restano a portata, chiuse
@@ -262,9 +315,10 @@ def join_columns(token: str, job: str, tables: list, chosen: dict, report: Any,
                 + columns_form + "</details>")  # fmt: skip
         return page("Tabella unita", body, token)
     body = (
-        "<h1>Collega le tabelle</h1><p class='lead'>Scegli la chiave di ogni tabella. Il "
-        "programma controlla che sia unica nelle entità, che le chiavi siano dello stesso tipo e "
-        "che quasi tutte le righe collegate trovino la loro entità.</p>" + alert + columns_form
+        "<h1>Collega le tabelle</h1><p class='lead'>Il programma propone come si collegano, con "
+        "il motivo di ogni scelta. Controlla, guarda l'anteprima e conferma: le verifiche "
+        "(chiave unica, stesso tipo, quasi tutte le righe con la loro entità) girano comunque."
+        "</p>" + alert + columns_form
     )
     return page("Collega le tabelle", body, token)
 
