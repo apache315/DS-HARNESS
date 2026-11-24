@@ -247,7 +247,8 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
   ([PIANO_AFFIDABILITA.md](PIANO_AFFIDABILITA.md), AF.0-AF.3, AF.4 la regressione completa); colonne note
   prima o dopo l'esito dichiarate in Nuova analisi (KDD-20); documentazione riscritta (KDD-38, 2026-11-25).
 - [ ] **Prova con persone nuove:** criterio 14 di R5, U.3 e O.4. Una o più persone che non conoscono lo
-  strumento fanno un'analisi con la sola documentazione; si annota dove si fermano.
+  strumento fanno un'analisi con la sola documentazione; si annota dove si fermano. Protocollo in
+  [PROVA_DUSO.md](PROVA_DUSO.md).
 - [ ] **Solo se servono:** sandbox per Linux (bubblewrap o container), se gira su un server o su un altro
   computer.
 
