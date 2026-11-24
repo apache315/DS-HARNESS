@@ -65,6 +65,18 @@ uv run python cli.py
 
 Si apre con il nome in grande, una riga sul modello (pronto, oppure cosa non va e come
 risolverlo) e un menu da usare con le frecce e Invio:
+- **Nuova analisi:** sei passi, ognuno con le frecce.
+  1. il file;
+  2. la colonna da prevedere, con un riassunto: i valori di una classe con i conteggi, oppure
+     minimo e massimo; delle colonne con dati personali o con molti valori solo quanti sono;
+  3. il caso da trovare;
+  4. il risultato minimo;
+  5. come scegliere a chi dare l'allarme (massimo F1 o costi);
+  6. le dichiarazioni facoltative (tempo, gruppo, colonne da escludere).
+
+  Alla fine l'obiettivo scritto per intero, modificabile, e "Avvia l'analisi". Esc torna indietro
+  tenendo le scelte. Se il file non si legge, l'obiettivo si scrive a mano e l'ingresso del run dirà
+  cosa dichiarare.
 - **Analisi passate:** le tue analisi dalla più recente (i benchmark su richiesta), i loro file con
   l'anteprima e il report.
 - **Modello:** il modello e il fornitore, sul computer (Unsloth Studio, Ollama, LM Studio), in cloud
@@ -72,9 +84,9 @@ risolverlo) e un menu da usare con le frecce e Invio:
   OpenAI. Salva in `.env` con le stesse regole della pagina locale.
 - **Aiuto.**
 
-Chi preferisce scrive i comandi: `/` porta nella casella in basso, e Tab completa. La procedura
-guidata per una nuova analisi e il run dentro l'app arrivano nelle prossime versioni
-(docs/PIANO_APP.md); per ora il run si lancia così:
+Chi preferisce scrive i comandi: `/` porta nella casella in basso, e Tab completa. Per ora il run
+parte con la vista dal vivo di sempre; il run dentro l'app arriva con la prossima versione
+(docs/PIANO_APP.md). Senza app, il run si lancia così:
 
 ```bash
 uv run python cli.py run --data percorso/del/tuo.csv \
