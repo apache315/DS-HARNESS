@@ -344,3 +344,29 @@ def test_a_narrow_terminal_keeps_every_line_on_one_row(tmp_path, monkeypatch):
     assert all(len(x) <= 72 - 6 for x in menu)
     team, *_ = asyncio.run(go(120))
     assert team
+
+
+def test_the_run_chosen_in_the_app_starts_like_cli_run(tmp_path, monkeypatch):
+    """A.2: l'app restituisce gli argomenti di `run`, e `cli.py` li esegue come scritti a mano."""
+    spec = tmp_path / "kdd-spec-x.yaml"
+    spec.write_text("exclude: [id]\n")
+    argv = ["run", "--data", "data/x.csv", "--goal", "Prevedi esito = bad.", "--spec", str(spec)]
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+
+    def fake_run(self):
+        self.spec_file = spec
+        return argv
+
+    monkeypatch.setattr(KddApp, "run", fake_run)
+    calls, real = [], cli.main
+
+    def spy(args=None, client=None):
+        if args == []:
+            return real(args, client)
+        calls.append(args)
+        return 0
+
+    monkeypatch.setattr(cli, "main", spy)
+    assert cli.main([]) == 0 and calls == [argv]
+    assert not spec.exists()  # lo YAML temporaneo va via dopo l'avvio

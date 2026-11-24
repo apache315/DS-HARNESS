@@ -361,3 +361,49 @@ Piano di implementazione: `docs/superpowers/plans/2026-11-24-app-a1.md`, eseguit
   unsloth/gemma-4-26B-A4B-it-qat-GGUF · Unsloth Studio, su questo computer   pronto" e il menu.
 
 - **`make check`:** 706 test.
+
+### A.2 · fatta il 2026-11-24 (tag `a.2`)
+
+Piano di implementazione: `docs/superpowers/plans/2026-11-24-app-a2.md`.
+
+- **`harness/app/wizard.py`**, senza schermo:
+  - `csv_files`: i CSV di `data/` e della cartella corrente, dal più recente;
+  - `summarize_all`: tutte le colonne in una passata. SUMMARIZE dà tipi, minimo e massimo; i valori
+    si leggono come testo, così yes/no non diventano vero/falso. Conteggio esatto solo dove la stima
+    dice "forse una classe", a blocchi di 200 colonne;
+  - `summarize`: una colonna, per i file sopra i 50 MB;
+  - `problem_of`: due classi, più classi o regressione;
+  - `compose_goal`: le parole che AF.1 già legge;
+  - `number_text`: i numeri per intero, mai 1.5e+06;
+  - `run_args`: gli argomenti di `cli.py run`, con `--goal=…` e lo YAML temporaneo delle
+    dichiarazioni.
+- **App:** sei passi da scegliere con le frecce, poi il riepilogo con l'obiettivo modificabile.
+  - "Avvia l'analisi" chiude l'app con gli argomenti, e `cli.py` li esegue come un `run` scritto a
+    mano; lo YAML va via dopo l'avvio.
+  - Esc torna al passo prima tenendo le scelte.
+  - "Scrivi l'obiettivo a mano…" è sempre disponibile, e diventa automatico se il file non si legge.
+- **Revisione indipendente:** "non pronto", con un problema critico e sette importanti, tutti
+  riprodotti e corretti, ognuno con un test che prima falliva.
+  - *Critico:* le colonne yes/no diventavano "True"/"False" nell'obiettivo (Bank Marketing, `y`), e
+    il run si fermava. Ora: "no 36.548 · yes 4.640" e "Prevedi y = yes".
+  - Esc dopo un obiettivo scritto a mano chiudeva l'app.
+  - Cambiando colonna restavano la regola di decisione e la soglia di quella di prima.
+  - Tornando indietro si perdevano la soglia e l'obiettivo modificato.
+  - 2.001 colonne richiedevano circa 16 minuti; ora too_wide 2,1 s, wide_500 2,5 s, large_150k 0,7
+    s, bank_marketing 0,3 s. Un risultato vecchio poteva prendersi lo schermo; ora ogni file aperto
+    ha un numero.
+  - Sopra i 50 MB il riassunto di una colonna girava sul thread dell'app, e un valore strano la
+    chiudeva; ora gira in background, e un errore porta all'obiettivo scritto a mano.
+  - 1500000 diventava "1.5e+06" e AF.1 perdeva i costi.
+  - Nomi e cognomi (colonne personali di R4) mostravano i loro valori; ora solo quanti sono.
+- **Prova dell'utente:** "Nuova analisi" fino in fondo su credit-g, regressione su `duration`: R²
+  0,547 [0,456-0,620], baseline -0,009, approvato (`runs/20261124-153910-c5a9`). Il risultato si
+  presentava con la stampa finale di `cli.py run`, "bruttino": lo risolve A.3.
+- **Lasciati per dopo:**
+  - scrivere per filtrare le liste;
+  - la scelta "regressione" per le colonne numeriche con al massimo 20 valori (intanto c'è
+    l'obiettivo scritto a mano);
+  - evidenziare la scelta precedente in tutti i passi;
+  - "1.000" all'italiana nei costi.
+- **`make check`:** 732 test.
+
