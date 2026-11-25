@@ -30,9 +30,11 @@ from harness.schemas import (
     Narrative,
     QualityReport,
     TestScore,
+    Toolbox,
     Verdict,
     strength,
 )
+from harness.toolbox import load_toolbox
 
 CSS = ui_pages.CSS + (  # lo stesso aspetto della pagina locale; il report resta un file a sé
     ".banner{border-left:4px solid var(--stop);font-weight:600;padding:12px 16px;"
@@ -365,6 +367,13 @@ def privacy_lines(ingest: IngestReport) -> list[str]:
     return lines
 
 
+def method(toolbox: Toolbox | None) -> str:
+    """Le scelte di metodo del codice e il loro perché (P.1): non le scrive un agente."""
+    if toolbox is None:
+        return ""
+    return f"<h2>Come ho lavorato</h2><ul>{_items(toolbox.sentences)}</ul>"
+
+
 def render_report(run: Run) -> Path:
     narrative = load_artifact(run, "narrative.json", Narrative)
     if narrative is None:
@@ -409,6 +418,7 @@ def render_report(run: Run) -> Path:
         banner,
         f"<p>{_e(narrative.risposta)}</p>",
         _results(metrics, brief.threshold if brief else None) if metrics else "",
+        method(load_toolbox(run)),
         decision_section(load_decision(run)),
         _warnings(profile, quality, load_join_report(run.root / JOIN_FILE), leaked),
         understanding(profile) if profile else "",

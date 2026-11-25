@@ -1,0 +1,25 @@
+{
+  "dataset": "plain",
+  "target": "class",
+  "metric": "roc_auc",
+  "goal": "Prevedi se un richiedente di prestito sarà un cattivo pagatore (class = bad). Metrica ROC-AUC, soglia 0.75.",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {},
+  "description": "credit-g così com'è, il controllo: nessun falso allarme sui valori lontani. Esito atteso scritto prima di misurare: run approvato, sopra il riferimento fatto a mano.",
+  "toolbox": {
+    "robust_scaling": false,
+    "cv_repeats": 5,
+    "imbalanced": false
+  },
+  "method": "nessuna correzione",
+  "reference": {
+    "model": "random_forest",
+    "cv_mean": 0.786,
+    "test": 0.7937,
+    "ci_low": 0.7418,
+    "ci_high": 0.8478,
+    "n_test": 300
+  }
+}

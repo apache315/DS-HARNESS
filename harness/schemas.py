@@ -230,6 +230,16 @@ class TestScore(BaseModel):
     ci_high: float | None = None
 
 
+class Procedure(BaseModel):
+    """Come lo script del Modeler ha validato: lo confronta l'harness con `toolbox.json` (P.1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cv_folds: int = Field(ge=2)
+    cv_repeats: int = Field(ge=1)
+    robust_scaling: bool
+
+
 class Metrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -244,6 +254,7 @@ class Metrics(BaseModel):
     test_evaluations: int = Field(ge=0)
     # Numeri per chi decide, senza effetto sul flusso (es. average_precision e prevalence).
     secondary: dict[str, float] | None = None
+    procedure: Procedure | None = None
 
     @model_validator(mode="after")
     def _best_model_is_known(self) -> Self:
@@ -295,6 +306,30 @@ class DecisionReport(BaseModel):
     prevalence_test: float
     points: list[OperatingPoint]
     chosen: DecisionPoint | None = None
+
+
+class ExtremeColumn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    column: str
+    share: float  # quota dei valori del train oltre la soglia di `toolbox.EXTREME_IQR`
+
+
+class Toolbox(BaseModel):
+    """`artifacts/toolbox.json`: le tecniche scelte dal codice dopo la preparazione (P.1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    problem: Literal["binary", "multiclass", "regression"]
+    rows_train: int
+    prevalence: float | None = None  # solo per il binario
+    imbalanced: bool
+    cv_repeats: int = Field(ge=1)
+    robust_scaling: bool
+    extreme: list[ExtremeColumn]
+    candidates: list[str]
+    sentences: list[str]  # per il report, scritte dal codice
 
 
 class Importance(BaseModel):

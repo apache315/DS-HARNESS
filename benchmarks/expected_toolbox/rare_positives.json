@@ -1,0 +1,25 @@
+{
+  "dataset": "rare_positives",
+  "target": "frode",
+  "metric": "roc_auc",
+  "goal": "Prevedi se una transazione è una frode (colonna frode = si). Metrica ROC-AUC, soglia 0.75.",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {},
+  "description": "8.000 transazioni sintetiche, circa 5% di frodi. Attese probabilità naturali e la frase che lo spiega; niente CV ripetuta (5.600 righe di train), niente quantili.",
+  "toolbox": {
+    "robust_scaling": false,
+    "cv_repeats": 1,
+    "imbalanced": true
+  },
+  "method": "probabilità restano quelle naturali",
+  "reference": {
+    "model": "random_forest",
+    "cv_mean": 0.7645,
+    "test": 0.7716,
+    "ci_low": 0.7276,
+    "ci_high": 0.8169,
+    "n_test": 2400
+  }
+}

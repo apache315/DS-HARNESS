@@ -7,11 +7,13 @@ from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassif
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
-from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, TimeSeriesSplit, cross_val_score
+from sklearn.model_selection import (RepeatedStratifiedKFold, StratifiedGroupKFold, StratifiedKFold,
+                                     TimeSeriesSplit, cross_val_score)
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, QuantileTransformer, StandardScaler
 
 SEED = 42
+REPEATS, ROBUST = 1, False
 brief = json.load(open("artifacts/brief.json"))
 df = pd.read_parquet("artifacts/clean.parquet")
 target = brief["target"]
@@ -23,26 +25,29 @@ X_tr, X_te = train.drop(columns=not_features), test.drop(columns=not_features)
 y_tr, y_te = train[target].astype(str), test[target].astype(str)
 num = X_tr.select_dtypes("number").columns.tolist()
 cat = [c for c in X_tr.columns if c not in num]
-big = len(X_tr) > 50_000   # oltre, la foresta in CV non sta nei tempi: modello a istogrammi
+big = len(X_tr) > 50_000   # oltre: niente foresta (non sta nei tempi), codifica densa
 
 
 def make(est):
+    dense = big or isinstance(est, HistGradientBoostingClassifier)   # il boosting vuole dati densi
+    scale = (QuantileTransformer(n_quantiles=200, output_distribution="normal", subsample=100_000,
+                                 random_state=SEED) if ROBUST else StandardScaler())  # valori lontanissimi
     pre = ColumnTransformer([
-        ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", StandardScaler())]), num),
+        ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", scale)]), num),
         ("cat", Pipeline([("i", SimpleImputer(strategy="most_frequent")),
                           ("o", OneHotEncoder(handle_unknown="infrequent_if_exist",  # categorie rare
                                               min_frequency=5, max_categories=50,     # in un gruppo
-                                              sparse_output=not big))]), cat)])
+                                              sparse_output=not dense))]), cat)])
     return Pipeline([("pre", pre), ("clf", est)])
 
 
-cands = {"logistic": LogisticRegression(C=0.1, max_iter=1000)}
-if big:
-    cands["hist_gradient_boosting"] = HistGradientBoostingClassifier(random_state=SEED)
-else:
+cands = {"logistic": LogisticRegression(C=0.1, max_iter=1000),
+         "hist_gradient_boosting": HistGradientBoostingClassifier(random_state=SEED)}
+if not big:   # oltre, la foresta in CV non sta nei tempi
     cands["random_forest"] = RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED)
 base = DummyClassifier(strategy="most_frequent")
-cv = {"time": TimeSeriesSplit(5), "group": StratifiedGroupKFold(5, shuffle=True, random_state=SEED)}.get(kind, StratifiedKFold(5, shuffle=True, random_state=SEED))  # la CV segue lo split
+rand = RepeatedStratifiedKFold(n_splits=5, n_repeats=REPEATS, random_state=SEED) if REPEATS > 1 else StratifiedKFold(5, shuffle=True, random_state=SEED)
+cv = {"time": TimeSeriesSplit(5), "group": StratifiedGroupKFold(5, shuffle=True, random_state=SEED)}.get(kind, rand)  # la CV segue lo split
 groups = train[col] if kind == "group" else None
 cvr = {n: cross_val_score(make(e), X_tr, y_tr, cv=cv, groups=groups, scoring="f1_macro") for n, e in {**cands, "base": base}.items()}
 best = max(cands, key=lambda n: cvr[n].mean())
@@ -68,6 +73,7 @@ metrics = {
     "best_model": best,
     "test": {"model": best, "value": test_value, "ci_low": float(lo), "ci_high": float(hi)},
     "test_evaluations": 1,  # solo il modello scelto è valutato sul test (la baseline è un riferimento)
+    "procedure": {"cv_folds": 5, "cv_repeats": REPEATS, "robust_scaling": ROBUST},
 }
 json.dump(metrics, open("artifacts/metrics.json", "w"), indent=2)
 print(json.dumps(metrics))

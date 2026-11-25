@@ -66,6 +66,7 @@ from harness.schemas import (
     keep_user_numbers,
     problem_kind,
 )
+from harness.toolbox import compile_model_script, load_toolbox, write_toolbox
 from harness.tools import ToolRegistry, agent_seconds
 
 SEED = 42
@@ -271,7 +272,15 @@ def _problem(run: Run) -> str | None:
 def _reference(run: Run) -> tuple[str, str] | None:
     kind = _problem(run)
     path = REFERENCE_DIR / f"modello_{kind}.py"
-    return (kind, path.read_text(encoding="utf-8")) if kind and path.is_file() else None
+    if not kind or not path.is_file():
+        return None
+    return kind, compile_model_script(path.read_text(encoding="utf-8"), load_toolbox(run))
+
+
+def _after_prepare(run: Run) -> None:
+    """Dati finali pronti: leakage combinato (AF.3) e tecniche di metodo (P.1), dal codice."""
+    write_importance(run)
+    write_toolbox(run)
 
 
 def _evaluate_task(goal: str, ctx: dict[str, Any]) -> str:
@@ -311,6 +320,12 @@ def _report_facts(run: Run, state: dict[str, Any]) -> str:
         lines.append(
             "punto di decisione: calcolato dal codice sulle previsioni fuori dal fold "
             f"(sezione 'Come usarlo' del report{how.get(rule, '')})"
+        )
+    toolbox = load_toolbox(run)
+    if toolbox is not None:
+        lines.append(
+            "metodo: scelto dal codice e spiegato nella sezione 'Come ho lavorato' del report"
+            + (" (classi sbilanciate: probabilità naturali)" if toolbox.imbalanced else "")
         )
     importance = load_importance(run)
     if importance is not None and (found := suspects(importance)):
@@ -354,7 +369,7 @@ PIPELINE = [
         "data_engineer",
         ["quality_report.json", "clean.parquet"],
         _prepare_task,
-        post=write_importance,
+        post=_after_prepare,
     ),
     Stage("model", "modeler", ["metrics.json"], _model_task, post=write_decision),
     Stage("evaluate", "evaluator", ["review.json"], _evaluate_task),
