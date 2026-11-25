@@ -210,6 +210,7 @@ motivo e alternative scartate.
 | `make bench-relational` | Clienti e ordini uniti con `join`, e la stessa tabella unita a mano | ~7 min |
 | `make bench-pii` | Dati personali finti: mascherati e mai nei file del run | - |
 | `make bench-hidden` | Leakage nascosto: una coppia di colonne, una colonna aggiornata dopo l'esito | ~5 min |
+| `make bench-toolbox` | Cassetta degli attrezzi (P.1): valori lontanissimi, classe positiva rara, credit-g come controllo | ~5 min |
 | `make bench-large` | 150.000 righe, 1 milione (campione), 500 e 2.001 colonne | ~15 min |
 | `compare_batches` | Prima e dopo una modifica: token e iterazioni decidono, il tempo è indicativo | - |
 
@@ -252,7 +253,7 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
 - [ ] **Prodotto (la via di mezzo, approvata il 2026-11-25):** cassetta di tecniche standard scelte dal codice e
   spiegate nel report, esplorazione con grafici, risultato che dice cosa fare, un'interfaccia sola a due livelli,
   documentazione Diátaxis. Fasi P.0-P.7 in [PIANO_PRODOTTO.md](PIANO_PRODOTTO.md); la prova con persone nuove
-  diventa P.0 (misura di partenza) e P.7 (prova finale).
+  diventa P.0 (misura di partenza) e P.7 (prova finale). P.1 fatta il 2026-11-25 (tag `p.1`).
 - [ ] **Solo se servono:** sandbox per Linux (bubblewrap o container), se gira su un server o su un altro
   computer.
 
