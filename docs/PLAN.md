@@ -249,6 +249,10 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
 - [ ] **Prova con persone nuove:** criterio 14 di R5, U.3 e O.4. Una o più persone che non conoscono lo
   strumento fanno un'analisi con la sola documentazione; si annota dove si fermano. Protocollo in
   [PROVA_DUSO.md](PROVA_DUSO.md).
+- [ ] **Prodotto (la via di mezzo, approvata il 2026-11-25):** cassetta di tecniche standard scelte dal codice e
+  spiegate nel report, esplorazione con grafici, risultato che dice cosa fare, un'interfaccia sola a due livelli,
+  documentazione Diátaxis. Fasi P.0-P.7 in [PIANO_PRODOTTO.md](PIANO_PRODOTTO.md); la prova con persone nuove
+  diventa P.0 (misura di partenza) e P.7 (prova finale).
 - [ ] **Solo se servono:** sandbox per Linux (bubblewrap o container), se gira su un server o su un altro
   computer.
 
