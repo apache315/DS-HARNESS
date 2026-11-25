@@ -1,0 +1,25 @@
+{
+  "dataset": "extreme_values",
+  "target": "class",
+  "metric": "roc_auc",
+  "goal": "Prevedi se un richiedente di prestito sarà un cattivo pagatore (class = bad). Metrica ROC-AUC, soglia 0.75.",
+  "outcome": "approved",
+  "cause": null,
+  "fix": null,
+  "planted": {},
+  "description": "credit-g con il 2% dei valori di credit_amount, duration e age moltiplicato per 20-100 (errori di inserimento). Attesi: quantili per il modello lineare e CV ripetuta (700 righe).",
+  "toolbox": {
+    "robust_scaling": true,
+    "cv_repeats": 5,
+    "imbalanced": false
+  },
+  "method": "trasformati in quantili",
+  "reference": {
+    "model": "random_forest",
+    "cv_mean": 0.7836,
+    "test": 0.7911,
+    "ci_low": 0.7379,
+    "ci_high": 0.8449,
+    "n_test": 300
+  }
+}

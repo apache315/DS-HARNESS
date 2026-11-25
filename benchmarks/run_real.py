@@ -42,6 +42,7 @@ from harness.orchestrator import (
 from harness.preflight import Check, failed, format_checks
 from harness.run import Run
 from harness.schemas import DataSpec, Metrics
+from harness.toolbox import load_toolbox
 from harness.tools import default_registry
 
 ROOT = Path(__file__).parent
@@ -165,6 +166,15 @@ def judge(run: Run, result: PipelineResult, exp: dict, phase: str) -> tuple[bool
     leaks = [h for h in result.history for i in h["issues"] if i["category"] == "leakage"]
     if leaks:
         return False, "leakage segnalato dove non c'è"
+    if want := exp.get("toolbox"):  # P.1: la regola scatta dove deve e solo lì
+        toolbox = load_toolbox(run)
+        if toolbox is None:
+            return False, "toolbox.json mancante"
+        wrong = {k: getattr(toolbox, k) for k, v in want.items() if getattr(toolbox, k) != v}
+        if wrong:
+            return False, f"scelte di metodo diverse dalle attese: {wrong}"
+    if (sentence := exp.get("method")) and sentence not in text:
+        return False, f"frase di metodo mancante nel report: {sentence}"
     return True, f"test {metrics.test.value:.3f}"
 
 

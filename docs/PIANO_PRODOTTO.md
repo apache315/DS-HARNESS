@@ -106,9 +106,10 @@ riferimento), **verifica** (cosa controlla il codice), **frase** (cosa scrive il
 | Tecnica | Quando | Cosa fa | Verifica | Nel report |
 |---|---|---|---|---|
 | Classi sbilanciate | classe positiva sotto il 10% | probabilità naturali (nessun peso, nessun caso finto); metrica principale PR-AUC accanto a ROC-AUC; soglia scelta fuori dal fold sui costi (o sull'F1 se non ci sono) | la soglia viene da fuori del fold; la prevalenza nel test è quella vera; nessun peso attivo senza calibrazione | "Le frodi sono il 3,5%: ho scelto la soglia sui costi. Non ho pesato le classi né creato casi finti (SMOTE): falsano le probabilità…" |
-| Outlier | valori oltre 3 IQR o z robusto > 5 in una colonna numerica | li segnala; per la logistica, trasformazione robusta (quantili) | nessuna riga tolta senza dichiararlo | "TransactionAmt ha 1,2% di valori estremi: li ho tenuti (gli alberi non ne soffrono) e…" |
-| Iperparametri (KDD-23) | sempre, con un tetto di tempo | ricerca casuale piccola (es. 15 combinazioni) **dentro** la validazione incrociata | il test resta usato una volta; la CV esterna non vede la scelta | "Ho provato 15 combinazioni: guadagno +0,012 sulla CV" |
-| CV ripetuta (KDD-24) | meno di 2.000 righe | 5×5 fold invece di 5 | intervallo della CV riportato | "Con pochi dati una sola divisione inganna: ho ripetuto 5 volte" |
+| Valori lontanissimi | più dello 0,5% dei valori di una colonna numerica oltre 10 scarti interquartili (misurato in P.1: 3 IQR scattava anche su code vere, come `hours-per-week` di Adult al 13%) | quantili al posto della standardizzazione | nessuna riga tolta; `procedure.robust_scaling` in `metrics.json` | "Valori lontanissimi in credit_amount (2,0%): i numeri sono trasformati in quantili…" |
+| ~~Iperparametri (KDD-23)~~ | tolta in P.1: misurata senza guadagno | ricerca casuale annidata (8 combinazioni, CV interna a 3): Adult −0,002, Bank Marketing +0,0003, credit-g nessun cambio del modello scelto, tempo ×20 | — | "Modelli … con le impostazioni standard: una ricerca … non migliorava" |
+| Gradient boosting tra i candidati | sempre (prima solo oltre 50.000 righe) | logistica, gradient boosting e foresta (la foresta solo fino a 50.000 righe) | i candidati sono quelli di `toolbox.json` | Adult +0,011 sulla foresta, Bank +0,007, e più veloce |
+| CV ripetuta (KDD-24) | meno di 2.000 righe di train e split casuale | 5×5 fold invece di 5 | `procedure.cv_repeats` in `metrics.json` | "Pochi dati (700 righe di train): la validazione incrociata è ripetuta 5 volte…" |
 | Categorie con molti valori | più di 50 valori distinti | codifica con la media del target calcolata dentro il fold | nessuna media calcolata sul test | "card4 ha 300 valori: li ho codificati senza guardare il test" |
 | Date | colonna data dichiarata o trovata | giorno della settimana, ora, mese come feature (non la data in sé) | mai feature dopo l'esito | "Dalla data ho ricavato giorno e ora" |
 | Calibrazione (KDD-25) | classificazione | curva di calibrazione e Brier; se storta, calibrazione dentro la CV | calibrazione fuori dal test | "Le probabilità sono affidabili: quando dico 20%, succede il 19%" |
@@ -206,7 +207,7 @@ tag locale e l'unione in main. Una sessione ≈ mezza giornata di lavoro.
 | Fase | Contenuto | Criterio di fine | Benchmark | Stima |
 |---|---|---|---|---|
 | **P.0** · Misura di partenza | La prova d'uso di `PROVA_DUSO.md` sullo strumento di oggi, con 2 persone (1 tipo Giulia, 1 tipo Marco); tempo al primo risultato, blocchi, punteggio SUS | esiti scritti; numeri di partenza | nessuno | 1 sessione + le persone |
-| **P.1** · Cassetta, parte 1 | `toolbox.py`; sbilanciamento, iperparametri in CV, CV ripetuta, outlier segnalati; frasi nel report | ogni tecnica scatta solo quando deve; nessuna verifica tolta; benchmark nuovi con difetti piantati (sbilanciamento 1%, outlier, dati piccoli) | tutti i bench di AF.4 + i nuovi | 3 sessioni |
+| **P.1** · Cassetta, parte 1 | `toolbox.py`; sbilanciamento, CV ripetuta, valori lontanissimi, gradient boosting tra i candidati (la ricerca degli iperparametri, misurata, non entra); frasi nel report | ogni tecnica scatta solo quando deve; nessuna verifica tolta; benchmark nuovi con difetti piantati (sbilanciamento 1%, outlier, dati piccoli) | tutti i bench di AF.4 + i nuovi | 3 sessioni |
 | **P.2** · Cassetta, parte 2 | categorie con molti valori, date, calibrazione, errori per segmento | come P.1 | come P.1 | 2-3 sessioni |
 | **P.3** · Esplorazione | `explore.py` come funzione pura di tabella e `spec.yaml`, grafici, frasi del Reporter, impronta della dichiarazione | grafici giusti su 5 dataset; ogni numero nel testo è nel file; rigenerata in meno di 5 secondi su 200.000 righe; un cambio di `spec.yaml` rende "da rifare" ciò che viene dopo | bench-real, bench-public, bench-large | 2 sessioni |
 | **P.4** · Risultato | frase di lavoro, quanto fidarsi, cosa fare dopo, scheda del modello | su IEEE, credit-g, wine, diabetes la frase è vera (ricalcolata a mano) | bench-general, IEEE | 1-2 sessioni |
@@ -248,4 +249,22 @@ P.0.
 
 ## 10. Esiti
 
-(da riempire fase per fase)
+### P.1, cassetta degli attrezzi (fatta il 2026-11-25, tag `p.1`)
+
+Regressione completa con Gemma locale, 2 ripetizioni a temperatura 0, nessun fallimento:
+
+| Benchmark | Esito | Nota |
+|---|---|---|
+| bench-toolbox (nuovo) | 6/6 approvati, la regola giusta scatta e la frase è nel report | valori corrotti 0,793 (riferimento 0,791), frodi rare 0,777 (0,772), credit-g pulito 0,790 (0,794), nessun falso allarme sui valori lontani |
+| bench (M2.2), bench-pipeline (M4) | tutti i criteri | |
+| bench-general (M7) | diabetes r2 0,478, wine F1 1,0 | come prima |
+| bench-real, relational, pii, hidden | tutti OK, rifiuti compresi | |
+| bench-public | Adult 0,931 (prima 0,921), Bank 0,948 (0,945), Bank dichiarato 0,578 (0,584) | il gradient boosting vince su Adult; tempo per run da 135 a 100 s |
+| bench-large | 150k 0,873, 1M 0,873, 500 colonne 0,859 | tempo +5-19% (500 colonne da 290 a 308 s) |
+| IEEE, ordine del file | approvato al primo tentativo, 0,899 [0,884-0,914], come KDD-54 | probabilità naturali (2,7% di frodi); quantili per il lineare su D12, D6, dist1, D7, C2 |
+
+Da ricordare:
+- Su IEEE la regola dei valori lontani scatta su colonne con code vere (D12 al 19,5% oltre 10 IQR): innocua, vince
+  il gradient boosting e l'AUC non cambia, ma la frase "valori lontanissimi" lì descrive una distribuzione, non
+  errori. Da rivedere in P.4 con la scheda del modello, se chi legge si confonde.
+- I tempi della CV ripetuta su credit-g (700 righe) restano sotto i 90 s per run.

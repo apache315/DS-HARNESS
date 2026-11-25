@@ -42,6 +42,7 @@ from harness.schemas import (
     expected_suspects,
     problem_kind,
 )
+from harness.toolbox import compiled_params, load_toolbox
 
 Severity = Literal["blocker", "major", "minor"]
 TEST_FRACTION_RANGE = (0.1, 0.5)
@@ -726,6 +727,53 @@ def check_review(run: Run) -> list[CheckResult]:
     return out
 
 
+# Pesi delle classi e ricampionamento spostano le probabilità (van den Goorbergh et al., 2022).
+REBALANCING = re.compile(
+    r"class_weight\s*=\s*(?!None)|sample_weight|SMOTE|imblearn|Random(Over|Under)Sampler"
+)
+
+
+def check_procedure(run: Run) -> list[CheckResult]:
+    """Lo script del Modeler ha validato come ha deciso il codice (`toolbox.json`, P.1)."""
+    toolbox = load_toolbox(run)
+    metrics = load_artifact(run, "metrics.json", Metrics)
+    if toolbox is None or metrics is None:
+        return []
+    f = "metrics.json"
+    want = (toolbox.cv_repeats, toolbox.robust_scaling)
+    done = metrics.procedure
+    got = (done.cv_repeats, done.robust_scaling) if done else None
+    line = compiled_params(toolbox)
+    out = [
+        CheckResult(
+            "validazione come scelta dal codice",
+            "major",
+            got == want,
+            f"in scripts/modello.py serve `{line}`"
+            + ("" if done else "; metrics.json non ha `procedure`")
+            if got != want
+            else f"ripetizioni {want[0]}, quantili {'sì' if want[1] else 'no'}",
+            f,
+        )
+    ]
+    script = run.scripts_dir / "modello.py"
+    text = script.read_text(encoding="utf-8", errors="replace") if script.is_file() else ""
+    found = REBALANCING.search(text)
+    out.append(
+        CheckResult(
+            "probabilità naturali (nessun peso né ricampionamento)",
+            "major",
+            found is None,
+            f"trovato `{found.group(0)}` in scripts/modello.py: falsa le probabilità e il punto "
+            "di decisione"
+            if found
+            else "ok",
+            "scripts/modello.py",
+        )
+    )
+    return out
+
+
 def check_predictions(run: Run) -> list[CheckResult]:
     """Previsioni del Modeler (AF.2): servono al punto di decisione e confermano il numero del test.
 
@@ -810,7 +858,7 @@ STAGE_CHECKS = {
         check_leakage_screen,
         check_combined_leakage,
     ],
-    "model": [check_metrics, check_usefulness, check_predictions],
+    "model": [check_metrics, check_usefulness, check_predictions, check_procedure],
     "evaluate": [check_review],
     "report": [check_narrative, check_report],
 }

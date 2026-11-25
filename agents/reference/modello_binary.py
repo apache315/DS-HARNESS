@@ -7,11 +7,13 @@ from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassif
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
-from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, TimeSeriesSplit
+from sklearn.model_selection import (RepeatedStratifiedKFold, StratifiedGroupKFold, StratifiedKFold,
+                                     TimeSeriesSplit)
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, QuantileTransformer, StandardScaler
 
 SEED = 42
+REPEATS, ROBUST = 1, False
 brief = json.load(open("artifacts/brief.json"))
 df = pd.read_parquet("artifacts/clean.parquet")
 target, positive = brief["target"], brief["positive_class"]
@@ -24,35 +26,39 @@ y_tr = (train[target].astype(str) == str(positive)).astype(int)   # target 0/1 o
 y_te = (test[target].astype(str) == str(positive)).astype(int)
 num = X_tr.select_dtypes("number").columns.tolist()
 cat = [c for c in X_tr.columns if c not in num]
-big = len(X_tr) > 50_000   # oltre, la foresta in CV non sta nei tempi: modello a istogrammi
+big = len(X_tr) > 50_000   # oltre: niente foresta (non sta nei tempi), codifica densa
 
 
 def make(est):
+    dense = big or isinstance(est, HistGradientBoostingClassifier)   # il boosting vuole dati densi
+    scale = (QuantileTransformer(n_quantiles=200, output_distribution="normal", subsample=100_000,
+                                 random_state=SEED) if ROBUST else StandardScaler())  # valori lontanissimi
     pre = ColumnTransformer([
-        ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", StandardScaler())]), num),
+        ("num", Pipeline([("i", SimpleImputer(strategy="median")), ("s", scale)]), num),
         ("cat", Pipeline([("i", SimpleImputer(strategy="most_frequent")),
                           ("o", OneHotEncoder(handle_unknown="infrequent_if_exist",  # categorie rare
                                               min_frequency=5, max_categories=50,     # in un gruppo
-                                              sparse_output=not big))]), cat)])
+                                              sparse_output=not dense))]), cat)])
     return Pipeline([("pre", pre), ("clf", est)])
 
 
-cands = {"logistic": LogisticRegression(C=0.1, max_iter=1000)}
-if big:
-    cands["hist_gradient_boosting"] = HistGradientBoostingClassifier(random_state=SEED)
-else:
+cands = {"logistic": LogisticRegression(C=0.1, max_iter=1000),
+         "hist_gradient_boosting": HistGradientBoostingClassifier(random_state=SEED)}
+if not big:   # oltre, la foresta in CV non sta nei tempi
     cands["random_forest"] = RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED)
 base = DummyClassifier(strategy="most_frequent")
-cv = {"time": TimeSeriesSplit(5), "group": StratifiedGroupKFold(5, shuffle=True, random_state=SEED)}.get(kind, StratifiedKFold(5, shuffle=True, random_state=SEED))  # la CV segue lo split
+rand = RepeatedStratifiedKFold(n_splits=5, n_repeats=REPEATS, random_state=SEED) if REPEATS > 1 else StratifiedKFold(5, shuffle=True, random_state=SEED)
+cv = {"time": TimeSeriesSplit(5), "group": StratifiedGroupKFold(5, shuffle=True, random_state=SEED)}.get(kind, rand)  # la CV segue lo split
 groups = train[col] if kind == "group" else None
 
 
 def cv_run(est):   # CV con le previsioni fuori dal fold: servono all'harness per il punto di decisione
-    scores, oof = [], np.full(len(y_tr), np.nan)
+    scores, total, seen = [], np.zeros(len(y_tr)), np.zeros(len(y_tr))
     for f, v in cv.split(X_tr, y_tr, groups):
-        oof[v] = make(est).fit(X_tr.iloc[f], y_tr.iloc[f]).predict_proba(X_tr.iloc[v])[:, 1]
-        scores.append(roc_auc_score(y_tr.iloc[v], oof[v]))
-    return np.array(scores), oof
+        p = make(est).fit(X_tr.iloc[f], y_tr.iloc[f]).predict_proba(X_tr.iloc[v])[:, 1]
+        total[v], seen[v] = total[v] + p, seen[v] + 1
+        scores.append(roc_auc_score(y_tr.iloc[v], p))
+    return np.array(scores), np.where(seen > 0, total / np.maximum(seen, 1), np.nan)  # media tra le ripetizioni
 
 
 runs = {n: cv_run(e) for n, e in {**cands, "base": base}.items()}
@@ -85,6 +91,7 @@ metrics = {
     "test_evaluations": 1,  # solo il modello scelto è valutato sul test (la baseline è un riferimento)
     "secondary": {"average_precision": float(average_precision_score(y_te, p_best)),  # per chi decide
                   "prevalence": float(y_te.mean())},
+    "procedure": {"cv_folds": 5, "cv_repeats": REPEATS, "robust_scaling": ROBUST},
 }
 json.dump(metrics, open("artifacts/metrics.json", "w"), indent=2)
 print(json.dumps(metrics))

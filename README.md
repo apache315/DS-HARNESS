@@ -137,6 +137,7 @@ make bench-public     # Adult e Bank Marketing di UCI dal file originale (~12 mi
 make bench-relational # clienti e ordini uniti con join, e la stessa tabella unita a mano (~7 min)
 make bench-pii        # dati personali finti, mascherati e mai nei file del run
 make bench-hidden     # leakage nascosto: una coppia di colonne, una colonna aggiornata dopo l'esito (~5 min)
+make bench-toolbox    # scelte di metodo: valori lontanissimi, frodi rare, il controllo pulito (~5 min)
 make bench-large      # 150.000 righe, 1 milione (campione), 500 e 2.001 colonne (~15 min)
 ```
 

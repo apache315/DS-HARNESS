@@ -229,8 +229,9 @@ dichiara `group_column: id_cliente` oppure rifai l'unione con `join`.
 
 - **La scheda finale** nell'app (o il riepilogo con `--no-live`): esito, metrica sul test con l'intervallo di
   confidenza, baseline, soglia, modello scelto.
-- **Il report** `runs/<id>/artifacts/report.html`: risposta, risultati, dati, colonne tolte e perché, verifiche
-  fatte, limiti; con due classi anche "Come usarlo", il punto di decisione.
+- **Il report** `runs/<id>/artifacts/report.html`: risposta, risultati, "Come ho lavorato" (le scelte di metodo
+  e il perché: modelli confrontati, classi sbilanciate, validazione ripetuta con pochi dati, valori lontanissimi),
+  dati, colonne tolte e perché, verifiche fatte, limiti; con due classi anche "Come usarlo", il punto di decisione.
 - **Tutto il lavoro** in `runs/<id>/`: gli script eseguiti (`scripts/`), i dati preparati con la colonna `split`
   (`artifacts/clean.parquet`), le metriche (`artifacts/metrics.json`), il registro di ogni passo
   (`events.jsonl`). Puoi rieseguire gli script per verificare i numeri.
@@ -246,7 +247,8 @@ Come leggere i numeri:
 
 Le verifiche automatiche, sempre attive: split tra train e test senza righe in comune, colonne che contengono
 quasi la risposta (leakage, da sole o in coppia), baseline, modello scelto con la validazione incrociata e non sul
-test, test coerente con la validazione, numeri del report uguali a quelli calcolati.
+test, test coerente con la validazione, numeri del report uguali a quelli calcolati, validazione fatta come
+l'ha scelta il codice e probabilità non falsate da pesi o ricampionamento.
 
 ## Dati personali
 
