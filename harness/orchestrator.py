@@ -126,8 +126,16 @@ def _plan_task(goal: str, ctx: dict[str, Any]) -> str:
 SPLIT_TEXT = {
     "random": "casuale, stratificato sul target se è una classificazione",
     "time": "nel tempo, dichiarato dall'utente: train sulle righe più vecchie, test sulle recenti",
+    # KDD-54: con "righe più vecchie" Gemma cercava una colonna del tempo e riordinava il file.
+    "time_order": "nell'ordine delle righe del file, dichiarato dall'utente: il file è già in "
+    "ordine di tempo, non riordinarlo su nessuna colonna; train sulle prime righe, test sulle "
+    "ultime",
     "group": "per gruppo, dichiarato dall'utente: ogni gruppo sta tutto nel train o tutto nel test",
 }
+
+
+def _split_text_key(kind: str, script: str | None) -> str:
+    return "time_order" if kind == "time" and script and "\nCOLUMN = None" in script else kind
 
 
 def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
@@ -143,7 +151,8 @@ def _prepare_task(goal: str, ctx: dict[str, Any]) -> str:
         _intro(goal) + "Il brief è in artifacts/brief.json (target e classe positiva). "
         "Produci artifacts/quality_report.json e artifacts/clean.parquet con uno script. "
         f"Lo split train/test va fissato qui: seed {SEED}, test {TEST_FRACTION:.0%}, "
-        f"{SPLIT_TEXT[kind]}; colonna `split` con valori `train` e `test`, descritto nel campo "
+        f"{SPLIT_TEXT[_split_text_key(kind, script)]}; colonna `split` con valori `train` e "
+        "`test`, descritto nel campo "
         "`split` del rapporto." + _profile(ctx) + profile + reference + _feedback(ctx)
     )
 

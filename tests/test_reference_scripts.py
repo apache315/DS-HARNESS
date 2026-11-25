@@ -16,7 +16,12 @@ import pytest
 from harness.checks import blockers, run_checks
 from harness.decision import write_decision
 from harness.importance import write_importance
-from harness.orchestrator import PROFILE_PARAMS, _prepare_reference, _profile_reference
+from harness.orchestrator import (
+    PROFILE_PARAMS,
+    _prepare_reference,
+    _prepare_task,
+    _profile_reference,
+)
 from harness.run import Run
 from harness.sandbox import run_python, sandbox_available
 from harness.schemas import Brief, Metrics, QualityReport, load_spec
@@ -427,6 +432,8 @@ def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
     compiled = _prepare_reference(run)
     assert compiled == (kind, compiled[1]) and "None se" not in compiled[1]
     assert f"COLUMN = {column!r}  # dichiarato dall'utente" in compiled[1]
+    task = _prepare_task("g", {"prepare": compiled})
+    assert ("non riordinarlo" in task) == (kind == "time" and column is None)
     execute(run, "prepara.py", compiled[1])
     clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
     test = clean["split"] == "test"
