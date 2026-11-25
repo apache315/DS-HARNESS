@@ -71,6 +71,7 @@ def test_the_whole_procedure_gives_the_arguments_of_cli_run(tmp_path, monkeypatc
         "enter",  # il file
         "enter",  # la colonna: esito
         "enter",  # il caso: good (il più frequente, primo)
+        "enter",  # note prima dell'esito: Fatto
         "0.75",
         "enter",  # il risultato minimo
         "down",
@@ -93,6 +94,7 @@ def test_escape_goes_back_one_step_keeping_the_choices(tmp_path, monkeypatch):
 def test_the_goal_can_be_edited_by_hand_and_wins(tmp_path, monkeypatch):
     clean_env(monkeypatch)
     keys = [
+        "enter",
         "enter",
         "enter",
         "enter",
@@ -136,7 +138,8 @@ def test_declarations_go_through_dataspec(tmp_path, monkeypatch):
         "enter",
         "enter",
         "enter",
-        "enter",  # file, esito, good, nessuna soglia, regola
+        "enter",
+        "enter",  # file, esito, good, note prima: Fatto, nessuna soglia, regola
         "down",
         "enter",
         "down",
@@ -175,10 +178,12 @@ def test_changing_the_target_drops_the_old_rule_and_threshold(tmp_path, monkeypa
         "enter",
         "enter",
         "enter",
+        "enter",
         "0.75",
         "enter",
         "down",
-        "enter",  # esito, good, 0.75, F1
+        "enter",  # esito, good, note prima: Fatto, 0.75, F1
+        "escape",
         "escape",
         "escape",
         "escape",
@@ -187,7 +192,8 @@ def test_changing_the_target_drops_the_old_rule_and_threshold(tmp_path, monkeypa
         "enter",
         "enter",
         "enter",
-    ]  # fmt: skip  età, nessuna soglia, al riepilogo
+        "enter",
+    ]  # fmt: skip  età, note prima: Fatto, nessuna soglia, al riepilogo
     app, _, seen = drive(tmp_path, keys)
     assert seen["view"] == "w_summary"
     assert seen["wizard"]["goal"] == "Prevedi età (un numero). Metrica R²."
@@ -196,13 +202,15 @@ def test_changing_the_target_drops_the_old_rule_and_threshold(tmp_path, monkeypa
 def test_going_back_keeps_the_threshold_written(tmp_path, monkeypatch):
     """Revisione, punto 4: tornando alla soglia, il numero scritto è ancora lì."""
     clean_env(monkeypatch)
-    app, _, seen = drive(tmp_path, ["enter", "enter", "enter", "0.75", "enter", "escape"])
+    keys = ["enter", "enter", "enter", "enter", "0.75", "enter", "escape"]
+    app, _, seen = drive(tmp_path, keys)
     assert app._asking == "threshold" and seen["prompt"] == "0.75"
 
 
 def test_a_goal_edited_by_hand_survives_going_back(tmp_path, monkeypatch):
     clean_env(monkeypatch)
     keys = [
+        "enter",
         "enter",
         "enter",
         "enter",
@@ -274,3 +282,24 @@ def test_big_files_summarize_the_chosen_column_in_the_background(tmp_path, monke
     app, _, seen = drive(tmp_path, ["enter", "enter"])
     assert seen["alive"] and app._asking == "goal"
     assert any("scrivi l'obiettivo" in line.lower() for line in app.history)
+
+
+def test_a_column_known_only_after_the_outcome_is_declared_and_left_out(tmp_path, monkeypatch):
+    """KDD-20: le colonne più legate all'esito, e quella segnata "dopo" va in after_outcome."""
+    clean_env(monkeypatch)
+    keys = [
+        "enter",
+        "enter",
+        "enter",  # file, esito, good
+        "down",
+        "enter",
+        "up",
+        "enter",  # età segnata "dopo", poi Fatto
+        "enter",
+        "enter",
+        "enter",
+    ]  # fmt: skip  nessuna soglia, nessuna regola, al riepilogo
+    app, _, seen = drive(tmp_path, keys)
+    assert seen["view"] == "w_summary"
+    spec = seen["wizard"]["spec"]
+    assert spec.after_outcome == ["età"] and "email" not in spec.known_before

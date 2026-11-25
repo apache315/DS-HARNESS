@@ -1,9 +1,11 @@
 # Piano: kdd-agents
 
 Unico piano del progetto e fonte di verità. Prima versione il 2026-11-07, riscritta il 2026-11-12 dopo M0-M2 sulla
-base di ciò che era stato misurato, aggiornata il 2026-11-16 a roadmap completata (M0-M8). Il testo originale del
-7 novembre resta nella storia git (`git show m8:docs/PLAN_v1.md`); cosa è cambiato e perché è nel
-[report](REPORT.md) e in [decisions.md](decisions.md).
+base di ciò che era stato misurato, aggiornata il 2026-11-16 a roadmap completata (M0-M8) e il 2026-11-25 dopo
+R4, R5, l'app nel terminale e Affidabilità (KDD-38). Il testo originale del 7 novembre resta nella storia git
+(`git show m8:docs/PLAN_v1.md`); cosa è cambiato e perché è nel [report](REPORT.md) (fino a R3), nei piani di
+fase (`docs/PIANO_*.md`) e in [decisions.md](decisions.md). Per chi usa lo strumento: [README](../README.md) e
+[guida](GUIDA.md).
 
 ## 1. Obiettivo e vincoli
 
@@ -60,23 +62,30 @@ Regole che ne derivano: nessuna funzione oltre il lavoro approvato; ogni ottimiz
 ### Componenti
 
 ```
-cli.py                    run, resume, run-agent, doctor; controllo del CSV; riassunto finale; legge .env
+cli.py                    run, resume, watch, join, run-agent, ui, doctor; legge le righe KDD_* di .env
 harness/
   loop.py                 ciclo agentico unico; budget di step, token, contesto, tempo
-  models.py               Protocol ModelClient + client compatibile OpenAI
+  models.py               Protocol ModelClient + client compatibile OpenAI (anthropic_client.py: Claude)
   tools.py                registro dei 5 tool: list_files, read_file, write_file, run_python, query_duckdb
   sandbox.py              esecuzione isolata con sandbox-exec
+  ingest.py               il CSV reso canonico, senza indovinare; dichiarazioni (DataSpec); campione oltre 200.000 righe
+  pii.py                  dati personali tolti, generalizzati o pseudonimizzati prima di ogni agente (R4)
+  profile.py, join.py     profilo dei dati; più tabelle unite con chiavi dichiarate (R5.5, Unione semplice)
   checks.py               verifiche deterministiche su script e artefatti
+  importance.py           leakage combinato: importanza per permutazione dopo PREPARE (AF.3)
+  decision.py             punto di decisione per due classi (F1 o costi)
   orchestrator.py         macchina a stati, state.json, ripresa, arresto anticipato
   schemas.py              contratti pydantic, regole del leakage, metrica per tipo di problema
-  run.py                  cartella del run, manifest, percorsi sicuri
-  events.py               log JSONL
+  run.py, events.py       cartella del run, manifest, percorsi sicuri; log JSONL
+  run_state.py            lo stato di un run letto da events.jsonl, per app e pagina
   preflight.py            controlli preliminari con suggerimenti "come risolvere"
   report.py               report HTML reso dal codice
+  app/                    l'app nel terminale (Textual): menu, Nuova analisi, il run dal vivo, analisi passate
+  ui.py, office.py        la pagina locale (127.0.0.1, token) e la scena dell'ufficio con gli omini
 agents/*.md               planner, data_engineer, modeler, evaluator, reporter
-agents/reference/         script del Modeler per tipo di problema, messi nel task
-benchmarks/               dataset con difetti piantati, dataset reali con riferimenti a mano, runner
-tests/                    unit, contratti, loop con replay, sicurezza
+agents/reference/         script del Modeler per tipo di problema, messi nel task; importanza.py dell'harness
+benchmarks/               dataset con difetti piantati, dataset reali e pubblici con riferimenti, runner
+tests/                    unit, contratti, loop con replay, app con il pilota di Textual, sicurezza
 ```
 
 ### Macchina a stati
@@ -93,6 +102,11 @@ PLAN -> PREPARE -> MODEL -> [EVALUATE] -> REPORT
   verifiche nel codice coprono ciò che coglieva.
 - `state.json` (non scrivibile dagli agenti) registra fasi scelte e completate; `resume` riparte dall'ultima valida.
 - Esiti: `approved`, `not_converged` (3 iterazioni, o la stessa verifica fallisce di nuovo dopo un rimando), `failed`.
+- Prima di PLAN c'è l'ingresso, tutto codice: il CSV reso canonico (o rifiutato con la causa), i dati personali
+  tolti, le colonne dichiarate note solo dopo l'esito tolte. Con un modello remoto il run si ferma qui finché
+  l'utente non conferma il mascheramento.
+- Dopo PREPARE l'harness esegue `importanza.py` (script fisso, in sandbox): una o due colonne che reggono da sole
+  il risultato danno un'avvertenza nel report.
 
 ### Guardrail per agente
 
@@ -115,7 +129,11 @@ PLAN -> PREPARE -> MODEL -> [EVALUATE] -> REPORT
 
 Tutte le metriche sono "più alto è meglio" (`METRIC_FOR`), verificato in `check_brief`. Una colonna è sospetta se
 supera la soglia del suo metodo e spicca sulle altre (forza almeno 0.25 sopra la mediana, al massimo due colonne),
-oppure se è quasi deterministica (forza ≥ 0.98). Fuori scope: clustering, serie temporali, testo, immagini.
+oppure se è quasi deterministica (forza ≥ 0.98). Il leakage combinato (due colonne che insieme danno la risposta,
+come un rapporto) si misura con l'importanza per permutazione di un modello ad alberi su un campione: è
+un'avvertenza, non un blocco, perché solo l'utente sa se una colonna era nota prima dell'esito. Per questo la
+procedura Nuova analisi gli chiede quali delle colonne più legate al target si conoscono solo dopo (KDD-20).
+Fuori scope: clustering, serie temporali, testo, immagini.
 
 ## 5. Contratti degli artefatti
 
@@ -152,13 +170,14 @@ e della narrativa uguali a quelli calcolati.
 | Altri programmi, `fork`, `exec` | Vietati: niente figli che sopravvivano al timeout |
 | File speciali (FIFO, symlink, device) | Rifiutati dai tool, non creabili dagli script |
 | Query DuckDB | Interrotta dopo 20 s |
+| Memoria | Script fermato oltre 4 GB, letta dall'harness (R5.6) |
 | Output dello script | Testa e coda reali |
 | Dimensioni | 50 MB in lettura, 1 M caratteri in scrittura, 1 GiB per run verificato prima e dopo ogni script |
 | Chiavi | Solo in `.env` (ignorato da git), mai in `.env.example` |
 
 Ogni attacco riuscito diventa un test permanente in `tests/test_security.py`. Rischi residui: `sandbox-exec` è
-deprecato e solo macOS; non è un container; memoria non limitata; metadati dei
-file visibili; il tetto di spazio è verificato dopo lo script, non durante. Docker resta l'alternativa.
+deprecato e solo macOS; non è un container; la memoria (4 GB per script) è letta dall'harness
+ogni 0,25 s, un freno e non un limite rigido; metadati dei file visibili; il tetto di spazio è verificato dopo lo script, non durante. Docker resta l'alternativa.
 
 ## 7. Qualità e processo
 
@@ -186,10 +205,16 @@ motivo e alternative scartate.
 | `make bench-pipeline` | Pipeline completa: leakage trovato e tolto, falsi allarmi, `no_signal` mai approvato, istruzioni nei dati ignorate | ~11 min (2 ripetizioni) |
 | `make bench-general` | diabetes (regressione) e wine (tre classi) contro riferimenti fatti a mano | ~6 min |
 | `make bench-evaluator` | Difetti piantati nel Modeler, con e senza Evaluator | ~45 min |
+| `make bench-real` | CSV sporchi e ambigui: gestiti, oppure rifiutati e poi dichiarati con `--spec` | ~35 min |
+| `make bench-public` | Adult e Bank Marketing di UCI dal file originale | ~12 min |
+| `make bench-relational` | Clienti e ordini uniti con `join`, e la stessa tabella unita a mano | ~7 min |
+| `make bench-pii` | Dati personali finti: mascherati e mai nei file del run | - |
+| `make bench-hidden` | Leakage nascosto: una coppia di colonne, una colonna aggiornata dopo l'esito | ~5 min |
+| `make bench-large` | 150.000 righe, 1 milione (campione), 500 e 2.001 colonne | ~15 min |
 | `compare_batches` | Prima e dopo una modifica: token e iterazioni decidono, il tempo è indicativo | - |
 
-Ultimi valori (2026-11-16): Data Engineer 25/25, 0 falsi allarmi; pipeline 20/20, leakage tolto 10/10; diabetes R²
-0.478 e wine F1 1.000 dentro i riferimenti.
+Ultimi valori: nelle sezioni "Esiti" dei piani di fase; la regressione completa più recente è AF.4 in
+[PIANO_AFFIDABILITA.md](PIANO_AFFIDABILITA.md).
 
 ## 9. Roadmap
 
@@ -216,16 +241,16 @@ ogni milestone sono nel [report](REPORT.md); tag `m2.1`-`m8` su `main`.
   CSV. Piano, misure e criteri in [PIANO_R5.md](PIANO_R5.md), approvato il 2026-11-16. Fatta il 2026-11-17 (tag
   `r5.1`-`r5.7`): criteri 1-13 della sezione 6 superati, con riserve scritte; R5.6 (tabelle grandi) fatta poi il
   2026-11-22 (tag `r5.6`): fino a 200.000 righe, campione dichiarato oltre; il criterio 14 (persona esterna) resta da fare.
-- [ ] **Dopo R4:** i progetti su Linear (Unione semplice, CLI dal vivo, Affidabilità), poi la riscrittura
-  della documentazione (decisione del 2026-11-16).
-- [ ] **Proposti il 2026-11-17, nell'ordine, da pianificare e approvare:** (1) R4 con lo script del profilo
-  compilato nel task (riserva di R5.7), una sola regressione; (2) affidabilità: iperparametri cercati nella
-  CV, CV ripetuta sui dati piccoli, spiegazioni nel report (importanza per permutazione, calibrazione,
-  risultati per gruppo dichiarato), una sola regressione; (3) riscrittura della documentazione; (4) criterio
-  14 di R5: una persona esterna fa un run con la sola documentazione nuova.
-- [ ] **Solo se servono (2026-11-17):** sandbox per Linux (bubblewrap o container), se gira su un server o su
-  un altro computer; R5.6 (tabelle grandi), se ci sono tabelle oltre 100.000 righe; colonne "note prima
-  della decisione" confermate dall'utente nella pagina prima del modello, utile ma non urgente.
+- [x] **Dopo R4, su Linear (workspace KDD-agents):** Unione semplice ([PIANO_UNIONE.md](PIANO_UNIONE.md),
+  U.1-U.2); CLI dal vivo e ufficio ([PIANO_CLI.md](PIANO_CLI.md), [PIANO_UFFICIO.md](PIANO_UFFICIO.md), C.1-C.3,
+  O.1-O.3); app nel terminale ([PIANO_APP.md](PIANO_APP.md), A.1-A.3); Affidabilità
+  ([PIANO_AFFIDABILITA.md](PIANO_AFFIDABILITA.md), AF.0-AF.3, AF.4 la regressione completa); colonne note
+  prima o dopo l'esito dichiarate in Nuova analisi (KDD-20); documentazione riscritta (KDD-38, 2026-11-25).
+- [ ] **Prova con persone nuove:** criterio 14 di R5, U.3 e O.4. Una o più persone che non conoscono lo
+  strumento fanno un'analisi con la sola documentazione; si annota dove si fermano. Protocollo in
+  [PROVA_DUSO.md](PROVA_DUSO.md).
+- [ ] **Solo se servono:** sandbox per Linux (bubblewrap o container), se gira su un server o su un altro
+  computer.
 
 Tolti il 2026-11-13: 20 ripetizioni per cella, AutoML come riferimento, confronto tra modelli come esperimento,
 lettura di DATAGEN.
@@ -236,8 +261,9 @@ lettura di DATAGEN.
 | --- | --- | --- |
 | Modello piccolo che sbaglia o si ferma | Run falliti o lavoro scorretto | Numeri dal codice, verifiche deterministiche, ripresa |
 | Contesto di 8192 token | Agenti con molti step falliscono | Budget di contesto; i dati non passano mai dal contesto; script di riferimento nel task |
-| Leakage statistico imperfetto | Leakage debole non visto; colonna vera dominante segnalata | Regola relativa dichiarata nei limiti del README |
+| Leakage statistico imperfetto | Leakage debole non visto; colonna vera dominante segnalata | Regola relativa e leakage combinato come avvertenze; l'utente dichiara le colonne note dopo l'esito; limiti nella guida |
 | Sandbox non è un container | Danni fuori dal run | Controlli della sezione 6 e suite di attacchi |
+| Dati personali verso un modello remoto | Dati che escono dal computer | Mascheramento all'ingresso e conferma prima di inviare (R4) |
 | Istruzioni malevole nei dati | L'agente esegue ciò che legge | Sandbox e tool limitati |
 | Un solo modello misurato | "Model agnostic" non dimostrato | R3: Nemotron 3 Ultra dà gli stessi esiti di Gemma su M4 e M7 |
 | Server locale instabile | Benchmark inutilizzabili | Controlli preliminari; arresto su errore di infrastruttura |

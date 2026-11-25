@@ -327,7 +327,8 @@ def _canonical(
             "togli le colonne che non servono o mettile in `exclude` nel file --spec",
         )
     declared = [c for c in (spec.time_column, spec.group_column) if c]
-    named = [*spec.exclude, *declared, *spec.pii_keep, *spec.pii_mask]
+    named = [*spec.exclude, *declared, *spec.pii_keep, *spec.pii_mask, *spec.after_outcome,
+             *spec.known_before]  # fmt: skip
     unknown = [c for c in named if c not in raw.columns]
     if unknown:
         _stop(f"colonne dichiarate che non esistono: {', '.join(unknown)}",
@@ -383,6 +384,13 @@ def _canonical(
                 Action(column=col, outcome="declared", label="gruppo",
                        description=f"{values.nunique()} gruppi dichiarati: le righe dello stesso "
                        "gruppo stanno tutte nel train o tutte nel test; non è una feature")
+            )  # fmt: skip
+            continue
+        if col in spec.after_outcome:  # KDD-20: nota solo dopo l'esito, quindi mai al modello
+            drop.append(col)
+            actions.append(
+                Action(column=col, outcome="excluded", label="nota dopo l'esito",
+                       description="nota solo dopo l'esito (detto da te): tolta prima del modello")
             )  # fmt: skip
             continue
         if col in spec.exclude:
