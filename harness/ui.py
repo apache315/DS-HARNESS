@@ -472,7 +472,9 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 60
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        sys.stderr.write(f"{self.command} {urlsplit(self.path).path}\n")  # mai il token
+        # Il browser apre connessioni in anticipo che scadono senza richiesta: niente da registrare.
+        if getattr(self, "command", None):
+            sys.stderr.write(f"{self.command} {urlsplit(self.path).path}\n")  # mai il token
 
     def _send(self, status: int, body: str, location: str | None = None,
               content_type: str = "text/html; charset=utf-8", csp: str = CSP) -> None:  # fmt: skip

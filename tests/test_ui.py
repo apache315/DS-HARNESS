@@ -7,6 +7,7 @@ normali. Il run è `cli.main` in un thread con un modello finto al posto del sot
 import html
 import http.client
 import re
+import socket
 import threading
 import time
 from pathlib import Path
@@ -261,6 +262,19 @@ def test_the_run_page_answers_before_the_run_folder_exists(page, tmp_path):
 
 def kinds(html_text: str) -> list[str]:
     return re.findall(r"<li class='(\w+)'>", html_text)
+
+
+def test_an_idle_connection_that_times_out_leaves_no_traceback(page, capsys):
+    """Il browser apre connessioni in anticipo e le lascia scadere: il registro tace."""
+    _, server = page(lambda *a: None)
+    server.RequestHandlerClass.timeout = 0.2
+    idle = socket.create_connection(server.server_address)
+    time.sleep(0.6)
+    idle.close()
+    request(server, "GET", f"/?t={TOKEN}")
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "GET /\n" in err and TOKEN not in err
 
 
 def test_the_phase_track_follows_the_run_state():
