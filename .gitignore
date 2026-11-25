@@ -4,6 +4,7 @@ runs/
 
 # Python / tooling
 .venv/
+/.venv
 __pycache__/
 *.pyc
 .pytest_cache/
