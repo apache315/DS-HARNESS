@@ -381,4 +381,41 @@ compito di AF.2, che dovrà anche impedire allo script del Modeler di farlo da s
 - lo script di importanza scrive `script_start`, e l'app lo mostra mentre gira. Un `script_run` dell'harness avrebbe confuso le verifiche, che leggono quegli eventi come script dell'agente: provato, 43 test rossi. La fine viene dall'evento `importance`, e lo storico mostra "⏺ sandbox · scripts/importanza.py ⎿ ok · 61 s";
 - `make check`: 754 test.
 
-Prossimo passo: AF.4, la regressione completa.
+### AF.4 · fatta il 2026-11-25 (tag `af.4`)
+
+La regressione completa, con il codice di main al tag `af.3`, Gemma locale con il ragionamento spento. Partita
+il 2026-11-24 alle 23:03; la prima parte si è fermata durante bench-real perché il processo era legato alla
+sessione che lo aveva lanciato, non per un errore. È ripartita da bench-real alle 23:53 ed è finita alle 01:52.
+
+| Benchmark | Run | Esito |
+|---|---|---|
+| bench (Data Engineer) | 14 | criteri di M2.2 tutti ok: leakage numerico e duplicati 2/2, 0 falsi allarmi |
+| bench-pipeline | 12 | criteri di M4 tutti ok; token per run 45.908,5, uguali ad AF.3 |
+| bench-general | 4 | diabetes R² 0,478 e wine F1 1,000, dentro i riferimenti |
+| bench-real | 32 | tutti i casi come attesi (gestiti, rifiutati, dichiarati) |
+| bench-public | 6 | Adult approvato; Bank grezza con l'avvertenza su `duration`, poi dichiarata senza |
+| bench-relational | 6 | unione con `join` e unione a mano come attese |
+| bench-pii | 6 | dati personali mascherati, approvati |
+| bench-hidden | 4 | `leak_pair` e `leak_late` con l'avvertenza, 2/2 ciascuno |
+| bench-large | 7 | 150.000 righe, 1 milione (campione), 500 colonne approvati; 2.001 colonne rifiutato |
+| `leak_pair`, 5 ripetizioni vere | 5 | 5/5 approvati con l'avvertenza (test 0,904) |
+| IEEE, 5 ripetizioni vere | 5 | 5/5 approvati, ROC-AUC 0,899 [0,884-0,914], nessuna avvertenza (importanze in 57-59 s) |
+
+**101 run, 0 fallimenti di agente, 0 errori di infrastruttura.** Le ripetizioni vere hanno
+`KDD_TEMPERATURE=0.7` e un `KDD_SEED` diverso per run: gli agenti si comportano davvero in modo diverso
+(su IEEE da 11 a 14 step e da 47.000 a 52.000 token per run, con la domanda scritta in quattro modi diversi), ma i numeri
+sono uguali perché li produce il codice di riferimento con il seed del run fissato.
+
+| # | Criterio | Esito |
+|---|---|---|
+| 7 | Leakage combinato trovato | ok: `leak_pair` 2/2 in bench-hidden e 5/5 nelle ripetizioni; Bank grezza con l'avvertenza su `duration` |
+| 8 | Nessun falso allarme | ok: nessuna avvertenza nuova su clean, credit-g, Adult, Bank dichiarata, diabetes, wine, IEEE (5/5), tabelle grandi. I benchmark falliscono se l'avvertenza compare dove non è attesa |
+| 9 | Costi sotto controllo | ok: token di bench-pipeline +0%; importanze su IEEE sotto un minuto |
+| 10 | Nessun peggioramento | ok: 101 run e 0 fallimenti, contro 87 e 0 di R5.6 |
+| 11 | Ripetizioni vere | ok: `leak_pair` e IEEE con 5 ripetizioni a temperatura 0,7 e seed diversi (KDD-50) |
+
+I criteri 1-6 erano chiusi con AF.1-AF.2. Nei cinque run IEEE di oggi restano veri: `decision.json` c'è,
+`threshold` è `null` e `decision` è `"f1"`.
+
+**Affidabilità è chiusa.** Restano fuori da questo piano, su Linear, i compiti elencati in AF.4 della sezione 6;
+KDD-20 è fatto a parte, il 2026-11-25.
