@@ -16,7 +16,7 @@ import pytest
 from harness.checks import blockers, run_checks
 from harness.decision import write_decision
 from harness.importance import write_importance
-from harness.orchestrator import PROFILE_PARAMS, _profile_reference
+from harness.orchestrator import PROFILE_PARAMS, _prepare_reference, _profile_reference
 from harness.run import Run
 from harness.sandbox import run_python, sandbox_available
 from harness.schemas import Brief, Metrics, QualityReport, load_spec
@@ -424,7 +424,10 @@ def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
     (run.artifacts_dir / "brief.json").write_text(json.dumps(brief))
     profile = _profile_reference(run)
     execute(run, "profilo.py", profile)
-    execute(run, "prepara.py", prepare_script(kind, column))
+    compiled = _prepare_reference(run)
+    assert compiled == (kind, compiled[1]) and "None se" not in compiled[1]
+    assert f"COLUMN = {column!r}  # dichiarato dall'utente" in compiled[1]
+    execute(run, "prepara.py", compiled[1])
     clean = pd.read_parquet(run.artifacts_dir / "clean.parquet")
     test = clean["split"] == "test"
     if kind == "time" and column:
@@ -443,6 +446,13 @@ def test_declared_splits_are_made_by_the_scripts_and_verified_by_the_code(
     execute(run, "prepara.py", prepare_script())
     wrong = [r for r in prepare_checks(run) if not r.ok]
     assert any(r.name == "split come dichiarato" and r.severity == "blocker" for r in wrong)
+
+    # KDD-54: dichiarato l'ordine del file, Gemma ordinava su una colonna e al rimando rifaceva
+    # lo stesso script; il messaggio ora dà la riga esatta.
+    other = "age" if column is None else None
+    execute(run, "prepara.py", prepare_script("time", other))
+    [split] = [r for r in prepare_checks(run) if r.name == "split come dichiarato"]
+    assert not split.ok and f"scrivi `COLUMN = {column!r}`" in split.detail
 
 
 def test_the_profile_script_is_compiled_from_the_brief_with_nothing_left_to_adapt(tmp_path):

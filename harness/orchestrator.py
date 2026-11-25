@@ -20,6 +20,7 @@ Interfaccia: `run_pipeline(run, goal, client, specs, registry) -> PipelineResult
 import hashlib
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -30,6 +31,7 @@ from harness.checks import (
     MIN_GAIN_OVER_BASELINE,
     CheckResult,
     blockers,
+    declared_column_line,
     issues_from_checks,
     load_artifact,
     run_checks,
@@ -204,7 +206,9 @@ def _prepare_reference(run: Run) -> tuple[str, str] | None:
         return None
     column = spec.time_column or spec.group_column
     script = path.read_text(encoding="utf-8").replace("input/NOME.csv", f"input/{csv.name}")
-    return kind, script.replace('"COLONNA"', repr(column) if column else "None")
+    # Il commento dello schema ("None se...") invitava Gemma a sceglierne una (KDD-54).
+    return kind, re.sub(r'^COLUMN = "COLONNA".*$', declared_column_line(column), script,
+                        count=1, flags=re.M)  # fmt: skip
 
 
 PROFILE_PARAMS = 'target, positive, task = "TARGET", "POSITIVE", "TASK"'

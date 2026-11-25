@@ -133,9 +133,11 @@ Prima che parta qualunque agente, il codice legge il file e lo rende uniforme, s
 - **gestisce** i casi noti e non ambigui: separatore `;` o tab, BOM, numeri come `1.234,5` o `12 €`, mancanti
   scritti `?`, `n.d.`, `-` in una colonna numerica;
 - **toglie e dichiara** le colonne che non servono: costanti, vuote, date, testo con quasi tutti i valori diversi
-  (codici, note), dati personali, colonne che hai segnato come note solo dopo l'esito;
+  (codici, note), dati personali, colonne che hai segnato come note solo dopo l'esito, contatori di riga (interi
+  che crescono di 1 a ogni riga: dicono solo la posizione nel file);
 - **segnala senza toccare** ciò che solo tu puoi giudicare: valori come `-999`, interi tutti diversi (forse un
-  identificativo), righe duplicate;
+  identificativo), righe duplicate, un file già in ordine di una colonna numerica (se è il tempo, dichiarala come
+  `time_column`: con lo split casuale il risultato può essere ottimista);
 - **si ferma** con la causa e il rimedio quando un'ambiguità cambierebbe i risultati: codifica non UTF-8, `1.169`
   che può valere 1,169 o 1169, una colonna quasi tutta numerica con qualche valore strano, righe con un numero
   diverso di colonne. Nessun agente parte.

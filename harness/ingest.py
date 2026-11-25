@@ -43,6 +43,7 @@ PANDAS_NA_VALUES = (
 # Mancanti codificati in più, riconosciuti solo nelle colonne in cui tutto il resto è un numero.
 MISSING_CODES = ("?", "-", "--", "n.d.", "nd", "N.D.", "none", "missing")
 NEARLY_NUMERIC = 0.95  # da qui in su, una colonna con valori non numerici è ambigua: ci si ferma
+MIN_ORDERED_VALUES = 30  # sotto, una colonna in ordine lungo il file può esserlo per caso
 MAX_UNIQUE_SHARE = 0.5  # testo con più valori distinti di così: non codificabile come categoria
 SYMBOLS = ("€", "$", "£", "%")
 SENTINELS = (-9999.0, -999.0, -99.0, 999.0, 9999.0, 99999.0)
@@ -365,6 +366,7 @@ def _canonical(
         )
     out = raw.copy()
     drop: list[str] = []
+    ordered: list[str] = []
     for col in raw.columns:
         values = raw[col]
         stripped = values.str.strip()
@@ -425,10 +427,21 @@ def _canonical(
         if number is not None:
             out[col] = number
             _sentinels(col, number, actions)
+            ordered += [col] if _in_file_order(number.dropna(), len(values)) else []
             continue
         if _looks_numeric(present):
             numbers = pd.to_numeric(present)
             _sentinels(col, numbers, actions)
+            if _row_counter(numbers, len(values)) and col not in spec.known_before:
+                # Dice solo la posizione nel file: con lo split nel tempo è un sostituto del tempo.
+                drop.append(col)
+                actions.append(
+                    Action(column=col, outcome="excluded", label="contatore di riga",
+                           description="interi che crescono di 1 a ogni riga: un contatore, dice "
+                           "solo la posizione nel file; tolto dalle feature")
+                )  # fmt: skip
+                continue
+            ordered += [col] if _in_file_order(numbers, len(values)) else []
             if (numbers % 1 == 0).all() and numbers.nunique() == len(present) > 30:
                 actions.append(
                     Action(column=col, outcome="declared", label="interi tutti distinti",
@@ -472,7 +485,29 @@ def _canonical(
         actions.append(
             Action(column=None, outcome="declared", label="quasi duplicati", description=note)
         )
+    if ordered and spec.split_kind() == "random":
+        col = ordered[0]
+        actions.append(
+            Action(column=col, outcome="declared", label="file in ordine",
+                   description=f"le righe sono in ordine di {col}: se è il tempo, dichiarala come "
+                   "colonna del tempo (`time_column`), così il test sono i casi più recenti; con "
+                   "lo split casuale il risultato può essere ottimista")
+        )  # fmt: skip
     return out.drop(columns=drop)
+
+
+def _row_counter(numbers: pd.Series, rows: int) -> bool:
+    """Interi consecutivi lungo tutto il file: un target ordinato non sale mai di 1 esatto."""
+    if len(numbers) != rows or rows <= MIN_ORDERED_VALUES or not (numbers % 1 == 0).all():
+        return False
+    return bool((numbers.diff().iloc[1:] == 1).all())
+
+
+def _in_file_order(numbers: pd.Series, rows: int) -> bool:
+    """Numeri sempre crescenti (o calanti) riga dopo riga, senza vuoti: il file è ordinato."""
+    if len(numbers) != rows or numbers.nunique() <= MIN_ORDERED_VALUES:
+        return False
+    return bool(numbers.is_monotonic_increasing or numbers.is_monotonic_decreasing)
 
 
 def _time_column(col: str, values: pd.Series, spec: DataSpec, actions: list[Action]) -> pd.Series:

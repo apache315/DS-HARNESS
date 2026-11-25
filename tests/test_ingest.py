@@ -159,7 +159,7 @@ def test_columns_without_usable_information_are_excluded_and_declared(tmp_path):
     n = 60
     df = pd.DataFrame(
         {
-            "x": range(n),
+            "x": [i * 7 % n for i in range(n)],
             "country": "IT",
             "empty": "",
             "note": [f"nota numero {i}" for i in range(n)],
@@ -184,7 +184,7 @@ def test_sentinels_ids_and_duplicates_are_declared_without_changing_the_data(cle
     df = clean.copy()
     df.loc[::10, "amount"] = -999
     with_id = df.copy()
-    with_id.insert(0, "customer_id", range(1000, 1000 + len(df)))
+    with_id.insert(0, "customer_id", np.random.default_rng(0).permutation(len(df)) + 1000)
     with_id.to_csv(tmp_path / "id.csv", index=False)
     report, table = ingest_file(tmp_path / "id.csv")
     assert not report.changed and canonical_frame(table).equals(with_id)
@@ -194,6 +194,27 @@ def test_sentinels_ids_and_duplicates_are_declared_without_changing_the_data(cle
     pd.concat([df, df.iloc[:2]]).to_csv(tmp_path / "dup.csv", index=False)
     report, _ = ingest_file(tmp_path / "dup.csv")
     assert not report.changed and (None, "declared", "duplicati") in labels(report)
+
+
+def test_a_row_counter_is_excluded_and_a_file_in_time_order_is_pointed_out(clean, tmp_path):
+    """KDD-54, su IEEE: TransactionID sale di 1 a ogni riga, TransactionDT ordina il file."""
+    df = clean.copy()
+    df.insert(0, "transaction_id", range(2987000, 2987000 + len(df)))
+    df.insert(1, "seconds", np.sort(np.random.default_rng(0).integers(0, 10**6, len(df))))
+    df.to_csv(tmp_path / "t.csv", index=False)
+    report, table = ingest_file(tmp_path / "t.csv")
+    assert "transaction_id" not in table.columns and "seconds" in table.columns
+    got = labels(report)
+    assert ("transaction_id", "excluded", "contatore di riga") in got
+    assert ("seconds", "declared", "file in ordine") in got
+    hint = next(a for a in report.actions if a.label == "file in ordine")
+    assert "time_column" in hint.description
+
+    # Con uno split dichiarato l'avviso tace; detta "nota prima dell'esito" la colonna resta.
+    spec = DataSpec(time_column="seconds", known_before=["transaction_id"])
+    report, table = ingest_file(tmp_path / "t.csv", spec)
+    assert "transaction_id" in table.columns
+    assert not {"contatore di riga", "file in ordine"} & {a.label for a in report.actions}
 
 
 def test_user_exclusions_and_missing_codes(clean, tmp_path):
