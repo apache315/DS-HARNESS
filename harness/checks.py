@@ -321,6 +321,12 @@ def declared_split(run: Run) -> tuple[str, str | None]:
     return spec.split_kind(), spec.time_column or spec.group_column
 
 
+def declared_column_line(column: str | None) -> str:
+    """La riga di `scripts/prepara.py` che fissa lo split dichiarato dall'utente."""
+    what = " (l'ordine delle righe del file)" if column is None else ""
+    return f"COLUMN = {column!r}  # dichiarato dall'utente{what}: non cambiarlo"
+
+
 def _split_kind_checks(
     run: Run, df: pd.DataFrame, report: QualityReport | None, brief: Brief
 ) -> list[CheckResult]:
@@ -329,16 +335,14 @@ def _split_kind_checks(
     split = report.split if report is not None else None
     kind, column = (split.kind, split.column) if split else ("random", None)
     want = declared_split(run)
-    out = [
-        CheckResult(
-            "split come dichiarato",
-            "blocker",
-            (kind, column) == want,
-            f"dichiarato {want[0]} ({want[1] or 'ordine del file'}), fatto {kind} "
-            f"({column or 'ordine del file'})",
-            "quality_report.json",
-        )
-    ]
+    detail = (f"dichiarato {want[0]} ({want[1] or 'ordine del file'}), fatto {kind} "
+              f"({column or 'ordine del file'})")  # fmt: skip
+    if (kind, column) != want and want[0] != "random":
+        # Senza la riga esatta Gemma rifaceva lo stesso script al rimando (KDD-54).
+        line = declared_column_line(want[1]).split("  #")[0]
+        detail += f"; in scripts/prepara.py scrivi `{line}`"
+    out = [CheckResult("split come dichiarato", "blocker", (kind, column) == want, detail,
+                       "quality_report.json")]  # fmt: skip
     is_test = df["split"] == "test"
     if column is not None and column not in df.columns:
         return out + [CheckResult(f"colonna {column} presente", "blocker", False, "manca", f)]
