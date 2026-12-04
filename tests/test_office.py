@@ -1,4 +1,4 @@
-"""L'ufficio (C.4, O.1): la scena che la pagina anima, criteri 1, 3 e 4 di docs/PIANO_UFFICIO.md."""
+"""L'ufficio (C.4, O.1): la scena che la pagina anima."""
 
 import json
 from datetime import UTC, datetime

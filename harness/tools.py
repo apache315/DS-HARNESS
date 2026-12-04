@@ -277,7 +277,7 @@ def _run_python(run: Run, a: RunPythonArgs) -> str:
         raise ToolError("spazio del run esaurito: nessuno script può più essere eseguito")
     # stdout e stderr insieme restano sotto il tetto: metà ciascuno.
     seconds = script_seconds(run, a.timeout_s)
-    run.log("script_start", script=a.path, timeout_s=seconds)  # la vista dal vivo (PIANO_CLI)
+    run.log("script_start", script=a.path, timeout_s=seconds)  # per la vista dal vivo
     res = sandbox_run_python(script, run.root, seconds, max_output_chars=MAX_RESULT_CHARS // 2)
     run.log(
         "script_run",

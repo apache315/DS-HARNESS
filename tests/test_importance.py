@@ -18,7 +18,7 @@ def ranked(*means):
     return [Importance(column=f"c{i}", mean=m, std=0.01) for i, m in enumerate(means)]
 
 
-# Numeri misurati in AF.0 (PIANO_AFFIDABILITA §7): i casi più vicini alla soglia da ogni lato.
+# Numeri misurati in AF.0: i casi più vicini alla soglia da ogni lato.
 @pytest.mark.parametrize(
     ("means", "expected"),
     [

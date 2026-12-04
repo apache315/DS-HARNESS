@@ -1,4 +1,4 @@
-"""La procedura "Nuova analisi" nell'app (docs/PIANO_APP.md, A.2), con il pilota di Textual."""
+"""La procedura "Nuova analisi" nell'app, con il pilota di Textual."""
 
 import asyncio
 import subprocess

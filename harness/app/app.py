@@ -1,4 +1,4 @@
-"""L'app nel terminale (docs/PIANO_APP.md): un menu, il nome in grande, una riga per il modello.
+"""L'app nel terminale: un menu, il nome in grande, una riga per il modello.
 
 Mostra soltanto: i comandi stanno in `commands.py`, l'elenco dei run in `runs.py`, i controlli del
 modello arrivano come funzione (`run_preflight` in `cli.py`), la scelta del modello usa le regole

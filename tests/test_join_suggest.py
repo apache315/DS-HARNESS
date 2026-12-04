@@ -158,7 +158,7 @@ def test_files_in_different_folders_are_refused(tmp_path, tables):
 
 
 def test_the_preview_tells_the_truth_and_writes_nothing(tmp_path, tables):
-    """Criteri 3 e 4 di PIANO_UNIONE: numeri uguali al rapporto finale, nessun file prima."""
+    """Numeri uguali al rapporto finale, nessun file prima."""
     from harness.join import plan_join
 
     customers, orders = tables

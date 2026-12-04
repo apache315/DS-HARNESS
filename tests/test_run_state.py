@@ -1,4 +1,4 @@
-"""Stato del run da events.jsonl (CLI dal vivo, C.1): criteri 1-3 di docs/PIANO_CLI.md."""
+"""Stato del run da events.jsonl (CLI dal vivo, C.1)."""
 
 import hashlib
 import json

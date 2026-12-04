@@ -1,6 +1,6 @@
 // L'ufficio (C.4, O.2): anima la scena di harness/office.py. Qui non si decide niente:
 // posti, azioni e fumetti arrivano da /run/<id>/scene.json. Il testo del run entra nella pagina
-// solo come testo (textContent o fillText), mai come HTML. Piano: docs/PIANO_UFFICIO.md.
+// solo come testo (textContent o fillText), mai come HTML.
 "use strict";
 
 (() => {

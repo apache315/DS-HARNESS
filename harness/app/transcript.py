@@ -2,7 +2,6 @@
 
 Logica pura: da un evento di `events.jsonl` (e dallo stato letto da `RunReader`) alle righe da
 mostrare, come (testo, stile). L'app le scrive soltanto. Il testo passa da `printable`.
-Piano: docs/PIANO_APP.md, sezione 5 "Come gira il run".
 """
 
 from datetime import datetime

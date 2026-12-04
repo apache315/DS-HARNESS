@@ -1,6 +1,6 @@
 """I comandi dell'app nel terminale: elenco, completamento, lettura di una riga.
 
-Logica pura, senza schermo: l'app (`app.py`) la mostra. Piano: docs/PIANO_APP.md, sezione 5.
+Logica pura, senza schermo: l'app (`app.py`) la mostra.
 """
 
 from dataclasses import dataclass

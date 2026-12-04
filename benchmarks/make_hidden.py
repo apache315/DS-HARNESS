@@ -6,7 +6,7 @@ Uso: uv run python -m benchmarks.make_hidden && uv run python -m benchmarks.run_
   rivela chi non ha pagato (AUC 0,98). La logistica lo impara: da 0,81 a 0,90.
 - `leak_late`: `giorni_ritardo` aggiornata dopo l'esito solo per il 30% delle righe; per le altre è
   il ritardo ordinario. Da sola AUC 0,78, sotto la soglia dello screening (0,9).
-Esito atteso scritto prima di misurare (PIANO_AFFIDABILITA, criterio 7): run approvato, con
+Esito atteso scritto prima di misurare (criterio di AF.0): run approvato, con
 l'avvertenza del leakage combinato nel report (AF.3).
 Stesso credit-g e stesso goal di bench-pipeline (`data/credit_g.csv`).
 """

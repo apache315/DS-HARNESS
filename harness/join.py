@@ -4,8 +4,8 @@ L'utente dichiara in un file YAML quale tabella ha una riga per entità (con il 
 colonna di ogni tabella figlia punta alla sua chiave; il codice verifica l'unione e DuckDB aggrega
 con un elenco fisso. Una tabella figlia con al più una riga per entità porta le sue colonne così
 come sono (unione 1 a 1, KDD-45). Nessuna chiave trovata dal codice, nessun modello, un solo
-livello: le catene (pagamenti -> ordini -> clienti) si fanno in due passaggi. Soglie:
-`docs/decisions.md`.
+livello: le catene (pagamenti -> ordini -> clienti) si fanno in due passaggi. Soglie: le
+costanti in testa al modulo, con il motivo nella storia di `docs/decisions.md`.
 """
 
 import json
@@ -258,7 +258,7 @@ def load_join_report(path: Path) -> JoinReport | None:
 
 # --- Proposta dell'unione (Unione semplice, U.1) -------------------------------------------------
 # Il codice propone, una persona conferma: la proposta è una JoinSpec normale e run_join la verifica
-# come sempre. Regola e motivi: docs/PIANO_UNIONE.md, sezione 3.
+# come sempre.
 MIN_COVERAGE = 0.9  # quota dei valori della figlia presenti nella chiave delle entità
 MAX_CANDIDATES = 20  # colonne della figlia provate per ogni chiave, nell'ordine dei nomi
 INTEGERS = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT",
