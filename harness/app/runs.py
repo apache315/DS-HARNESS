@@ -4,7 +4,7 @@ Non apre mai `events.jsonl`: in `runs/` ci sono migliaia di run, quasi tutti di 
 viene da data e ora nel nome (`20261124-101451-…`, anche dopo un prefisso come `bench-`), non dal
 nome intero: i prefissi dei benchmark finirebbero davanti ai run dell'utente. Da `run.json` il nome
 del file, da `state.json` obiettivo ed esito, da `metrics.json` il risultato. Un JSON illeggibile
-vale come mancante. Piano: docs/PIANO_APP.md, sezione 5 e ridisegno della home.
+vale come mancante.
 """
 
 import json

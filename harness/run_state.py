@@ -4,7 +4,7 @@ Separato dalla grafica e testabile: `RunReader(root).update() -> RunState`. Legg
 nuove del log a ogni giro; una riga a metà (scritta mentre si legge) aspetta il giro dopo. Non
 scrive niente nel run: apre i file in sola lettura e non usa `Run`, che può creare cartelle.
 Da `state.json` prende le verifiche e l'esito, da `metrics.json` il risultato; i nomi e le
-dimensioni dei file vengono da `artifacts/` e `scripts/`. Piano: docs/PIANO_CLI.md, sezione 3.
+dimensioni dei file vengono da `artifacts/` e `scripts/`.
 """
 
 import json

@@ -718,7 +718,7 @@ class Handler(BaseHTTPRequestHandler):
     def _join_suggestion(self, job: Path) -> None:
         """Alla prima apertura del passo 2: la proposta del codice diventa le scelte dei menu.
 
-        Si salvano solo nomi di colonne e motivi, mai dati (U.1, PIANO_UNIONE).
+        Si salvano solo nomi di colonne e motivi, mai dati.
         """
         paths = _read_json(job / "tables.json")
         slots = [s for s in JOIN_SLOTS if s in paths]

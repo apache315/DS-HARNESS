@@ -3,7 +3,7 @@
 Comandi: `run` (pipeline completa su un CSV), `resume` (riprende un run interrotto), `run-agent`
 (un solo agente), `doctor` (controlla che sandbox, server e modello siano pronti).
 Uso: uv run python cli.py run --data dati.csv --goal "Prevedi ..."; in un terminale `cli.py` da
-solo apre l'app (docs/PIANO_APP.md), e `run`, `resume` e `watch` si seguono lì.
+solo apre l'app, e `run`, `resume` e `watch` si seguono lì.
 """
 
 import argparse
@@ -208,7 +208,7 @@ def check_csv(path: Path) -> str | None:
     """Un problema del file spiegato subito; formato, codifica e valori li controlla l'ingresso."""
     if path.is_dir():
         return (f"{path} è una cartella: serve un solo CSV con una riga per entità da prevedere; "
-                "se hai più tabelle uniscile prima con `cli.py join` (docs/GUIDA.md)")  # fmt: skip
+                "se hai più tabelle uniscile prima con `cli.py join` (docs/GUIDE.md)")  # fmt: skip
     if not path.is_file():
         return f"file non trovato: {path}"
     if path.suffix.lower() != ".csv":
@@ -522,7 +522,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
         "--spec",
         type=Path,
         help="file YAML con ciò che il codice non può sapere: encoding, delimiter, decimal, "
-        "na_values, exclude, date_format (vedi docs/GUIDA.md)",
+        "na_values, exclude, date_format (vedi docs/GUIDE.md)",
     )
     r.add_argument(
         "--run-id", type=_run_id, help="nome della cartella del run (di solito automatico)"
@@ -538,7 +538,7 @@ def main(argv: list[str] | None = None, client: ModelClient | None = None) -> in
     j = sub.add_parser("join", help="unisce più CSV con chiavi dichiarate (una riga per entità)")
     j.add_argument("files", type=Path, nargs="*", help="senza --spec: la tabella con una riga per "
                    "entità, poi le collegate; propone unione.yaml accanto")  # fmt: skip
-    j.add_argument("--spec", type=Path, help="file YAML: entità, chiave, tabelle figlie (GUIDA)")
+    j.add_argument("--spec", type=Path, help="file YAML: entità, chiave, tabelle figlie (GUIDE)")
     j.add_argument("--out", type=Path, help="con --spec: il CSV da scrivere, poi da usare con run")
     j.add_argument("--preview", action="store_true", help="con --spec: mostra cosa farebbe "
                    "l'unione, senza scrivere niente")  # fmt: skip

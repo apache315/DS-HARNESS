@@ -27,7 +27,7 @@ def test_data_files_are_never_opened_for_the_preview(tmp_path):
 
 
 def test_reading_a_long_log_costs_only_the_new_lines(tmp_path):
-    """A ogni giro si leggono solo le righe nuove (criterio 9 di docs/PIANO_APP.md)."""
+    """A ogni giro si leggono solo le righe nuove."""
     line = {"kind": "tool_call", "tool": "query_duckdb", "args": {"sql": "SELECT 1"}, "ok": True,
             "duration_s": 0.1, "result_preview": "x" * 400, "ts": NOW.isoformat()}  # fmt: skip
     (tmp_path / "events.jsonl").write_text((json.dumps(line) + "\n") * 20_000)

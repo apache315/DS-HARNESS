@@ -3,7 +3,7 @@
 Dopo la preparazione l'harness guarda il train di `clean.parquet` e decide con regole scritte; le
 scelte vanno in `artifacts/toolbox.json`, entrano già compilate nello script del Modeler, una
 verifica controlla che `metrics.json` le rispetti e il report le spiega con le frasi qui sotto.
-Ogni regola è entrata con una misura (docs/PIANO_PRODOTTO.md, sezione 10, P.1):
+Ogni regola è entrata con una misura (docs/decisions.md, 2026-11-25):
 
 - classi sbilanciate: probabilità naturali, nessun peso né caso finto (falsano la calibrazione);
 - pochi dati: validazione incrociata ripetuta, il rumore del confronto tra modelli si dimezza;

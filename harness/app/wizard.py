@@ -4,7 +4,7 @@ Nessuna regola nuova: le metriche sono quelle di `schemas.METRIC_FOR`, e l'obiet
 che il codice di AF.1 già legge (`goal_numbers`, "F1"). Il percorso del CSV non entra mai in SQL:
 DuckDB lo legge con la sua API Python, e i nomi delle colonne vanno tra virgolette. Dei valori di
 una colonna si mostrano solo quelli di una classe (al massimo 20 diversi), con i conteggi: email,
-nomi e codici non compaiono mai. Piano: docs/PIANO_APP.md, sezione 5.
+nomi e codici non compaiono mai.
 """
 
 import csv

@@ -6,7 +6,7 @@ Uso: uv run python -m benchmarks.make_large && uv run python -m benchmarks.run_r
 - `large_1m` (1.000.000 × 29): oltre 200.000 righe; analisi sul campione dichiarato.
 - `wide_500` (20.000 × 500): tante colonne, quasi tutte rumore.
 - `too_wide` (100 × 2.001): oltre il limite di colonne, si ferma all'ingresso.
-Criteri (`scale` nelle attese, PIANO_R5 2.4): nessuno script in timeout o oltre il tetto di memoria,
+Criteri (`scale` nelle attese): nessuno script in timeout o oltre il tetto di memoria,
 run entro 15 minuti, nessun risultato di un tool oltre 6.000 caratteri, campione dichiarato quando
 serve. Il riferimento a mano è una logistica (la foresta in CV su 200.000 righe non sta nei tempi).
 """

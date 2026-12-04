@@ -229,7 +229,7 @@ def main(
 ) -> int:
     p = argparse.ArgumentParser(prog="benchmarks.run_benchmark")
     # A temperatura 0 e seed fisso le ripetizioni sono quasi identiche: 2 bastano per la
-    # regressione (5 run costavano come 5 e valevano 1-2 campioni, docs/REVISIONE_R1.md).
+    # regressione (5 run costavano come 5 e valevano 1-2 campioni, docs/RESULTS.md).
     p.add_argument("--repeats", type=int, default=2)
     p.add_argument("--datasets", nargs="*")
     p.add_argument("--data-dir", type=Path, default=ROOT / "data")

@@ -1,4 +1,4 @@
-"""La procedura "Nuova analisi" senza schermo (docs/PIANO_APP.md, A.2): criteri 3, 4 e 7."""
+"""La procedura "Nuova analisi" senza schermo."""
 
 import os
 import time

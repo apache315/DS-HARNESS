@@ -1,11 +1,11 @@
 # kdd-agents
 
-Dai un file CSV e una domanda, per esempio "prevedi chi non ripagherà il prestito". Quattro agenti basati su
-un modello linguistico preparano i dati, addestrano e confrontano modelli e scrivono un report. Ogni numero
-viene da codice eseguito, non dal modello; il codice scritto dagli agenti gira in una sandbox; il tuo file
-non viene mai modificato. Con un modello locale tutto resta sul tuo computer.
+*[Leggi in italiano](README.it.md)*
 
-Alla fine di un'analisi (di solito 2-4 minuti) l'app mostra il risultato, e il report completo è a un tasto:
+Give it a CSV file and a question, such as "predict which applicants will default on their loan".
+LLM agents prepare the data, train and compare models, and write a report. Every number in that report
+comes from code that actually ran, not from the language model; the code the agents write runs in a
+sandbox; your file is never modified. With a local model, nothing leaves your computer.
 
 ```
 ✓ Approvato · 3:12 · 45.908 token
@@ -15,131 +15,118 @@ baseline         0,500 · soglia 0.75: non conclusivo, l'intervallo la contiene
 modello          random_forest
 ```
 
-## Che problemi risolve
+*The end of a run on credit-g: test ROC-AUC with its 95% interval, the baseline, and a verdict that says
+the 0.75 target is not reached with confidence. The interface and the reports are in Italian.*
 
-| Problema | Esempio | Metrica |
+## Why it is built this way
+
+LLM agents for data science fail in two ways: they make mistakes, and they report results that look better
+than they are. A small local model makes the first more likely; a confident report makes the second
+dangerous. The design follows from that.
+
+- **The orchestrator is deterministic code, not an LLM.** A state machine runs
+  `PLAN → PREPARE → MODEL → REPORT`; it decides what happens next from the results of checks, not from
+  what an agent says.
+- **Checks live in code, not in prompts.** After each stage, `harness/checks.py` verifies the artifacts:
+  no rows shared between train and test, leakage screening, a baseline, a model selected by
+  cross-validation and not on the test set, test results consistent with the CV, report numbers equal to
+  the computed ones. A failed `blocker` sends the work back to the responsible agent (up to 3 times);
+  no prompt can approve it.
+- **Agents write scripts; the harness runs them.** Numeric artifacts (`metrics.json`, `clean.parquet`) can
+  only be written by scripts executed in the sandbox, so a model cannot type a number into a result.
+- **Agents talk only through files validated with pydantic.** Each agent starts with a clean context.
+- **An agent is a configuration file**, not a class: one loop, five `agents/*.md` files.
+- **Everything is logged** to `events.jsonl` (tokens, time, every tool call), and optimisations start from
+  a number in those logs, not from a guess.
+
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## What it has been measured on
+
+Benchmarks with planted defects (leakage, duplicates, no signal, prompt injection in the data, dirty and
+ambiguous CSVs, personal data, combined leakage across two columns), public datasets (UCI Adult, Bank
+Marketing, scikit-learn's diabetes and wine) against hand-made references, and tables up to 1 million rows
+and 500 columns.
+
+- The latest full regression with local Gemma: **101 runs, 0 agent failures, 0 infrastructure errors.**
+- Three models of different families and sizes (Gemma 4 26B locally, Nemotron Ultra 550B and Nemotron Super
+  120B via API) reach **the same outcomes** on the same benchmarks: the result depends on the code checks,
+  not on the model.
+- An LLM reviewer (the Evaluator agent) caught a model selected on the test set in 1 run of 5 and training
+  on the test set in 4 of 5. Two deterministic checks that replaced it stop 16 of the 18 runs where the
+  defect changed the numbers, with no false alarm on 50 clean runs. The Evaluator is off by default.
+
+Numbers, method and known gaps are in [docs/RESULTS.md](docs/RESULTS.md); the decisions behind them, with
+the alternatives that were rejected, in [docs/decisions.md](docs/decisions.md).
+
+## What it solves
+
+| Problem | Example | Metric |
 |---|---|---|
-| Due classi | "Il cliente abbandona? (colonna churn = yes)" | ROC-AUC |
-| Più classi | "Quale varietà di vino? (colonna cultivar)" | F1 macro |
-| Un numero | "Quanto costerà la casa? (colonna price)" | R² |
+| Two classes | "Will the customer churn? (column churn = yes)" | ROC-AUC |
+| Several classes | "Which grape variety? (column cultivar)" | macro F1 |
+| A number | "What will the house cost? (column price)" | R² |
 
-Serve una tabella: una riga per ciò che vuoi prevedere, una colonna per variabile, compresa quella da
-prevedere. Non fa clustering, serie temporali, testo o immagini. Se i dati sono in più file (clienti e
-ordini) il programma ti aiuta a unirli: vedi la [guida](docs/GUIDA.md#più-tabelle-per-esempio-clienti-e-ordini).
+It needs one table with one row per thing to predict. It does not do clustering, time series, text or
+images. Data split across files (customers and orders) can be joined first with declared keys:
+see the [guide](docs/GUIDE.md#several-tables).
 
-## Cosa serve
+## Requirements
 
-- **Un Mac**: la sandbox usa `sandbox-exec`, che c'è solo su macOS.
-- **[uv](https://docs.astral.sh/uv/)**: `brew install uv` (installa da sé Python 3.12).
-- **Un modello.** Il progetto è provato con [Unsloth Studio](https://unsloth.ai) e
-  `unsloth/gemma-4-26B-A4B-it-qat-GGUF`, contesto 8192 token, circa 24 GB di RAM. Vanno bene anche Ollama,
-  LM Studio, llama.cpp o vLLM sul computer, oppure un servizio in cloud (Anthropic, OpenAI, Google e altri)
-  solo per dati pubblici: vedi [Usare un altro modello](docs/GUIDA.md#usare-un-altro-server-o-modello).
+- **macOS**: the sandbox uses `sandbox-exec`.
+- **[uv](https://docs.astral.sh/uv/)**: `brew install uv` (it installs Python 3.12 by itself).
+- **A model.** Tested with [Unsloth Studio](https://unsloth.ai) and `unsloth/gemma-4-26B-A4B-it-qat-GGUF`,
+  8,192-token context, about 24 GB of RAM. Ollama, LM Studio, llama.cpp or vLLM work the same way; a cloud
+  provider (Anthropic, OpenAI, Google and others) works too, for public data only.
 
-## Installazione
+## Quick start
 
 ```bash
-git clone <indirizzo del repository> kdd-agents
+git clone <repository URL> kdd-agents
 cd kdd-agents
 uv sync
+make doctor          # sandbox, server, model, context: every line should say [ok]
+uv run python cli.py # the terminal app: choose "Nuova analisi"
 ```
 
-Apri il server del modello (con Unsloth Studio: apri l'app, carica Gemma con contesto 8192 e attiva l'API sulla
-porta 8888), poi controlla che sia tutto pronto:
+To try it without your own data:
 
 ```bash
-make doctor
+uv run python -m benchmarks.make_general   # writes benchmarks/data/general/{diabetes,wine}.csv
+uv run python cli.py run --data benchmarks/data/general/wine.csv \
+  --goal "Prevedi la varietà del vino (colonna cultivar, tre classi)."
 ```
 
-Devono risultare tutti `[ok]`. Se una riga è `[KO]`, subito sotto c'è scritto come risolvere.
+Everything a run did is in `runs/<id>/`: the scripts that ran, the prepared data, the metrics, the HTML
+report and the log of every step. You can rerun the scripts to check the numbers.
 
-## La prima analisi
+There is also a local web page (`make ui`, or double-click `Avvia kdd-agents.command`). All the options are
+in the [guide](docs/GUIDE.md).
+
+## Limits
+
+- **Leakage detection is statistical.** A column that alone nearly contains the answer stops the stage; one
+  or two columns that carry most of the result give a warning. Only someone who knows the data can tell
+  leakage from a strong real signal, so the app asks which columns are known only after the outcome.
+- **"Approved" means correct in the ways the code can check**, not fit for your purpose.
+- **Rows of the same entity** without a declared group column can end up in both train and test and inflate
+  the result: declare `group_column`.
+- **macOS only**, because of the sandbox; it is not a container.
+
+## Development
 
 ```bash
-uv run python cli.py
+make check            # ruff, formatting and 775 tests; no model calls (recorded responses)
+make bench-pipeline   # full pipeline on planted defects (Gemma, ~11 min)
 ```
 
-Si apre l'app nel terminale, con una riga sullo stato del modello e un menu da usare con le frecce e Invio.
-Scegli **Nuova analisi** e rispondi alle domande, una per volta (Esc torna indietro):
+The benchmarks and what each one measures are listed in [docs/RESULTS.md](docs/RESULTS.md#benchmarks).
+Conventions for working on the code are in [CLAUDE.md](CLAUDE.md).
 
-1. quale file;
-2. cosa vuoi prevedere: accanto a ogni colonna un riassunto dei suoi valori;
-3. con due classi, quale caso vuoi trovare (per esempio `bad`);
-4. quali colonne si conoscono solo **dopo** l'esito: l'app mostra le più legate a ciò che vuoi prevedere, e
-   quelle che segni non arrivano al modello;
-5. il risultato minimo, se ne hai uno (per esempio 0.75);
-6. con due classi, come scegliere a chi dare l'allarme (massimo F1 o costi);
-7. dichiarazioni facoltative: tempo, gruppi, colonne da escludere.
-
-Poi rileggi l'obiettivo, che puoi modificare, e scegli **Avvia l'analisi**. Mentre lavora l'app mostra chi sta
-facendo cosa; alla fine la scheda del risultato e un menu per aprire il report. Puoi chiudere l'app con
-`ctrl-d`: l'analisi continua e la ritrovi in **Analisi passate**.
-
-Per provare senza dati tuoi:
-
-```bash
-uv run python -m benchmarks.make_general      # scrive benchmarks/data/general/{diabetes,wine}.csv
 ```
-
-e in Nuova analisi scegli `wine.csv`, colonna `cultivar`.
-
-Lo stesso dalla riga di comando, senza domande:
-
-```bash
-uv run python cli.py run --data percorso/del/tuo.csv \
-  --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."
+cli.py          run, resume, watch, join, run-agent, ui, doctor
+harness/        loop, orchestrator, checks, sandbox, ingest, pii, report, terminal app, local page
+agents/         planner, data_engineer, modeler, evaluator, reporter (+ reference scripts)
+benchmarks/     dataset generators with planted defects, runners, expected outcomes
+tests/          unit, contracts, loop replay, security suite, app
 ```
-
-Chi preferisce il browser fa doppio clic su `Avvia kdd-agents.command` nella cartella del progetto. Tutte le
-strade portano allo stesso run: vedi la [guida](docs/GUIDA.md).
-
-## Leggere il risultato
-
-| Esito | Cosa vuol dire |
-|---|---|
-| **approvato** | il modello supera la baseline e tutte le verifiche automatiche |
-| **non convergente** | dopo i tentativi di correzione non c'è un modello utile: spesso i dati non contengono segnale. È un risultato, non un errore |
-| **dati non accettati** | il file ha un'ambiguità che il programma non vuole indovinare (una codifica, un separatore dei decimali): ti dice cosa dichiarare |
-| **interrotto** | un agente non è riuscito a finire; si riprende con `uv run python cli.py resume --run runs/<id>` |
-
-- **Il numero** viene con un intervallo (IC95%): se contiene la soglia, il risultato non è conclusivo.
-- **La baseline** è chi non guarda i dati (la classe più frequente, la media): un modello che non la supera non
-  serve.
-- **Il report** (`runs/<id>/artifacts/report.html`) dice cosa è stato fatto ai dati e perché, quali colonne sono
-  state tolte, le verifiche e i limiti. Le avvertenze sono domande per te: per esempio "queste colonne reggono da
-  sole il risultato: erano note prima dell'esito?".
-- **Tutto il lavoro** è in `runs/<id>/`: gli script eseguiti, i dati preparati, le metriche, il registro di ogni
-  passo. Puoi rieseguire gli script per verificare i numeri.
-
-## Da sapere prima di fidarsi
-
-- **Le verifiche sono automatiche e sempre attive:** train e test senza righe in comune, colonne che contengono
-  quasi la risposta (leakage), baseline, modello scelto senza guardare il test, numeri del report uguali a quelli
-  calcolati.
-- **Il leakage lo riconosci tu.** Il codice trova le colonne sospettamente forti, ma non sa se erano note al
-  momento della decisione: per questo te lo chiede.
-- **"Approvato" non vuol dire "adatto al tuo scopo"**: vuol dire corretto nei modi che il codice sa controllare.
-- **Dati personali** (codice fiscale, IBAN, email, telefono, nomi…) sono tolti prima che li veda qualunque modello;
-  con un modello in cloud l'app ti mostra cosa resta e chiede conferma prima di inviare.
-- **Con poche righe** l'intervallo è largo: leggilo sempre.
-
-Il resto (le dichiarazioni con `--spec`, più tabelle, dati personali, altri modelli, sicurezza, limiti) è nella
-[guida](docs/GUIDA.md).
-
-## Per chi sviluppa
-
-```bash
-make check            # ruff e test, nessuna chiamata al modello
-make bench-pipeline   # pipeline su dati con difetti piantati (Gemma, ~11 min)
-make bench-general    # diabetes e wine contro riferimenti fatti a mano (~6 min)
-make bench-real       # CSV sporchi e ambigui: gestiti, oppure rifiutati e poi dichiarati (~35 min)
-make bench-public     # Adult e Bank Marketing di UCI dal file originale (~12 min)
-make bench-relational # clienti e ordini uniti con join, e la stessa tabella unita a mano (~7 min)
-make bench-pii        # dati personali finti, mascherati e mai nei file del run
-make bench-hidden     # leakage nascosto: una coppia di colonne, una colonna aggiornata dopo l'esito (~5 min)
-make bench-toolbox    # scelte di metodo: valori lontanissimi, frodi rare, il controllo pulito (~5 min)
-make bench-large      # 150.000 righe, 1 milione (campione), 500 e 2.001 colonne (~15 min)
-```
-
-Piano e architettura: [docs/PLAN.md](docs/PLAN.md). Decisioni con motivazioni: [docs/decisions.md](docs/decisions.md).
-Storia fino a R3: [docs/REPORT.md](docs/REPORT.md). Convenzioni: [CLAUDE.md](CLAUDE.md).

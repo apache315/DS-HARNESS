@@ -6,7 +6,7 @@ da soli, con python-stdnum per i checksum. Telefono, nome, indirizzo e targa han
 comuni: servono anche il nome della colonna, da un elenco chiuso, e i valori della forma giusta.
 Azioni: la colonna è tolta, oppure, se è la colonna dei gruppi, ogni valore diventa uno pseudonimo
 HMAC-SHA-256 con una chiave creata nel run e mai scritta (la chiave transitoria di Google DLP).
-Nei risultati nessun valore: solo nomi di colonna, tipi e quote. Soglie: `docs/decisions.md`.
+Nei risultati nessun valore: solo nomi di colonna, tipi e quote. Soglie: le costanti del modulo.
 Interfaccia: `detect(raw, spec, missing) -> list[PiiFinding]`, `apply(raw, findings, key, missing)`.
 """
 

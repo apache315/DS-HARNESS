@@ -1,4 +1,4 @@
-"""Il run dentro l'app (docs/PIANO_APP.md, A.3): storico, riga viva, scheda del risultato."""
+"""Il run dentro l'app: storico, riga viva, scheda del risultato."""
 
 import json
 from datetime import UTC, datetime

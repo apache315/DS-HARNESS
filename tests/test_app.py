@@ -1,4 +1,4 @@
-"""L'app nel terminale (docs/PIANO_APP.md, fase A.1 e ridisegno della home)."""
+"""L'app nel terminale (fase A.1 e home)."""
 
 import asyncio
 import json

@@ -3,7 +3,7 @@
 `scene(state, now) -> dict` traduce un `RunState` (letto da `run_state.RunReader`) in posti,
 azioni e fumetti, in JSON per la pagina. Un omino lavora solo se il suo agente è la fase in corso:
 niente animazioni "occupate per finta". Il testo che viene da agenti e dati passa da `printable`,
-e la pagina lo inserisce solo come testo. Piano: docs/PIANO_UFFICIO.md, sezione 4.
+e la pagina lo inserisce solo come testo.
 """
 
 from datetime import datetime

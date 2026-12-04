@@ -359,7 +359,7 @@ class ImportanceReport(BaseModel):
 
 
 # Leakage combinato (AF.3): numeri fissati in AF.0, ognuno a metà tra il caso pulito più vicino e
-# il caso piantato più debole su 22 dataset e 5 seed (PIANO_AFFIDABILITA, sezione 7).
+# il caso piantato più debole su 22 dataset e 5 seed.
 LEAK_MIN_DROP = 0.17  # la metrica persa mescolando la colonna (o la coppia, sommata)
 LEAK_ALONE_BY = 3.0  # una colonna: almeno 3 volte la seconda
 LEAK_PAIR_SIMILAR = 0.7  # una coppia: la più debole almeno il 70% della più forte
