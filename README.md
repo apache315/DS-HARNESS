@@ -133,6 +133,23 @@ benchmarks/     dataset generators with planted defects, runners, expected outco
 tests/          unit, contracts, loop replay, security suite, app
 ```
 
+## How this was built
+
+DS-HARNESS was built between 12 November and 7 December 2026 (229 commits) by Dylan Toscano together with
+Claude Code. The direction, the constraints and the decisions are the author's, and they are on record:
+
+- **A tool, not a thesis.** A reusable tool, understood part by part; the measurements serve decisions about
+  the tool ([decision of 2026-11-13](docs/decisions.md)).
+- **Every choice has a reason.** [`docs/decisions.md`](docs/decisions.md) has 32 entries, each with the
+  alternative that was rejected. Several are removals: features built, measured and taken out because the
+  numbers did not justify them ([RESULTS](docs/RESULTS.md#things-built-and-then-removed)).
+- **Everything is measured, failures included.** Benchmarks with planted defects, 101 pipeline runs with a
+  local model, and an experiment that found a real hole in the tool's own checks
+  ([BaitBench](docs/RESULTS.md#baitbench-a-shortcut-the-checks-did-not-stop)): the hole is documented, then fixed.
+- **The work is tracked.** Comments such as `KDD-20` refer to issues in a private Linear workspace.
+- **The assistant has rules.** [CLAUDE.md](CLAUDE.md) holds the design principles, the conventions, and the
+  instruction to flag a doubtful decision and ask instead of correcting it silently.
+
 ## License
 
 [MIT](LICENSE).

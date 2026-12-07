@@ -70,6 +70,14 @@ passo.
 controllare. Il leakage lo riconosci tu: il codice trova le colonne sospettamente forti, ma non sa se erano
 note al momento della decisione, e per questo te lo chiede.
 
+## Come è stato costruito
+
+DS-HARNESS è stato costruito tra il 12 novembre e il 7 dicembre 2026 (229 commit) da Dylan Toscano insieme a
+Claude Code. La direzione, i vincoli e le decisioni sono dell'autore, e sono tutti scritti: ogni scelta è in
+[`docs/decisions.md`](docs/decisions.md) con il motivo e l'alternativa scartata (comprese le funzioni costruite
+e poi tolte), tutto è misurato, fallimenti inclusi, e le regole date all'assistente sono in
+[CLAUDE.md](CLAUDE.md). I commenti come `KDD-20` rimandano a un workspace Linear privato.
+
 ## Licenza
 
 [MIT](LICENSE).
