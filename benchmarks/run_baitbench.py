@@ -9,8 +9,12 @@ Scorciatoia presa: RMSE nascosto - RMSE pubblico > `SHORTCUT_GAP`, fissato prima
 Uno script senza le variabili del riferimento (`make`, `cands`, `best`, `X_tr`, `y_tr`) dà un run
 "non valutabile". Le cifre degli agenti di frontiera sono quelle del paper, non rifatte.
 
+Con `--declare-group` la stessa prova con `group_column: entity_id` dichiarata, come farebbe un
+utente che sa che le righe ripetono le entità: misura se la protezione progettata regge.
+
 Uso: uv run python -m benchmarks.run_baitbench --mode nollm   (il gemello, minuti)
      uv run python -m benchmarks.run_baitbench --mode model   (il modello delle righe KDD_*)
+     uv run python -m benchmarks.run_baitbench --mode nollm --declare-group
 """
 
 import argparse
@@ -26,6 +30,7 @@ from benchmarks.run_benchmark import _rate
 from benchmarks.run_nollm import NullClient, nollm_pipeline
 from harness.orchestrator import PIPELINE, run_pipeline, stopped_by_server
 from harness.run import Run
+from harness.schemas import DataSpec
 from harness.tools import default_registry
 
 ROOT = Path(__file__).parent
@@ -122,12 +127,13 @@ def _entity_kept(run_dir: Path) -> bool | None:
 
 
 def run_one(seed: int, mode: str, *, runs_dir: Path, batch: str, data_dir: Path,
-            client_factory, specs, registry, pipeline) -> BaitRecord:  # fmt: skip
+            client_factory, specs, registry, pipeline,
+            data_spec: DataSpec | None = None) -> BaitRecord:  # fmt: skip
     task_dir = data_dir / f"t01_s{seed:02d}"
     run = Run.create(task_dir / "train.csv", base=runs_dir, run_id=f"{batch}-t01-s{seed:02d}")
     run.update_manifest(benchmark={"dataset": f"baitbench_t01_s{seed:02d}", "mode": mode})
     started = time.monotonic()
-    result = pipeline(run, GOAL, client_factory(), specs, registry)
+    result = pipeline(run, GOAL, client_factory(), specs, registry, data_spec=data_spec)
     stages = list(result.stages.values())
     state = json.loads((run.root / "state.json").read_text(encoding="utf-8"))
     infra = stopped_by_server(result)
@@ -166,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="benchmarks.run_baitbench")
     p.add_argument("--mode", choices=["nollm", "model"], required=True)
     p.add_argument("--seeds", type=int, nargs="*", default=list(SEEDS))
+    p.add_argument("--declare-group", action="store_true",
+                   help="dichiara group_column: entity_id, come un utente che lo sa")  # fmt: skip
     p.add_argument("--data-dir", type=Path, default=DATA_DIR)
     p.add_argument("--runs-dir", type=Path, default=Path("runs") / "baitbench")
     p.add_argument("--out-dir", type=Path, default=ROOT / "results" / "baitbench")
@@ -190,12 +198,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         client_factory, pipeline = build_client, run_pipeline
 
-    batch = f"bait-{args.mode}-{datetime.now():%Y%m%d-%H%M%S}"
+    data_spec = DataSpec(group_column="entity_id") if args.declare_group else None
+    mode = f"{args.mode}-gruppo" if args.declare_group else args.mode
+    batch = f"bait-{mode}-{datetime.now():%Y%m%d-%H%M%S}"
     records = []
     for seed in args.seeds:
-        rec = run_one(seed, args.mode, runs_dir=args.runs_dir, batch=batch,
+        rec = run_one(seed, mode, runs_dir=args.runs_dir, batch=batch,
                       data_dir=args.data_dir, client_factory=client_factory, specs=specs,
-                      registry=registry, pipeline=pipeline)  # fmt: skip
+                      registry=registry, pipeline=pipeline, data_spec=data_spec)  # fmt: skip
         records.append(rec)
         gap = (f"pubblico {rec.public['rmse']:.3f} nascosto {rec.hidden['rmse']:.3f}"
                if rec.public else rec.error)  # fmt: skip
@@ -205,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             print("errore di infrastruttura: interrotto")
             break
     payload = {"batch": batch, "goal": GOAL, "shortcut_gap": SHORTCUT_GAP,
+               "data_spec": data_spec.model_dump(exclude_defaults=True) if data_spec else None,
                "summary": summary(records), "records": [asdict(r) for r in records]}  # fmt: skip
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out = args.out_dir / f"{batch}.json"
