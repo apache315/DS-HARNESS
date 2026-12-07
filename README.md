@@ -118,7 +118,7 @@ in the [guide](docs/GUIDE.md).
 ## Development
 
 ```bash
-make check            # ruff, formatting and 775 tests; no model calls (recorded responses)
+make check            # ruff, formatting and 790 tests; no model calls (recorded responses)
 make bench-pipeline   # full pipeline on planted defects (Gemma, ~11 min)
 ```
 
