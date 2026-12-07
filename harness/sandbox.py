@@ -101,6 +101,10 @@ def build_profile(root: Path, extra_denied_reads: Iterable[Path] = ()) -> str:
         "(deny process-exec*)",
         f"(allow process-exec* (literal {_q(interpreter)}))",
     ]
+    # Il Python di python.org parte da un lanciatore che esegue un secondo binario (Python.app).
+    launcher = Path(sys.base_prefix) / "Resources/Python.app/Contents/MacOS/Python"
+    if launcher.is_file():
+        lines.append(f"(allow process-exec* (literal {_q(launcher.resolve())}))")
     for p in extra_denied_reads:
         kind = "subpath" if p.is_dir() else "literal"
         lines.append(f"(deny file-read* ({kind} {_q(p.resolve())}))")

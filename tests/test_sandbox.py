@@ -173,3 +173,15 @@ def test_refuses_to_run_without_sandbox(run, monkeypatch):
     monkeypatch.setattr("harness.sandbox.sandbox_available", lambda: False)
     with pytest.raises(SandboxUnavailableError):
         execute(run, "print(1)")
+
+
+def test_profile_allows_the_launcher_of_a_framework_python(tmp_path, monkeypatch):
+    """Il Python di python.org esegue un secondo binario: senza permesso gli script non partono."""
+    launcher = tmp_path / "py" / "Resources/Python.app/Contents/MacOS/Python"
+    launcher.parent.mkdir(parents=True)
+    launcher.touch()
+    monkeypatch.setattr("sys.base_prefix", str(tmp_path / "py"))
+    profile = build_profile(tmp_path.resolve() / "run")
+    assert f'(allow process-exec* (literal "{launcher.resolve()}"))' in profile
+    monkeypatch.setattr("sys.base_prefix", str(tmp_path / "altro"))
+    assert "Python.app" not in build_profile(tmp_path.resolve() / "run")
