@@ -1,13 +1,15 @@
 # DS-HARNESS
 
-**An agent harness for tabular data science: LLM agents do the work, deterministic code checks it.**
+[![check](https://github.com/apache315/DS-HARNESS/actions/workflows/check.yml/badge.svg)](https://github.com/apache315/DS-HARNESS/actions/workflows/check.yml)
 
-*[Leggi in italiano](README.it.md)*
+**Un harness di agenti per la data science su dati tabellari: gli LLM lavorano, il codice deterministico verifica.**
 
-Give it a CSV file and a question, such as "predict which applicants will default on their loan".
-LLM agents prepare the data, train and compare models, and write a report. Every number in that report
-comes from code that actually ran, not from the language model; the code the agents write runs in a
-sandbox; your file is never modified. With a local model, nothing leaves your computer.
+*[Read in English](README.en.md)*
+
+Dai un file CSV e una domanda, per esempio "prevedi chi non ripagherà il prestito". Gli agenti, basati su un
+modello linguistico, preparano i dati, addestrano e confrontano modelli e scrivono un report. Ogni numero
+viene da codice eseguito, non dal modello; il codice scritto dagli agenti gira in una sandbox; il tuo file
+non viene mai modificato. Con un modello locale tutto resta sul tuo computer.
 
 ```
 ✓ Approvato · 3:12 · 45.908 token
@@ -17,144 +19,177 @@ baseline         0,500 · soglia 0.75: non conclusivo, l'intervallo la contiene
 modello          random_forest
 ```
 
-*The end of a run on credit-g: test ROC-AUC with its 95% interval, the baseline, and a verdict that says
-the 0.75 target is not reached with confidence. The interface and the reports are in Italian.*
+*La fine di un run su credit-g: ROC-AUC sul test con il suo intervallo al 95%, la baseline e un verdetto che
+dice che la soglia 0.75 non è raggiunta con certezza.*
 
-![The page's office view of a finished run on credit-g: the agents at their desks, the stages with their timings and the verdict](docs/img/office.png)
+![La vista "ufficio" della pagina locale su un run concluso su credit-g: gli agenti alle scrivanie, le fasi con i tempi e l'esito](docs/img/office.png)
 
-*The local page shows a run as an office: one desk per agent (the Evaluator is off by default), the stages
-with their timings on the board, and the verdict at the end.*
+*La pagina locale mostra un run come un ufficio: una scrivania per agente (l'Evaluator è spento di default),
+le fasi con i tempi sulla lavagna e l'esito alla fine.*
 
-## Why it is built this way
+L'interfaccia e i report sono in italiano; la documentazione di dettaglio è in inglese:
+[guida](docs/GUIDE.md), [architettura](docs/ARCHITECTURE.md), [risultati](docs/RESULTS.md),
+[decisioni](docs/decisions.md).
 
-LLM agents for data science fail in two ways: they make mistakes, and they report results that look better
-than they are. A small local model makes the first more likely; a confident report makes the second
-dangerous. The design follows from that.
+## Perché è fatto così
 
-- **The orchestrator is deterministic code, not an LLM.** A state machine runs
-  `PLAN → PREPARE → MODEL → REPORT`; it decides what happens next from the results of checks, not from
-  what an agent says.
-- **Checks live in code, not in prompts.** After each stage, `harness/checks.py` verifies the artifacts:
-  no rows shared between train and test, leakage screening, a baseline, a model selected by
-  cross-validation and not on the test set, test results consistent with the CV, report numbers equal to
-  the computed ones. A failed `blocker` sends the work back to the responsible agent (up to 3 times);
-  no prompt can approve it.
-- **Agents write scripts; the harness runs them.** Numeric artifacts (`metrics.json`, `clean.parquet`) can
-  only be written by scripts executed in the sandbox, so a model cannot type a number into a result.
-- **Agents talk only through files validated with pydantic.** Each agent starts with a clean context.
-- **An agent is a configuration file**, not a class: one loop, five `agents/*.md` files.
-- **Everything is logged** to `events.jsonl` (tokens, time, every tool call), and optimisations start from
-  a number in those logs, not from a guess.
+Gli agenti LLM per la data science sbagliano in due modi: fanno errori, e riportano risultati che sembrano
+migliori di quelli veri. Un modello locale piccolo rende più probabile il primo; un report sicuro di sé rende
+pericoloso il secondo. Il progetto segue da qui.
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **L'orchestratore è codice deterministico, non un LLM.** Una macchina a stati esegue
+  `PLAN → PREPARE → MODEL → REPORT` e decide cosa fare dopo dai risultati delle verifiche, non da ciò che
+  dice un agente.
+- **Le verifiche stanno nel codice, non nei prompt.** Dopo ogni fase `harness/checks.py` controlla gli
+  artefatti: nessuna riga in comune tra train e test, ricerca del leakage, una baseline, un modello scelto con
+  la cross-validation e non sul test, risultati sul test coerenti con la CV, numeri del report uguali a quelli
+  calcolati. Un `blocker` fallito rimanda il lavoro all'agente responsabile (fino a 3 volte); nessun prompt lo
+  può approvare.
+- **Gli agenti scrivono script; l'harness li esegue.** Gli artefatti numerici (`metrics.json`,
+  `clean.parquet`) si scrivono solo con script eseguiti nella sandbox: un modello non può scrivere a mano un
+  numero in un risultato.
+- **Gli agenti parlano solo tramite file validati con pydantic.** Ognuno parte con un contesto pulito.
+- **Un agente è un file di configurazione**, non una classe: un solo ciclo, cinque file `agents/*.md`.
+- **Tutto finisce nel registro** `events.jsonl` (token, tempi, ogni chiamata a un tool), e le ottimizzazioni
+  partono da un numero di quei registri, non da un'ipotesi.
 
-## What it has been measured on
+Il resto in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Benchmarks with planted defects (leakage, duplicates, no signal, prompt injection in the data, dirty and
-ambiguous CSVs, personal data, combined leakage across two columns), public datasets (UCI Adult, Bank
-Marketing, scikit-learn's diabetes and wine) against hand-made references, and tables up to 1 million rows
-and 500 columns.
+## Su cosa è stato misurato
 
-- The latest full regression with local Gemma: **101 runs, 0 agent failures, 0 infrastructure errors.**
-- Three models of different families and sizes (Gemma 4 26B locally, Nemotron Ultra 550B and Nemotron Super
-  120B via API) reach **the same outcomes** on the same benchmarks: the result depends on the code checks,
-  not on the model.
-- An LLM reviewer (the Evaluator agent) caught a model selected on the test set in 1 run of 5 and training
-  on the test set in 4 of 5. Two deterministic checks that replaced it stop 16 of the 18 runs where the
-  defect changed the numbers, with no false alarm on 50 clean runs. The Evaluator is off by default.
+Benchmark con difetti piantati (leakage, duplicati, nessun segnale, prompt injection nei dati, CSV sporchi e
+ambigui, dati personali, leakage combinato su due colonne), dataset pubblici (UCI Adult, Bank Marketing,
+diabetes e wine di scikit-learn) contro riferimenti fatti a mano, e tabelle fino a 1 milione di righe e 500
+colonne.
 
-Numbers, method and known gaps are in [docs/RESULTS.md](docs/RESULTS.md); the decisions behind them, with
-the alternatives that were rejected, in [docs/decisions.md](docs/decisions.md).
+- L'ultima regressione completa con Gemma in locale: **101 run, 0 fallimenti degli agenti, 0 errori di
+  infrastruttura.**
+- Tre modelli di famiglie e dimensioni diverse (Gemma 4 26B in locale, Nemotron Ultra 550B e Nemotron Super
+  120B via API) danno **gli stessi esiti** sugli stessi benchmark: il risultato dipende dalle verifiche nel
+  codice, non dal modello.
+- Un revisore LLM (l'agente Evaluator) ha trovato un modello scelto sul test in 1 run su 5 e un addestramento
+  sul test in 4 su 5. Due verifiche deterministiche che lo hanno sostituito fermano 16 dei 18 run in cui il
+  difetto cambiava i numeri, senza falsi allarmi su 50 run puliti. L'Evaluator è spento di default.
+- Un esperimento esterno, BaitBench, ha trovato un buco vero nelle verifiche (righe della stessa entità senza
+  una colonna che la dichiari). È documentato e corretto: si veda
+  [docs/RESULTS.md](docs/RESULTS.md#baitbench-a-shortcut-the-checks-did-not-stop).
 
-## What it solves
+I numeri, il metodo e i limiti noti sono in [docs/RESULTS.md](docs/RESULTS.md); le decisioni che stanno
+dietro, con le alternative scartate, in [docs/decisions.md](docs/decisions.md).
 
-| Problem | Example | Metric |
+## Che problemi risolve
+
+| Problema | Esempio | Metrica |
 |---|---|---|
-| Two classes | "Will the customer churn? (column churn = yes)" | ROC-AUC |
-| Several classes | "Which grape variety? (column cultivar)" | macro F1 |
-| A number | "What will the house cost? (column price)" | R² |
+| Due classi | "Il cliente abbandona? (colonna churn = yes)" | ROC-AUC |
+| Più classi | "Quale varietà di vino? (colonna cultivar)" | F1 macro |
+| Un numero | "Quanto costerà la casa? (colonna price)" | R² |
 
-It needs one table with one row per thing to predict. It does not do clustering, time series, text or
-images. Data split across files (customers and orders) can be joined first with declared keys:
-see the [guide](docs/GUIDE.md#several-tables).
+Serve una tabella con una riga per ciò che vuoi prevedere. Non fa clustering, serie temporali, testo o
+immagini. Più file (clienti e ordini) si uniscono prima con `cli.py join`.
 
-## Requirements
+## Cosa serve
 
-- **macOS**: the sandbox uses `sandbox-exec`.
-- **[uv](https://docs.astral.sh/uv/)**: `brew install uv` (it installs Python 3.12 by itself).
-- **A model.** Tested with [Unsloth Studio](https://unsloth.ai) and `unsloth/gemma-4-26B-A4B-it-qat-GGUF`,
-  8,192-token context, about 24 GB of RAM. Ollama, LM Studio, llama.cpp or vLLM work the same way; a cloud
-  provider (Anthropic, OpenAI, Google and others) works too, for public data only.
+- **Un Mac**: la sandbox usa `sandbox-exec`, che c'è solo su macOS.
+- **[uv](https://docs.astral.sh/uv/)**: `brew install uv` (installa da sé Python 3.12).
+- **Un modello.** Provato con [Unsloth Studio](https://unsloth.ai) e `unsloth/gemma-4-26B-A4B-it-qat-GGUF`,
+  contesto 8192 token, circa 24 GB di RAM. Vanno bene anche Ollama, LM Studio, llama.cpp o vLLM, oppure un
+  servizio in cloud (Anthropic, OpenAI, Google e altri), solo per dati pubblici.
 
-## Quick start
+## La prima analisi
 
 ```bash
-git clone <repository URL> DS-HARNESS
+git clone https://github.com/apache315/DS-HARNESS.git
 cd DS-HARNESS
 uv sync
-make doctor          # sandbox, server, model, context: every line should say [ok]
-uv run python cli.py # the terminal app: choose "Nuova analisi"
+make doctor          # devono risultare tutti [ok]; sotto un [KO] c'è scritto come risolvere
+uv run python cli.py # l'app nel terminale: scegli Nuova analisi
 ```
 
-To try it without your own data:
+L'app fa una domanda per volta: il file, la colonna da prevedere, il caso da trovare, le colonne che si
+conoscono solo dopo l'esito, il risultato minimo. Alla fine mostra la scheda del risultato e apre il report.
+Chi preferisce il browser fa doppio clic su `Avvia DS-HARNESS.command` (o `make ui`).
+
+Lo stesso dalla riga di comando:
 
 ```bash
-uv run python -m benchmarks.make_general   # writes benchmarks/data/general/{diabetes,wine}.csv
+uv run python cli.py run --data percorso/del/tuo.csv \
+  --goal "Prevedi se il cliente abbandona (colonna churn = yes). Soglia 0.75."
+```
+
+Per provarlo senza dati tuoi:
+
+```bash
+uv run python -m benchmarks.make_general   # scrive benchmarks/data/general/{diabetes,wine}.csv
 uv run python cli.py run --data benchmarks/data/general/wine.csv \
   --goal "Prevedi la varietà del vino (colonna cultivar, tre classi)."
 ```
 
-Everything a run did is in `runs/<id>/`: the scripts that ran, the prepared data, the metrics, the HTML
-report and the log of every step. You can rerun the scripts to check the numbers.
+## Leggere il risultato
 
-There is also a local web page (`make ui`, or double-click `Avvia DS-HARNESS.command`). All the options are
-in the [guide](docs/GUIDE.md).
+| Esito | Cosa vuol dire |
+|---|---|
+| **approvato** | il modello supera la baseline e tutte le verifiche automatiche |
+| **non convergente** | non c'è un modello utile: spesso i dati non contengono segnale. È un risultato, non un errore |
+| **dati non accettati** | il file ha un'ambiguità che il programma non vuole indovinare: ti dice cosa dichiarare |
+| **interrotto** | un agente non è riuscito a finire: `uv run python cli.py resume --run runs/<id>` |
 
-## Limits
+Il numero viene con un intervallo (IC95%): se contiene la soglia, il risultato non è conclusivo. Tutto il
+lavoro è in `runs/<id>/`: gli script eseguiti, i dati preparati, le metriche, il report e il registro di ogni
+passo; puoi rieseguire gli script per controllare i numeri.
 
-- **Leakage detection is statistical.** A column that alone nearly contains the answer stops the stage; one
-  or two columns that carry most of the result give a warning. Only someone who knows the data can tell
-  leakage from a strong real signal, so the app asks which columns are known only after the outcome.
-- **"Approved" means correct in the ways the code can check**, not fit for your purpose.
-- **Rows of the same entity** without a declared group column can end up in both train and test and inflate
-  the result: declare `group_column`.
-- **macOS only**, because of the sandbox; it is not a container.
+**"Approvato" non vuol dire "adatto al tuo scopo"**: vuol dire corretto nei modi che il codice sa
+controllare. Il leakage lo riconosci tu: il codice trova le colonne sospettamente forti, ma non sa se erano
+note al momento della decisione, e per questo te lo chiede.
 
-## Development
+## Limiti
+
+- **La ricerca del leakage è statistica.** Una colonna che da sola contiene quasi la risposta ferma la fase;
+  una o due colonne che portano quasi tutto il risultato danno un'avvertenza. Solo chi conosce i dati può
+  distinguere un leakage da un segnale forte e vero: per questo l'app chiede quali colonne si conoscono solo
+  dopo l'esito.
+- **"Approvato" vuol dire corretto nei modi che il codice può controllare**, non adatto al tuo scopo.
+- **Righe della stessa entità** senza una colonna di gruppo dichiarata possono finire sia nel train sia nel
+  test e gonfiare il risultato: dichiara `group_column`. Con una colonna che le identifica, in regressione il
+  report ora avverte; senza, il caso resta aperto.
+- **Solo macOS**, per via della sandbox; non è un container.
+
+## Sviluppo
 
 ```bash
-make check            # ruff, formatting and 790 tests; no model calls (recorded responses)
-make bench-pipeline   # full pipeline on planted defects (Gemma, ~11 min)
+make check            # ruff, formato e 791 test; nessuna chiamata al modello (risposte registrate)
+make bench-pipeline   # pipeline completa su difetti piantati (Gemma, ~11 min)
 ```
 
-The benchmarks and what each one measures are listed in [docs/RESULTS.md](docs/RESULTS.md#benchmarks).
-Conventions for working on the code are in [CLAUDE.md](CLAUDE.md).
+I benchmark e cosa misura ciascuno sono elencati in [docs/RESULTS.md](docs/RESULTS.md#benchmarks).
+Le convenzioni per lavorare sul codice sono in [CLAUDE.md](CLAUDE.md).
 
 ```
 cli.py          run, resume, watch, join, run-agent, ui, doctor
-harness/        loop, orchestrator, checks, sandbox, ingest, pii, report, terminal app, local page
-agents/         planner, data_engineer, modeler, evaluator, reporter (+ reference scripts)
-benchmarks/     dataset generators with planted defects, runners, expected outcomes
-tests/          unit, contracts, loop replay, security suite, app
+harness/        ciclo, orchestratore, verifiche, sandbox, ingest, pii, report, app nel terminale, pagina locale
+agents/         planner, data_engineer, modeler, evaluator, reporter (+ script di riferimento)
+benchmarks/     generatori di dati con difetti piantati, runner, esiti attesi
+tests/          unitari, contratti, replay del ciclo, suite di sicurezza, app
 ```
 
-## How this was built
+## Come è stato costruito
 
-DS-HARNESS was built between 12 November and 7 December 2026 (229 commits) by Dylan Toscano together with
-Claude Code. The direction, the constraints and the decisions are the author's, and they are on record:
+DS-HARNESS è stato costruito tra il 12 novembre e il 7 dicembre 2026 (229 commit) da Dylan Toscano insieme a
+Claude Code. La direzione, i vincoli e le decisioni sono dell'autore, e sono scritti:
 
-- **A tool, not a thesis.** A reusable tool, understood part by part; the measurements serve decisions about
-  the tool ([decision of 2026-11-13](docs/decisions.md)).
-- **Every choice has a reason.** [`docs/decisions.md`](docs/decisions.md) has 32 entries, each with the
-  alternative that was rejected. Several are removals: features built, measured and taken out because the
-  numbers did not justify them ([RESULTS](docs/RESULTS.md#things-built-and-then-removed)).
-- **Everything is measured, failures included.** Benchmarks with planted defects, 101 pipeline runs with a
-  local model, and an experiment that found a real hole in the tool's own checks
-  ([BaitBench](docs/RESULTS.md#baitbench-a-shortcut-the-checks-did-not-stop)): the hole is documented, then fixed.
-- **The work is tracked.** Comments such as `KDD-20` refer to issues in a private Linear workspace.
-- **The assistant has rules.** [CLAUDE.md](CLAUDE.md) holds the design principles, the conventions, and the
-  instruction to flag a doubtful decision and ask instead of correcting it silently.
+- **Uno strumento, non una tesi.** Uno strumento riutilizzabile, capito parte per parte; le misure servono a
+  decidere sullo strumento ([decisione del 2026-11-13](docs/decisions.md)).
+- **Ogni scelta ha un motivo.** [`docs/decisions.md`](docs/decisions.md) ha 32 voci, ciascuna con
+  l'alternativa scartata. Diverse sono rimozioni: funzioni costruite, misurate e tolte perché i numeri non le
+  giustificavano ([RESULTS](docs/RESULTS.md#things-built-and-then-removed)).
+- **Tutto è misurato, fallimenti inclusi.** Benchmark con difetti piantati, 101 run di pipeline con un modello
+  locale e un esperimento che ha trovato un buco vero nelle verifiche
+  ([BaitBench](docs/RESULTS.md#baitbench-a-shortcut-the-checks-did-not-stop)): il buco è documentato, poi
+  corretto.
+- **Il lavoro è tracciato.** I commenti come `KDD-20` rimandano a un workspace Linear privato.
+- **L'assistente ha delle regole.** [CLAUDE.md](CLAUDE.md) contiene i principi di design, le convenzioni e
+  l'istruzione di segnalare una decisione dubbia e chiedere, invece di correggerla in silenzio.
 
-## License
+## Licenza
 
 [MIT](LICENSE).

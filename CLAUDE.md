@@ -2,7 +2,7 @@
 
 Fonte di verità: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (principi, componenti, macchina a stati, contratti,
 sicurezza, processo). Misure: [docs/RESULTS.md](docs/RESULTS.md). Decisioni: [docs/decisions.md](docs/decisions.md).
-Per chi usa lo strumento: [README](README.md), [README.it.md](README.it.md) e [docs/GUIDE.md](docs/GUIDE.md).
+Per chi usa lo strumento: [README](README.md) (italiano), [README.en.md](README.en.md) e [docs/GUIDE.md](docs/GUIDE.md).
 La roadmap e il lavoro aperto stanno su Linear (workspace KDD-agents, team KDD), non in file di piano. I vecchi
 piani (`PLAN.md`, `PIANO_*.md`, `REPORT.md`, `REVISIONE_R1.md`) sono nella storia git, tolti il 2026-12-04. Se
 l'architettura o una decisione sembrano sbagliate o ambigue, segnalarlo e chiedere: non correggerle in silenzio.
@@ -33,8 +33,8 @@ Regole che ne derivano: nessuna funzione oltre il lavoro approvato; ogni ottimiz
 ## Convenzioni di codice
 
 - Python 3.12, gestito con uv (`.python-version`). Identificatori in inglese; docstring e commenti in italiano.
-- **Documentazione in inglese** (README.md e `docs/`), tranne `README.it.md`, breve, per chi usa lo strumento in
-  italiano. L'interfaccia (app, pagina, report) resta in italiano. Niente file di piano nel repository: i piani
+- **Documentazione in inglese** (`README.en.md` e `docs/`), tranne `README.md`, in italiano, per chi usa lo
+  strumento in italiano. L'interfaccia (app, pagina, report) resta in italiano. Niente file di piano nel repository: i piani
   di lavoro vanno su Linear; un risultato che conta va in `docs/RESULTS.md`, una decisione in `docs/decisions.md`.
 - Commenti: nessuno di default; una riga solo per le scelte non ovvie (il perché, non il cosa).
 - `ruff` con line-length 100 (`E,F,I,B,UP`). Type hint sulle interfacce pubbliche; contratti degli artefatti

@@ -1,6 +1,6 @@
 # Guide
 
-The [README](../README.md) is enough for a first analysis. This guide covers the rest: what happens to your
+The [README](../README.en.md) is enough for a first analysis. This guide covers the rest: what happens to your
 file, how to declare what the program cannot guess, several tables, personal data, other models, security
 and limits. The interface and the reports are in Italian; menu items are quoted as they appear.
 
