@@ -13,6 +13,8 @@ L'interfaccia e i report sono in italiano; la documentazione di dettaglio è in 
 [guida](docs/GUIDE.md), [architettura](docs/ARCHITECTURE.md), [risultati](docs/RESULTS.md),
 [decisioni](docs/decisions.md).
 
+![La vista "ufficio" della pagina locale su un run concluso su credit-g: gli agenti alle scrivanie, le fasi con i tempi e l'esito](docs/img/office.png)
+
 ## Che problemi risolve
 
 | Problema | Esempio | Metrica |

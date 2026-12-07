@@ -20,6 +20,11 @@ modello          random_forest
 *The end of a run on credit-g: test ROC-AUC with its 95% interval, the baseline, and a verdict that says
 the 0.75 target is not reached with confidence. The interface and the reports are in Italian.*
 
+![The page's office view of a finished run on credit-g: the agents at their desks, the stages with their timings and the verdict](docs/img/office.png)
+
+*The local page shows a run as an office: one desk per agent (the Evaluator is off by default), the stages
+with their timings on the board, and the verdict at the end.*
+
 ## Why it is built this way
 
 LLM agents for data science fail in two ways: they make mistakes, and they report results that look better
