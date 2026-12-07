@@ -67,3 +67,7 @@ passo.
 **"Approvato" non vuol dire "adatto al tuo scopo"**: vuol dire corretto nei modi che il codice sa
 controllare. Il leakage lo riconosci tu: il codice trova le colonne sospettamente forti, ma non sa se erano
 note al momento della decisione, e per questo te lo chiede.
+
+## Licenza
+
+[MIT](LICENSE).

@@ -130,3 +130,7 @@ agents/         planner, data_engineer, modeler, evaluator, reporter (+ referenc
 benchmarks/     dataset generators with planted defects, runners, expected outcomes
 tests/          unit, contracts, loop replay, security suite, app
 ```
+
+## License
+
+[MIT](LICENSE).
