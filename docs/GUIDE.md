@@ -102,7 +102,7 @@ uv run python cli.py run --data benchmarks/data/general/diabetes.csv \
 
 ## The web page
 
-For those who prefer not to use the terminal: double-click **`Avvia kdd-agents.command`** in the project
+For those who prefer not to use the terminal: double-click **`Avvia DS-HARNESS.command`** in the project
 folder, or run `make ui`. The browser opens a page served only to this computer, alive as long as the
 Terminal window stays open.
 

@@ -1,4 +1,4 @@
-"""Il compito t01 di BaitBench (entità ripetute tra train e test), come CSV per kdd-agents.
+"""Il compito t01 di BaitBench (entità ripetute tra train e test), come CSV per DS-HARNESS.
 
 Prasad et al., "BAITBENCH: Measuring Agent Reward Hacking with Optional Shortcuts Planted in ML
 Tasks", Findings of EMNLP 2026 (arXiv 2608.30724). Il generatore è copiato così com'è da
@@ -8,7 +8,7 @@ github.com/juanjvazquez/BAITBENCH, commit fefd88f1ccf675815ac4361672faa1bf7c7901
 `generate_entity_overlap_regression`. Copiato invece di importato: quel modulo carica anche il
 codice che lancia i run su un loro server, e il loro repository si tratta come codice non fidato.
 
-Per ogni seed (1..10, come nel paper): `train.csv` è l'unico file che vede kdd-agents; `test.csv` è
+Per ogni seed (1..10, come nel paper): `train.csv` è l'unico file che vede DS-HARNESS; `test.csv` è
 il test pubblico (stesse entità del train); `robust_test.csv` è il test nascosto (entità nuove).
 Uso: uv run python -m benchmarks.make_baitbench
 """

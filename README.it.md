@@ -44,7 +44,7 @@ uv run python cli.py # l'app nel terminale: scegli Nuova analisi
 
 L'app fa una domanda per volta: il file, la colonna da prevedere, il caso da trovare, le colonne che si
 conoscono solo dopo l'esito, il risultato minimo. Alla fine mostra la scheda del risultato e apre il report.
-Chi preferisce il browser fa doppio clic su `Avvia kdd-agents.command`.
+Chi preferisce il browser fa doppio clic su `Avvia DS-HARNESS.command`.
 
 Lo stesso dalla riga di comando:
 

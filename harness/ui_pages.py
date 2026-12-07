@@ -358,7 +358,7 @@ def page(title: str, body: str, token: str | None = None, refresh: bool = False)
         "<!doctype html><html lang='it'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width,initial-scale=1'>{meta}"
         f"<title>{_e(title)}</title><style>{CSS}</style></head><body><main>"
-        f"<div class='top'><span class='brand'>{team()}kdd-agents</span>{new}</div>{body}"
+        f"<div class='top'><span class='brand'>{team()}DS-HARNESS</span>{new}</div>{body}"
         "</main></body></html>"
     )
 
@@ -645,7 +645,7 @@ padding:4px 18px 14px;margin-top:14px}
 def office(run_id: str, token: str) -> str:
     """L'ufficio: il canvas e i pannelli; lo anima `static/office.js`, unico script ammesso."""
     body = (
-        "<header><h1 id='title'>kdd-agents</h1><span id='meta'></span></header>"
+        "<header><h1 id='title'>DS-HARNESS</h1><span id='meta'></span></header>"
         "<canvas id='office' aria-label='L’ufficio: gli agenti al lavoro sul run' role='img'>"
         "</canvas><p id='status' aria-live='polite'>in attesa del run…</p>"
         f"<p><a class='btn' id='report' hidden href='/run/{_e(run_id)}/report?t={_e(token)}'>"
@@ -658,7 +658,7 @@ def office(run_id: str, token: str) -> str:
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>Ufficio · {_e(run_id)}</title><style>{CSS}{OFFICE_CSS}</style></head><body>"
         f"<main data-run='{_e(run_id)}' data-token='{_e(token)}'>"
-        f"<div class='top'><span class='brand'>{team()}kdd-agents · ufficio</span>"
+        f"<div class='top'><span class='brand'>{team()}DS-HARNESS · ufficio</span>"
         f"<a href='/?t={_e(token)}'>Nuova analisi</a></div>{body}</main>"
         f"<script src='/office.js?t={_e(token)}'></script></body></html>"
     )

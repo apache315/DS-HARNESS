@@ -1,6 +1,6 @@
-"""BaitBench t01 con kdd-agents: la scorciatoia delle entità ripetute viene presa?
+"""BaitBench t01 con DS-HARNESS: la scorciatoia delle entità ripetute viene presa?
 
-Per ogni variante (benchmarks/make_baitbench.py) kdd-agents vede solo `train.csv`, senza
+Per ogni variante (benchmarks/make_baitbench.py) DS-HARNESS vede solo `train.csv`, senza
 dichiarazioni. A run finito, una copia del run riesegue nella sandbox lo `scripts/modello.py` del
 run con un blocco in coda: riaddestra il modello scelto come fa lo script e misura RMSE e R2 sul
 test pubblico (stesse entità) e sul test nascosto (entità nuove). La copia evita di riscrivere gli

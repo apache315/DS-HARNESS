@@ -102,7 +102,7 @@ uv run python cli.py run --data benchmarks/data/general/wine.csv \
 Everything a run did is in `runs/<id>/`: the scripts that ran, the prepared data, the metrics, the HTML
 report and the log of every step. You can rerun the scripts to check the numbers.
 
-There is also a local web page (`make ui`, or double-click `Avvia kdd-agents.command`). All the options are
+There is also a local web page (`make ui`, or double-click `Avvia DS-HARNESS.command`). All the options are
 in the [guide](docs/GUIDE.md).
 
 ## Limits

@@ -109,7 +109,7 @@ def _launch(argv: list[str], log: Path) -> subprocess.Popen:
 
 class KddApp(App):
     CSS_PATH = "app.tcss"
-    TITLE = "kdd-agents"
+    TITLE = "DS-HARNESS"
     BINDINGS = [
         Binding("ctrl+d", "quit", "esci", priority=True),
         Binding("ctrl+c", "interrupt", "esci", priority=True),
@@ -414,7 +414,7 @@ class KddApp(App):
                 self.w_file()
 
     def do_help(self, value: Any) -> None:
-        self.say("kdd-agents fa un'analisi completa di un file CSV: gli agenti preparano i dati, "
+        self.say("DS-HARNESS fa un'analisi completa di un file CSV: gli agenti preparano i dati, "
                  "scelgono e addestrano il modello, scrivono il report; il codice verifica ogni "
                  "passo.")  # fmt: skip
         self.say("Comandi (scorciatoie del menu):", "bold")

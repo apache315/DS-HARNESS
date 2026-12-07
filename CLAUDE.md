@@ -1,4 +1,4 @@
-# DS-HARNESS (nome interno: kdd-agents)
+# DS-HARNESS (già kdd-agents: il prefisso Linear resta KDD)
 
 Fonte di verità: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (principi, componenti, macchina a stati, contratti,
 sicurezza, processo). Misure: [docs/RESULTS.md](docs/RESULTS.md). Decisioni: [docs/decisions.md](docs/decisions.md).
@@ -75,7 +75,7 @@ uv run python cli.py run --data X.csv --goal "..." --with-evaluator   # aggiunge
 uv run python cli.py join clienti.csv ordini.csv   # propone unione.yaml (chiavi e date, con i motivi)
 uv run python cli.py join --spec unione.yaml --out tabella.csv   # più CSV: una riga per entità
 uv run python cli.py run-agent --data X.csv --task "..."   # un solo agente
-make ui                                   # pagina locale (127.0.0.1, token), o doppio clic su "Avvia kdd-agents.command"
+make ui                                   # pagina locale (127.0.0.1, token), o doppio clic su "Avvia DS-HARNESS.command"
 uv run python -m benchmarks.compare_m0 runs/<id>   # confronto con la pipeline manuale di M0
 uv run python -m benchmarks.compare_batches prima.json dopo.json   # token e iterazioni giù, tassi non peggiori
 # benchmark con Gemma (elenco e tempi in docs/RESULTS.md):
@@ -90,7 +90,7 @@ make bench bench-pipeline bench-general bench-real bench-public bench-relational
 (l'app con Textual: `app`, `banner`, `commands`, `runs`, `wizard`, `transcript`), `ingest`, `pii` (+ `pii_names`),
 `profile`, `join`, `orchestrator`, `report`, `ui` = server della pagina locale, `ui_pages` = il suo HTML) ·
 `agents/` (`planner`, `data_engineer`, `modeler`, `evaluator`, `reporter`; `reference/` = script compilati nei
-task e `importanza.py`, script fisso dell'harness; esclusi da ruff) · `cli.py` · `Avvia kdd-agents.command` ·
+task e `importanza.py`, script fisso dell'harness; esclusi da ruff) · `cli.py` · `Avvia DS-HARNESS.command` ·
 `Makefile` · `prices.toml` (prezzi USD/Mtok, da compilare) · `data/` (CSV di prova, ignorato da git) ·
 `benchmarks/` (generatori `make_*`, runner `run_*`, `scoring`, `compare_*`; `expected*/` versionati, `data/` e
 `results/` ignorati) · `notebooks/` (pipeline manuale M0) · `tests/` (`replay.py` = modello finto, `fixtures/` =
