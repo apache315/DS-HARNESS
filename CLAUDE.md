@@ -1,4 +1,4 @@
-# kdd-agents
+# DS-HARNESS (nome interno: kdd-agents)
 
 Fonte di verità: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (principi, componenti, macchina a stati, contratti,
 sicurezza, processo). Misure: [docs/RESULTS.md](docs/RESULTS.md). Decisioni: [docs/decisions.md](docs/decisions.md).

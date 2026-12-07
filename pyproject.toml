@@ -1,5 +1,5 @@
 [project]
-name = "kdd-agents"
+name = "ds-harness"
 version = "0.0.1"
 description = "Harness Python snello che esegue agenti LLM locali lungo il ciclo CRISP-DM."
 requires-python = ">=3.12,<3.13"

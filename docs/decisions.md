@@ -1,6 +1,6 @@
 # Decisions
 
-The decisions that shaped kdd-agents, with the reason and what was rejected. Entries are not rewritten: when
+The decisions that shaped DS-HARNESS, with the reason and what was rejected. Entries are not rewritten: when
 a decision changes, a new entry replaces it. The complete log, with about 130 entries in Italian, is in the
 git history (`git log -- docs/decisions.md`).
 

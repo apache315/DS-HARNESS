@@ -1,6 +1,6 @@
 # Architecture
 
-How kdd-agents works and why it is built this way. For using it, see the [guide](GUIDE.md); for what has
+How DS-HARNESS works and why it is built this way. For using it, see the [guide](GUIDE.md); for what has
 been measured, [RESULTS.md](RESULTS.md); for individual decisions, [decisions.md](decisions.md).
 
 ## Goal and constraints

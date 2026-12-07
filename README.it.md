@@ -1,4 +1,6 @@
-# kdd-agents
+# DS-HARNESS
+
+**Un harness di agenti per la data science su dati tabellari: gli LLM lavorano, il codice deterministico verifica.**
 
 *[Read in English](README.md)*
 
@@ -33,8 +35,8 @@ immagini. Più file (clienti e ordini) si uniscono prima con `cli.py join`.
 ## La prima analisi
 
 ```bash
-git clone <indirizzo del repository> kdd-agents
-cd kdd-agents
+git clone <indirizzo del repository> DS-HARNESS
+cd DS-HARNESS
 uv sync
 make doctor          # devono risultare tutti [ok]; sotto un [KO] c'è scritto come risolvere
 uv run python cli.py # l'app nel terminale: scegli Nuova analisi

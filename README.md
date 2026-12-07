@@ -1,4 +1,6 @@
-# kdd-agents
+# DS-HARNESS
+
+**An agent harness for tabular data science: LLM agents do the work, deterministic code checks it.**
 
 *[Leggi in italiano](README.it.md)*
 
@@ -82,8 +84,8 @@ see the [guide](docs/GUIDE.md#several-tables).
 ## Quick start
 
 ```bash
-git clone <repository URL> kdd-agents
-cd kdd-agents
+git clone <repository URL> DS-HARNESS
+cd DS-HARNESS
 uv sync
 make doctor          # sandbox, server, model, context: every line should say [ok]
 uv run python cli.py # the terminal app: choose "Nuova analisi"
