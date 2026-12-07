@@ -172,3 +172,29 @@ def test_one_to_one_with_time_drops_rows_written_after_the_prediction(tmp_path, 
     assert report.children[0].one_to_one and len(late) > 0
     assert got.loc[late["id_cliente"], "profilo_n"].eq(0).all()
     assert got.loc[late["id_cliente"], "profilo_dispositivo"].isna().all()
+
+
+def _rows_of_entities(per_entity, entities=200, seed=3):
+    """Righe di entità: il target è un effetto dell'entità più rumore, l'id è un testo."""
+    rng = np.random.default_rng(seed)
+    effect = rng.normal(size=entities)
+    ids = np.repeat([f"e{i:04d}" for i in range(entities)], per_entity)
+    y = np.repeat(effect, per_entity) + rng.normal(scale=0.3, size=len(ids))
+    return pd.DataFrame({"entity": ids, "x": rng.normal(size=len(ids)), "y": y})
+
+
+def test_regression_rows_of_the_same_entity_are_recognised_even_if_target_varies():
+    df = _rows_of_entities(4)
+    assert repeated_entities(df, "y") == []  # il target varia: la regola della classificazione tace
+    assert repeated_entities(df, "y", regression=True) == ["entity"]
+
+
+def test_regression_categories_with_big_groups_or_ordered_values_are_not_entities():
+    brand = _rows_of_entities(40, entities=50)  # 40 righe per marca: una categoria, non un'entità
+    assert repeated_entities(brand, "y", regression=True) == []
+    ordered = _rows_of_entities(4)
+    ordered["level"] = ordered["y"].round(1)  # numerica e ordinata col target: una feature
+    assert "level" not in repeated_entities(ordered, "y", regression=True)
+    noise = _rows_of_entities(4)
+    noise["entity"] = np.random.default_rng(5).permutation(noise["entity"].to_numpy())
+    assert repeated_entities(noise, "y", regression=True) == []  # nessun legame col target

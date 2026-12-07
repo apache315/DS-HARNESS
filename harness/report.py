@@ -170,9 +170,14 @@ def _warnings(
         out += [n[0].upper() + n[1:] + "." for n in joined.notes]
     repeated = p.target.repeated_entity if p and p.target else []
     if repeated and kind != "group":
+        same = (
+            "con un target che dipende molto dal valore"
+            if p.target.task_type == "regression"
+            else "sempre con lo stesso target"
+        )
         out.append(
             f"Righe ripetute per la stessa entità ({', '.join(repeated)}): lo stesso valore torna "
-            "in più righe sempre con lo stesso target. Se sono la stessa entità, la stessa può "
+            f"in più righe {same}. Se sono la stessa entità, la stessa può "
             "finire sia nel train sia nel test: dichiara `group_column`, oppure fai una riga per "
             "entità con `cli.py join`."
         )

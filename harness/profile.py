@@ -13,6 +13,7 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
+from scipy.stats import spearmanr
 
 from harness.checks import MAX_UNIQUE_SHARE, leakage_values
 from harness.ingest import csv_view_sql, load_ingest
@@ -33,6 +34,13 @@ MAX_CLASSES_SHOWN = 20
 # Il piano chiede 30 casi per classe; 34 perché con il 30% di test restino almeno 10 casi nel test.
 MIN_CLASS_CASES = 34
 MIN_REPEATED = 30  # valori ripetuti oltre i quali una colonna sembra un'entità
+# Regressione: il target varia dentro l'entità, quindi non si chiede più che sia costante, ma che la
+# colonna ne spieghi metà (eta² corretto per il numero di gruppi) con gruppi piccoli. BaitBench t01
+# vale 0,79-0,81 su 20 seed con 4 righe per entità; sui benchmark le colonne senza vere ripetizioni
+# stanno sotto 0,45.
+MIN_ENTITY_ETA2 = 0.5
+MAX_ENTITY_ROWS = 20  # righe medie per valore: oltre sono categorie (marca, città), non entità
+MAX_ENTITY_SPEARMAN = 0.5  # una colonna numerica ordinata col target è una feature, non un id
 INTEGER_TYPES = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT")
 NUMERIC_TYPES = (*INTEGER_TYPES, *("U" + t for t in INTEGER_TYPES), "FLOAT", "DOUBLE", "DECIMAL")
 DATE_TYPES = ("DATE", "TIME", "TIMESTAMP")
@@ -175,24 +183,50 @@ def add_target(profile: DataProfile, csv: Path, brief: Brief) -> DataProfile:
         counts=counts,
         histogram=histogram,
         association=association,
-        repeated_entity=repeated_entities(df, brief.target),
+        repeated_entity=repeated_entities(df, brief.target, regression),
     )
     return profile.model_copy(update={"target": target})
 
 
-def repeated_entities(df: pd.DataFrame, target: str) -> list[str]:
-    """Colonne in cui almeno MIN_REPEATED valori tornano in più righe, sempre con lo stesso target,
-    e coprono metà delle righe: il segno di una tabella figlia unita a mano (piano 2.5)."""
+def repeated_entities(df: pd.DataFrame, target: str, regression: bool = False) -> list[str]:
+    """Colonne in cui almeno MIN_REPEATED valori tornano in più righe e coprono metà delle righe: il
+    segno di una tabella figlia unita a mano (piano 2.5) o di righe della stessa entità.
+
+    Classificazione: il target è sempre lo stesso dentro ogni valore. Regressione: la colonna
+    spiega almeno MIN_ENTITY_ETA2 del target con gruppi piccoli (`_entity_like`)."""
     found = []
     for col in df.columns:
         if col == target:
             continue
         groups = df.groupby(col, dropna=True)[target].agg(["size", "nunique"])
         repeated = groups[groups["size"] > 1]
-        if (len(repeated) >= MIN_REPEATED and (repeated["nunique"] == 1).all()
-                and repeated["size"].sum() >= len(df) / 2):  # fmt: skip
+        if len(repeated) < MIN_REPEATED or repeated["size"].sum() < len(df) / 2:
+            continue
+        if regression:
+            if _entity_like(df, col, target):
+                found.append(str(col))
+        elif (repeated["nunique"] == 1).all():
             found.append(str(col))
     return found
+
+
+def _entity_like(df: pd.DataFrame, col: str, target: str) -> bool:
+    y = pd.to_numeric(df[target], errors="coerce")
+    x = df[col]
+    mask = y.notna() & x.notna()
+    y, x = y[mask], x[mask]
+    n, groups = len(y), y.groupby(x)
+    k = groups.ngroups
+    total = float(((y - y.mean()) ** 2).sum())
+    if k >= n or total == 0 or n / k > MAX_ENTITY_ROWS:
+        return False
+    between = float((groups.count() * (groups.mean() - y.mean()) ** 2).sum())
+    eta2 = 1 - (1 - between / total) * (n - 1) / (n - k)
+    if eta2 < MIN_ENTITY_ETA2:
+        return False
+    if pd.api.types.is_numeric_dtype(x):
+        return abs(float(spearmanr(x, y).statistic)) < MAX_ENTITY_SPEARMAN
+    return True
 
 
 def load_profile(run: Run) -> DataProfile | None:

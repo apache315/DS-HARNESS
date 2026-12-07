@@ -167,6 +167,9 @@ def test_warnings_tell_where_the_table_comes_from_and_when_rows_repeat_an_entity
                           target=target)  # fmt: skip
     text = _warnings(profile, None)
     assert "Righe ripetute per la stessa entità (id_cliente)" in text and "cli.py join" in text
+    regression = target.model_copy(update={"task_type": "regression"})
+    text = _warnings(profile.model_copy(update={"target": regression}), None)
+    assert "target che dipende molto dal valore" in text and "sempre con lo stesso" not in text
     child = ChildReport(file="ordini.csv", rows=9, orphans=0, used=9, columns=[],
                         time_filtered=False)  # fmt: skip
     joined = JoinReport(entities="clienti.csv", rows=3, key="id", children=[child],
